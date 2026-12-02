@@ -5662,7 +5662,8 @@ void proc_reference( edf_t & edf , param_t & param )
   // from one or more channels that share it, without changing those inputs.
   if ( param.has( "make" ) )
     {
-      if ( param.has( "sig" ) )
+      // eval() adds a hidden sig=* when none is given; only an explicit sig= conflicts
+      if ( param.has( "sig" ) && ! param.is_hidden( "sig" ) )
 	Helper::halt( "cannot specify both sig and make with REFERENCE" );
       if ( param.has( "new" ) || param.has( "pairwise" ) || param.has( "sr" ) )
 	Helper::halt( "new, pairwise and sr cannot be used with make in REFERENCE" );
