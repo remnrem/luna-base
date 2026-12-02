@@ -3381,8 +3381,17 @@ void proc_force_edf( edf_t & edf , param_t & param )
 void proc_write( edf_t & edf , param_t & param )
 {
   
-  // write a self-contained .edfz
-  const bool edfz = param.yesno( "edfz" );
+  // edfz is either a legacy boolean flag or an explicit EDFZ output root.
+  const std::string edfz_arg = param.has("edfz") && !param.empty("edfz")
+    ? param.value("edfz") : "";
+  const std::set<std::string> boolean_values = { "", "0", "1", "T", "F", "TRUE", "FALSE", "Y", "N", "YES", "NO" };
+  const bool named_edfz = param.has("edfz") && !param.empty("edfz")
+    && boolean_values.find(Helper::toupper(edfz_arg)) == boolean_values.end();
+  if ( named_edfz && param.has("edf") )
+    Helper::halt("specify an output root with either edf= or edfz=, not both; use edf=<root> edfz for EDFZ");
+  const bool edfz = named_edfz || param.yesno("edfz");
+  const bool explicit_name = named_edfz || param.has("edf");
+  const std::string extension = edfz ? ".edfz" : ".edf";
   
   // add 'tag' to new EDF
   std::string filename = edf.filename;
@@ -3403,21 +3412,26 @@ void proc_write( edf_t & edf , param_t & param )
     filename = filename.substr(0 , filename.size() - 7 );
 
   // make edf-tag optional
-  if ( param.has( "edf" ) )
-    filename = param.requires( "edf" ) + ".edf" ;
+  if ( explicit_name )
+    {
+      filename = named_edfz ? edfz_arg : param.requires("edf");
+      if ( edfz )
+        {
+          if ( Helper::file_extension(filename,"edfz") ) filename.resize(filename.size()-5);
+          if ( Helper::file_extension(filename,"edf") ) filename.resize(filename.size()-4);
+        }
+      filename += extension;
+    }
   else if ( param.has( "edf-tag" ) ) 
-    filename += "-" + param.requires( "edf-tag" ) + ".edf";
+    filename += "-" + param.requires( "edf-tag" ) + extension;
   else
     {
       // but here, must specify a folder explicitly in that case...
       if ( ! param.has( "edf-dir" ) )
 	Helper::halt( "if not adding edf-tag, must explicitly specify edf-dir" );
       
-      filename += ".edf";
+      filename += extension;
     }
-
-  // The Luna indexed container uses .edfz; .edf.gz remains the gzip format.
-  if ( edfz ) filename += ".edfz";
   
   //
   // optionally, allow directory change
@@ -3427,13 +3441,14 @@ void proc_write( edf_t & edf , param_t & param )
     {
       
       std::string outdir = param.value("edf-dir");
+      if ( outdir.empty() ) Helper::halt("edf-dir must not be empty");
       
       if ( outdir[ outdir.size() - 1 ] != globals::folder_delimiter ) 
 	outdir += globals::folder_delimiter;
 
       //Helper::halt("edf-dir value must end in '" + std::string(1,globals::folder_delimiter) + "' to specify a folder" );
 
-      if ( param.has("edf") )
+      if ( explicit_name )
 	{
 	  // explicit output filename: strip path and prepend outdir
 	  int p=filename.size()-1;

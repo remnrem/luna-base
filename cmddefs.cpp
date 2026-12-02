@@ -2978,10 +2978,10 @@ void cmddefs_t::init()
             "channel changes, or annotation edits.\n"
             "This command can write a renamed copy, optionally append it to a sample list, "
             "and force EDF/EDF+C style output when needed." );
-  add_param( "WRITE" , "edf" , "subj1_v2" , "Explicit output EDF root name (written as subj1_v2.edf)" );
+  add_param( "WRITE" , "edf" , "subj1_v2" , "Explicit output root (subj1_v2.edf, or subj1_v2.edfz with edfz)" );
   add_param( "WRITE" , "edf-dir" , "edfs/" , "Output folder for the written EDF" );
   add_param( "WRITE" , "edf-tag" , "v2" , "Append this tag to the existing EDF root name" );
-  add_param( "WRITE" , "edfz" , "T" , "Write a compressed .edf.gz / EDFZ-style file" );
+  add_param( "WRITE" , "edfz" , "subj1_v2" , "Write indexed EDFZ: edfz=<root> sets its name; bare edfz or edfz=T uses edf/edf-dir/edf-tag naming; suffix is .edfz" );
   add_param( "WRITE" , "sample-list" , "v2.lst" , "Append the written EDF to this sample list" );
   add_param( "WRITE" , "with-annots" , "" , "When appending to sample-list, also append linked annotation files" );
   add_param( "WRITE" , "force-edf" , "" , "Force EDF/EDF+C style output after restructuring" );
