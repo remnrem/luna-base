@@ -11,9 +11,6 @@ outputs:
   path:
     description: SDK path relative to the workspace
     value: .ci-deps/duckdb
-  library:
-    description: Matching shared library used only by Python parity tests
-    value: ${{ steps.toolchain.outputs.library }}
 runs:
   using: composite
   steps:
@@ -34,10 +31,8 @@ runs:
                 raise RuntimeError('Windows CI requires MSYS2 UCRT64')
             identity += os.environ['MSYSTEM'].encode()
             identity += os.environ.get('MINGW_PREFIX', '').encode()
-        name = {'Windows': 'duckdb.dll', 'Darwin': 'libduckdb.dylib', 'Linux': 'libduckdb.so'}[platform.system()]
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             f.write('key=' + hashlib.sha256(identity).hexdigest()[:20] + '\n')
-            f.write('library=.ci-deps/duckdb/lib/' + name + '\n')
         PYTHON
     - uses: actions/cache@v5
       id: cache

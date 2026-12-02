@@ -65,10 +65,6 @@ Windows x86-64 in MSYS2 UCRT64. DuckDB's upstream archive is still named
 MINGW64 environment. The Windows archive is not compatible with MSVC. Use the matching `ARCH` and Make tool for your platform. Official prebuilt
 Linux libraries still require a compatible system C/C++ runtime.
 
-`--with-shared` additionally downloads the macOS/Linux shared library for the
-ctypes parity tests. Production builds still link the static archive. Request
-this on the initial install, or use a new prefix to add it later.
-
 The downloader records upstream provenance and third-party license source links.
 CI continues using the source builder below, including its aggregated license
 notices and controlled build flags; the downloader does not change CI caches.
@@ -90,8 +86,8 @@ On macOS add `ARCH=MAC` to Make. With MSYS2 UCRT64 use
 ARCH=WINDOWS ...` for Luna. The dependency build is PIC-enabled for future
 Python-extension reuse; it does not require Luna's unrelated `STATIC=1` option.
 
-The SDK includes a combined static archive, headers, license, provenance
-manifest and a matching shared library used only by the Python parity tests.
+The SDK includes a combined static archive, headers, license and provenance
+manifest. No shared library is built: tests query DuckDB through `destrat --sql`.
 The engine has no external-extension loader or HTTP client: core functions,
 Parquet and JSON work offline, without extension downloads.
 
@@ -162,10 +158,10 @@ Archives are uploaded on development builds as well as releases. The
 `check_duckdb.py` helper can also be run locally:
 
 ```sh
-python3 scripts/ci/check_duckdb.py --library .ci-deps/duckdb/lib/libduckdb.so
+python3 scripts/ci/check_duckdb.py
 ```
 
-Use `libduckdb.dylib` on macOS or `duckdb.dll` on Windows. `DUCKDB=1` also enables the native `libluna` result backends and `lunapi_t`
+`DUCKDB=1` also enables the native `libluna` result backends and `lunapi_t`
 import/export methods; see [native API documentation](../lunapi/RESULTS-IO.md).
 Python bindings and wheel integration remain separate.
 
@@ -335,9 +331,12 @@ factors and variables whose values are all whole numbers become BIGINT there.
 
 ```sh
 make -j8 DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb luna destrat destrat-sqlite
-python3 duckdb/test_parity.py .ci-deps/duckdb/lib/libduckdb.so
+python3 duckdb/test_parity.py
 ```
 
 This checks the catalog against the physical tables, cell-by-cell parity with
 the SQLite writer, reader output against `destrat-sqlite` for both formats, Parquet
-types and values, append, and output option conflicts.
+types and values, append, and output option conflicts. Its direct SQL checks
+run through `destrat --sql "SELECT ..." file.duckdb`, a developer option that
+opens a DuckDB result database read-only and prints the rows as JSON, so no
+DuckDB Python package or shared library is needed.

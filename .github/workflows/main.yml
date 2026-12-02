@@ -141,14 +141,14 @@ jobs:
           mingw32-make.exe -j${NUMBER_OF_PROCESSORS:-4} ARCH=WINDOWS DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb LGBM=1 LGBM_PATH=.ci-deps/windows-native/LightGBM FFTW=.ci-deps/windows-native/fftw
           cp ".ci-deps/windows-native/fftw/bin/libfftw3-3.dll" .
           cp ".ci-deps/windows-native/LightGBM/lib_lightgbm.dll" .
-          python3 scripts/ci/check_duckdb.py --library "${{ steps.duckdb.outputs.library }}"
+          python3 scripts/ci/check_duckdb.py
           v="${{ needs.release-meta.outputs.version }}"
           v="${v:-dev}"
           mkdir luna-${v}
           cp luna.exe destrat.exe destrat-sqlite.exe behead.exe .ci-deps/windows-native/fftw/bin/libfftw3-3.dll .ci-deps/windows-native/LightGBM/lib_lightgbm.dll ${MINGW_PREFIX}/bin/libgcc_s_seh-1.dll ${MINGW_PREFIX}/bin/libstdc++-6.dll ${MINGW_PREFIX}/bin/libgomp-1.dll ${MINGW_PREFIX}/bin/libwinpthread-1.dll luna-${v}/
           cp .ci-deps/duckdb/DUCKDB-LICENSE .ci-deps/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt .ci-deps/duckdb/manifest.json luna-${v}/
           zip -r win-luna.zip luna-${v}
-          python3 scripts/ci/check_duckdb.py --archive win-luna.zip --library "${{ steps.duckdb.outputs.library }}"
+          python3 scripts/ci/check_duckdb.py --archive win-luna.zip
       - uses: actions/upload-artifact@v6
         with:
           name: win-luna.zip
@@ -213,7 +213,7 @@ jobs:
         run: |
           make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb FFTW=${HOME}/fftw-${FFTW_VERSION} LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM ORT=0
           ./luna __LUNA_TESTS__ lgbm verbose
-          python3 scripts/ci/check_duckdb.py --static-lightgbm --library "${{ steps.duckdb.outputs.library }}"
+          python3 scripts/ci/check_duckdb.py --static-lightgbm
           v="${{ needs.release-meta.outputs.version }}"
           v="${v:-dev}"
           mkdir luna-${v}
@@ -227,7 +227,7 @@ jobs:
           cd ..
           cp .ci-deps/duckdb/DUCKDB-LICENSE .ci-deps/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt .ci-deps/duckdb/manifest.json luna-${v}/
           tar cvzf mac-luna.tar.gz luna-${v}/
-          python3 scripts/ci/check_duckdb.py --static-lightgbm --archive mac-luna.tar.gz --library "${{ steps.duckdb.outputs.library }}"
+          python3 scripts/ci/check_duckdb.py --static-lightgbm --archive mac-luna.tar.gz
       - uses: actions/upload-artifact@v6
         with:
           name: mac-luna.tar.gz
@@ -292,7 +292,7 @@ jobs:
         run: |
           make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM/ FFTW=$HOME/fftw-${FFTW_VERSION} ORT=0
           ./luna __LUNA_TESTS__ lgbm verbose
-          python3 scripts/ci/check_duckdb.py --static-lightgbm --library "${{ steps.duckdb.outputs.library }}"
+          python3 scripts/ci/check_duckdb.py --static-lightgbm
           v="${{ needs.release-meta.outputs.version }}"
           v="${v:-dev}"
           mkdir luna-${v}
@@ -306,7 +306,7 @@ jobs:
           cd ..
           cp .ci-deps/duckdb/DUCKDB-LICENSE .ci-deps/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt .ci-deps/duckdb/manifest.json luna-${v}/
           tar cvzf macos-arm64-luna.tar.gz luna-${v}/
-          python3 scripts/ci/check_duckdb.py --static-lightgbm --archive macos-arm64-luna.tar.gz --library "${{ steps.duckdb.outputs.library }}"
+          python3 scripts/ci/check_duckdb.py --static-lightgbm --archive macos-arm64-luna.tar.gz
     
       - uses: actions/upload-artifact@v6
         with:

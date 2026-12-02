@@ -1,7 +1,11 @@
 """Typed DuckDB output and reader checks. Run against a DUCKDB=1 build with
-destrat and destrat-sqlite also built; pass the path to the matching DuckDB shared library:
+destrat and destrat-sqlite also built:
 
-    python3 duckdb/test_parity.py /tmp/duckdb-2.0.1/libduckdb.dylib
+    python3 duckdb/test_parity.py
+
+Binaries are taken from the checkout, or from LUNA_TEST_BIN_DIR. Direct SQL
+checks use 'destrat --sql' (the same embedded DuckDB as Luna), so no DuckDB
+Python package or shared library is needed.
 
 Checks:
   * the catalog (luna_schema/tables/columns/factors) describes the physical tables
@@ -13,7 +17,6 @@ Checks:
   * conflicting output options leave existing files untouched
 """
 import csv
-import ctypes as c
 import json
 import math
 import os
@@ -55,24 +58,12 @@ def make_edf(path, epochs=6):
 
 
 class Duck:
-    """The same embedded SDK as Luna, with no Python package or CLI dependency."""
-    def __init__(self, lib, path):
-        self.lib = lib
-        self.db, self.con = c.c_void_p(), c.c_void_p()
-        assert lib.duckdb_open(os.fsencode(str(path)), c.byref(self.db)) == 0
-        assert lib.duckdb_connect(self.db, c.byref(self.con)) == 0
+    """Read-only SQL on a DuckDB result file via 'destrat --sql' (rows as dicts)."""
+    def __init__(self, path):
+        self.path = Path(path)
 
     def rows(self, query, tmp):
-        path = tmp / "query.json"
-        dest = str(path).replace("'", "''")
-        sql = f"COPY ({query}) TO '{dest}' (FORMAT JSON, ARRAY TRUE)"
-        if self.lib.duckdb_query(self.con, sql.encode(), None):
-            raise RuntimeError(query)
-        return json.loads(path.read_text())
-
-    def close(self):
-        self.lib.duckdb_disconnect(c.byref(self.con))
-        self.lib.duckdb_close(c.byref(self.db))
+        return json.loads(run(tmp, "destrat", "--sql", query, self.path).stdout)
 
 
 def number(v):
@@ -159,7 +150,7 @@ def match_cells(expected, actual):
                 raise AssertionError((k, ev, av))
 
 
-def test(tmp, lib):
+def test(tmp):
     make_edf(tmp / "sample.edf")
     (tmp / "events.annot").write_text("Event\tx\t.\t1.5\t2.75\t.\nArousal\tx\t.\t40\t43.5\t.\n")
     (tmp / "stages.annot").write_text("".join(f"{s}\t.\t.\t{30*i}\t{30*(i+1)}\t.\n"
@@ -170,7 +161,7 @@ def test(tmp, lib):
     run(tmp, "luna", tmp / "inputs.lst", "-d", "out.duckdb", "-s", COMMANDS)
 
     # catalog describes the physical tables
-    duck = Duck(lib, tmp / "out.duckdb")
+    duck = Duck(tmp / "out.duckdb")
     schema = {r["key"]: r["value"] for r in duck.rows("SELECT * FROM luna_schema", tmp)}
     assert schema["format"] == "luna-typed-results" and schema["version"] == "1", schema
     described = duck.rows("SELECT t.sql_name AS t, c.sql_name AS c, c.sql_type AS ty FROM luna_columns c "
@@ -183,7 +174,6 @@ def test(tmp, lib):
 
     # every SQLite value is a typed cell, and nothing else is
     match_cells(sqlite_cells(tmp / "out.db"), typed_cells(duck, tmp))
-    duck.close()
 
     # Precision only formats floating-point values; dates/times and integer
     # counts retain their values. SQLite uses its stored per-value types.
@@ -217,8 +207,8 @@ def test(tmp, lib):
     legacy = run(tmp, "destrat-sqlite", "out.db", "out.db", "+STATS", "-r", "E", "CH").stdout
     assert run(tmp, "destrat", "out.db", "out.duckdb", "+STATS", "-r", "E", "CH").stdout == legacy
 
-    # typed parquet == TSV
-    reader = Duck(lib, ":memory:")
+    # typed parquet == TSV (Parquet files are read through the result database)
+    reader = Duck(tmp / "out.duckdb")
     for args, types in [(["+STATS", "-r", "E", "CH"], {"ID": "VARCHAR", "E": "BIGINT", "CH": "VARCHAR", "MEAN": "DOUBLE"}),
                         (["+ANNOTS", "-r", "T", "INST", "ANNOT"], {"T": "VARCHAR", "START": "DOUBLE"})]:
         tsv = list(csv.reader(run(tmp, "destrat", "out.duckdb", *args).stdout.decode().splitlines(),
@@ -233,18 +223,16 @@ def test(tmp, lib):
         assert len(rows) == len(tsv)
         for row, line in zip(rows, tsv):
             assert all(same_value("NA" if v is None else v, t) for v, t in zip(row.values(), line)), (row, line)
-    reader.close()
     assert run(tmp, "destrat", "out.duckdb", "+STATS", "-t", tmp / "dump", "--parquet", tmp / "x.parquet", ok=False).returncode
 
     # append: -d --append continues refs and _seq; -a detects DuckDB by its header
     shutil.copy(tmp / "out.duckdb", tmp / "app.db")
     run(tmp, "luna", tmp / "inputs.lst", "-d", "app.db", "--append", "-s", COMMANDS)
     run(tmp, "luna", tmp / "inputs.lst", "-a", "app.db", "-s", COMMANDS)
-    duck = Duck(lib, tmp / "app.db")
+    duck = Duck(tmp / "app.db")
     assert duck.rows("SELECT count(*) AS n, count(DISTINCT indiv_ref) AS r FROM luna_individuals", tmp)[0] == {"n": 6, "r": 6}
     seq = duck.rows("SELECT count(*) AS n, count(DISTINCT _seq) AS d FROM STATS__CH_E", tmp)[0]
     assert seq["n"] == seq["d"]
-    duck.close()
     assert run(tmp, "luna", tmp / "inputs.lst", "-d", "out.db", "--append", "-s", "HEADERS", ok=False).returncode
 
     # Command errors close DuckDB before process shutdown, rolling back the
@@ -254,10 +242,9 @@ def test(tmp, lib):
         assert proc.returncode == 1, (proc.returncode, proc.stderr)
         assert proc.stderr.splitlines()[-1:] == [b"error : command requires parameter lag"], proc.stderr
         assert b"finishing" not in proc.stderr
-        duck = Duck(lib, tmp / args[1])
+        duck = Duck(tmp / args[1])
         expected = 0 if args[0] == "-d" else 6
         assert duck.rows("SELECT count(*) AS n FROM luna_individuals", tmp)[0]["n"] == expected
-        duck.close()
 
     # conflicting output options never touch existing files
     for flag in ["-o", "-a", "-t"]:
@@ -270,5 +257,7 @@ def test(tmp, lib):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        print("note: a DuckDB library argument is no longer needed; ignoring it", file=sys.stderr)
     with tempfile.TemporaryDirectory() as directory:
-        test(Path(directory), c.CDLL(sys.argv[1]))
+        test(Path(directory))

@@ -58,7 +58,7 @@ make -j"$(nproc)" ARCH=LINUX PORTABLE_LINUX=1 \
 python3 scripts/ci/test_linux_abi.py
 python3 scripts/ci/check_linux_abi.py .
 ./luna __LUNA_TESTS__ lgbm verbose
-python3 scripts/ci/check_duckdb.py --static-lightgbm --linux-baseline --library "${deps}/duckdb/lib/libduckdb.so"
+python3 scripts/ci/check_duckdb.py --static-lightgbm --linux-baseline
 
 version="${LUNA_PACKAGE_VERSION:-dev}"
 [[ "${version}" =~ ^[A-Za-z0-9._-]+$ ]]
@@ -78,5 +78,5 @@ Path(sys.argv[1]).write_text(json.dumps({
 }, indent=2) + '\n', encoding='utf-8')
 PYTHON
 tar -czf linux-luna.tar.gz -C "${package}" "luna-${version}"
-python3 scripts/ci/check_duckdb.py --static-lightgbm --linux-baseline --archive linux-luna.tar.gz --library "${deps}/duckdb/lib/libduckdb.so"
+python3 scripts/ci/check_duckdb.py --static-lightgbm --linux-baseline --archive linux-luna.tar.gz
 rm -rf "${package}"

@@ -43,7 +43,7 @@ def check_static_lightgbm(binary_dir):
             raise RuntimeError(f"Unexpected shared native dependency in {binary}: {dependencies}")
 
 
-def check(binary_dir, library, home=None, static_lightgbm=False, linux_baseline=False):
+def check(binary_dir, home=None, static_lightgbm=False, linux_baseline=False):
     binary_dir = Path(binary_dir).resolve()
     if linux_baseline:
         from check_linux_abi import check as check_linux_abi
@@ -66,7 +66,7 @@ def check(binary_dir, library, home=None, static_lightgbm=False, linux_baseline=
         deps = subprocess.check_output([*command, str(binary)], text=True)
         if re.search(r"(?:lib)?duckdb[^\s/]*\.(?:dylib|dll|so)", deps, re.IGNORECASE):
             raise RuntimeError(f"{binary} depends on a DuckDB shared library: {deps}")
-    subprocess.run([sys.executable, "duckdb/test_parity.py", str(Path(library).resolve())], env=env, check=True)
+    subprocess.run([sys.executable, "duckdb/test_parity.py"], env=env, check=True)
     # Release builds leave LSF off (LSF=0); confirm it stays hidden.
     subprocess.run([sys.executable, "tests/lsf_roundtrip.py", "--disabled", "--luna",
                     str(binary_dir / ("luna" + suffix))], env=env, check=True)
@@ -75,7 +75,6 @@ def check(binary_dir, library, home=None, static_lightgbm=False, linux_baseline=
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", default=".")
-    parser.add_argument("--library", required=True)
     parser.add_argument("--static-lightgbm", action="store_true", help="Require static LightGBM/FFTW and no OpenMP runtime")
     parser.add_argument("--linux-baseline", action="store_true", help="Require glibc <= 2.28 and static GCC/C++ runtimes")
     parser.add_argument("--archive", help="Extract and test a freshly packaged release")
@@ -96,6 +95,6 @@ if __name__ == "__main__":
                 raise RuntimeError("Expected exactly one Luna binary in release")
             home = Path(tmp) / "home"
             home.mkdir()
-            check(binaries[0].parent, args.library, str(home), args.static_lightgbm, args.linux_baseline)
+            check(binaries[0].parent, str(home), args.static_lightgbm, args.linux_baseline)
     else:
-        check(args.bin_dir, args.library, static_lightgbm=args.static_lightgbm, linux_baseline=args.linux_baseline)
+        check(args.bin_dir, static_lightgbm=args.static_lightgbm, linux_baseline=args.linux_baseline)

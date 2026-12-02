@@ -28,14 +28,6 @@ STATIC = {
     "linux-arm64-musl": "d83ef54db14dd00c30aefa4d462134ae1cf09783bf8879299c34b5e38746bcb3",
     "windows-mingw": "99a432db9e0edca8ddde279747f3dbd56605492f5a5d7eca879525a4c68f772c",
 }
-SHARED = {
-    "osx-amd64": "e12f174ef01575590ec6e27a5d475308680a9e15292691623d9848c0fc5a9ba8",
-    "osx-arm64": "d71e4800350f1135bc3f80a2e5cbcc01e199ca03759edf5a376db308b514b341",
-    "linux-amd64": "e25502612fed533a243b61f23a2a574daad030e7e88906222a5f0ab30d06769e",
-    "linux-arm64": "811e8b4d0226f5e531f583aadc798070ffb33b350e3823be563a2ebeb2c68593",
-    "linux-amd64-musl": "8c6309a332e9839e00eb766ea90e671b1e46b186a94f4aae69d3593ea16709a6",
-    "linux-arm64-musl": "229e78f13ba9ca71c75a537dc950b5908b492b18d0fdc1b894d308b28ea3cc75",
-}
 LICENSE_SHA = "075c33400ffcb0c586dd106a029d3e733e9da3693f8fcb9cebfc651c8a2f14e3"
 
 
@@ -140,8 +132,6 @@ int main() {
 
 def install(args):
     target = native_platform()
-    if args.with_shared and target not in SHARED:
-        raise RuntimeError("The matching shared-library option is available for macOS/Linux only")
     prefix = args.prefix.absolute()
     cache = args.cache_dir.absolute() if args.cache_dir else prefix.parent / ".duckdb-downloads" / VERSION
     if prefix.exists() or prefix.is_symlink():
@@ -154,8 +144,7 @@ def install(args):
             required = {"include/" + name for name in HEADERS} | {"include/luna_duckdb_static.h", "lib/libduckdb_static.a", "DUCKDB-LICENSE"}
             if (manifest.get("version") == VERSION and manifest.get("platform") == target
                     and isinstance(files, dict) and required.issubset(files) and all((prefix / name).is_file() and digest(prefix / name) == value for name, value in files.items())
-                    and (target != "windows-mingw" or manifest.get("msystem") == os.environ.get("MSYSTEM"))
-                    and (not args.with_shared or manifest.get("with_shared"))):
+                    and (target != "windows-mingw" or manifest.get("msystem") == os.environ.get("MSYSTEM"))):
                 print(f"Verified SDK already installed: {prefix}")
                 return prefix
         raise RuntimeError(f"Refusing to overwrite {prefix}; choose a different --prefix or move it aside")
@@ -198,17 +187,13 @@ def install(args):
         (sdk / "include/luna_duckdb_static.h").write_text("// Explicit core_functions/Parquet/JSON registration.\n", encoding="utf-8")
         shutil.copy2(loader, sdk / "static_extension_loader.c")
         shutil.copy2(license_file, sdk / "DUCKDB-LICENSE")
-        if args.with_shared:
-            name = f"duckdb-shared-libs-{target}.tar.gz"
-            shared = fetch(f"{RELEASE}/{name}", SHARED[target], cache, name)
-            extract_files(shared, ["libduckdb.dylib" if target.startswith("osx-") else "libduckdb.so"], sdk / "lib")
         print("Checking native link, embedded version, JSON and Parquet round trip...", flush=True)
         validate_sdk(sdk, work, cxx, target)
         files = {p.relative_to(sdk).as_posix(): digest(p) for p in sdk.rglob("*") if p.is_file()}
         (sdk / "manifest.json").write_text(json.dumps({
             "version": VERSION, "commit": COMMIT, "platform": target, "extensions": EXTENSIONS,
             "source": f"{RELEASE}/{filename}", "source_sha256": STATIC[target],
-            "with_shared": args.with_shared, "sha256": files, "msystem": os.environ.get("MSYSTEM"),
+            "sha256": files, "msystem": os.environ.get("MSYSTEM"),
             "third_party_licenses": f"https://github.com/duckdb/duckdb/tree/{COMMIT}/third_party",
         }, indent=2) + "\n", encoding="utf-8")
         sdk.rename(prefix)
@@ -219,7 +204,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=Path("duckdb-sdk"), help="SDK directory relative to your current directory (default: ./duckdb-sdk)")
     parser.add_argument("--cache-dir", type=Path, help="Verified archive cache (default: .duckdb-downloads/2.0.1 beside the SDK)")
-    parser.add_argument("--with-shared", action="store_true", help="Also download the macOS/Linux shared library for ctypes parity tests")
     args = parser.parse_args()
     try:
         installed = install(args)

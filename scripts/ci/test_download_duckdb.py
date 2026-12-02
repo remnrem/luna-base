@@ -18,7 +18,7 @@ spec.loader.exec_module(sdk)
 
 class DownloadTest(unittest.TestCase):
     def test_all_asset_digests_are_pinned(self):
-        for value in [*sdk.STATIC.values(), *sdk.SHARED.values(), sdk.LICENSE_SHA]:
+        for value in [*sdk.STATIC.values(), sdk.LICENSE_SHA]:
             self.assertRegex(value, r"^[0-9a-f]{64}$")
 
     def test_platform_selection(self):
@@ -62,7 +62,7 @@ class DownloadTest(unittest.TestCase):
             with patch.object(sdk, "native_platform", return_value="windows-mingw"), \
                  patch.dict(sdk.os.environ, {"MSYSTEM": "UCRT64"}):
                 with self.assertRaisesRegex(RuntimeError, "Refusing to overwrite"):
-                    sdk.install(argparse.Namespace(prefix=root, cache_dir=None, with_shared=False))
+                    sdk.install(argparse.Namespace(prefix=root, cache_dir=None))
 
     def test_verified_cache_is_reused(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -89,7 +89,7 @@ class DownloadTest(unittest.TestCase):
             keep = prefix / "user-file"
             keep.write_text("keep", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "Refusing to overwrite"):
-                sdk.install(argparse.Namespace(prefix=prefix, cache_dir=None, with_shared=False))
+                sdk.install(argparse.Namespace(prefix=prefix, cache_dir=None))
             self.assertEqual(keep.read_text(encoding="utf-8"), "keep")
 
     def test_only_requested_regular_files_are_extracted(self):

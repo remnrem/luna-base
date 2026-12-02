@@ -57,6 +57,7 @@
 #include "parquet.h"
 #include "catalog.h"
 #include "connection.h"
+#include "format.h"
 #include "schema.h"
 #include "reader_db.h"
 #include "real_text.h"
@@ -301,9 +302,35 @@ int main(int argc , char ** argv ) try
       return 0;
     }
 
+  // Developer option (used by duckdb/test_parity.py): run one SQL query against
+  // a DuckDB result database, opened read-only, and print the rows as a JSON
+  // array of objects. This uses the DuckDB engine linked into destrat, so tests
+  // need no separate DuckDB library or Python package.
+  if ( argc >= 2 && strcmp( argv[1] , "--sql" ) == 0 )
+    {
+      if ( argc != 4 )
+        Helper::halt( "usage: destrat --sql \"SELECT ...\" file.duckdb" );
+      if ( luna_duck::detect_format( argv[3] ) != luna_duck::file_format::duckdb )
+        Helper::halt( std::string( "--sql needs a DuckDB result database (luna -d): " ) + argv[3] );
+      luna_duck::connection db;
+      db.open( argv[3] , true );
+      luna_duck::result rows;
+      db.query( "SELECT CAST(to_json(q) AS VARCHAR) FROM (" + std::string( argv[2] ) + ") AS q" , rows );
+      const idx_t n = duckdb_row_count( &rows.data );
+      std::cout << "[";
+      for ( idx_t i = 0; i < n; ++i )
+        {
+          char * row = duckdb_value_varchar( &rows.data , 0 , i );
+          std::cout << ( i ? "," : "" ) << ( row ? row : "null" );
+          duckdb_free( row );
+        }
+      std::cout << "]\n";
+      return 0;
+    }
+
 
   if ( argc < 2 )
-    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY] [--parquet FILE] [--threads N]\n       destrat -v | --version" );
+    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY] [--parquet FILE] [--threads N]\n       destrat -v | --version\n       destrat --sql \"SELECT ...\" file.duckdb   (developer: read-only query, JSON rows)" );
 
   //
   // Get command line options

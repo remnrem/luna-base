@@ -71,11 +71,6 @@ def gnu_bundle(args, build_dir, output, work, loader):
         run(os.environ.get("AR", "ar"), "-M", input=script, text=True, cwd=work)
         run(os.environ.get("RANLIB", "ranlib"), work / "bundle.a")
     shutil.copy2(work / "bundle.a", output / "lib/libduckdb_static.a")
-    shared = build_dir / "src" / ("libduckdb.dylib" if platform.system() == "Darwin" else
-                                  "duckdb.dll" if os.name == "nt" else "libduckdb.so")
-    if os.name == "nt" and not shared.exists():
-        shared = build_dir / "src/libduckdb.dll"  # MinGW's default DLL prefix
-    return shared
 
 
 def msvc_bundle(args, build_dir, output, work, loader):
@@ -89,7 +84,6 @@ def msvc_bundle(args, build_dir, output, work, loader):
                                        build_dir / "extension" / e / (e + "_extension.lib")))
     run("lib", "/nologo", "/OUT:" + str(work / "bundle.lib"), work / "loader.obj", *archives)
     shutil.copy2(work / "bundle.lib", output / "lib/duckdb_static.lib")
-    return first_existing(build_dir / "src/Release/duckdb.dll", build_dir / "src/duckdb.dll")
 
 
 def compiler_identity(msvc):
@@ -125,9 +119,8 @@ def build(args):
     if os.environ.get("MACOSX_DEPLOYMENT_TARGET"):
         configure += ["-DCMAKE_OSX_DEPLOYMENT_TARGET=" + os.environ["MACOSX_DEPLOYMENT_TARGET"]]
     run(*configure)
+    # Static library and extensions only: tests query DuckDB through destrat --sql.
     targets = ["duckdb_static", *[e + "_extension" for e in EXTENSIONS]]
-    if not args.no_shared:
-        targets.append("duckdb")
     run(args.cmake, "--build", build_dir, "--config", "Release", "--parallel", args.jobs,
         "--target", *targets)
     (output / "include").mkdir(parents=True, exist_ok=True)
@@ -147,13 +140,9 @@ def build(args):
         loader = work / "static_extension_loader.c"
         run(os.sys.executable, source / "scripts/generate_static_extension_loader.py",
             "--output", loader, *EXTENSIONS)
-        shared = (msvc_bundle if msvc else gnu_bundle)(args, build_dir, output, work, loader)
+        (msvc_bundle if msvc else gnu_bundle)(args, build_dir, output, work, loader)
     (output / "include/luna_duckdb_static.h").write_text(
         "// This SDK includes an explicit static extension registry.\n", encoding="utf-8")
-    # A matching shared library is for Python ctypes parity checks only.
-    if not args.no_shared:
-        name = "duckdb.dll" if os.name == "nt" else shared.name
-        shutil.copy2(shared, output / "lib" / name)
     (output / "lunapi-link.txt").write_text("\n".join(system_libs()) + "\n", encoding="utf-8")
     manifest = {"version": VERSION, "commit": COMMIT, "extensions": EXTENSIONS,
                 "pic": True, "platform": platform.platform(),
@@ -181,6 +170,7 @@ if __name__ == "__main__":
     parser.add_argument("--toolchain", choices=("auto", "gnu", "msvc"), default="auto",
                         help="auto: msvc on native Windows outside MSYS2, otherwise gnu")
     parser.add_argument("--osx-arch", help="single macOS architecture (arm64 or x86_64)")
+    # The shared library is no longer built; the flag is accepted for existing callers.
     parser.add_argument("--no-shared", action="store_true",
-                        help="skip the shared library (only used by ctypes parity tests)")
+                        help="no effect (only the static library is built); kept for compatibility")
     build(parser.parse_args())
