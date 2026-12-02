@@ -6,8 +6,8 @@ destrat and destrat-sqlite also built; pass the path to the matching DuckDB shar
 Checks:
   * the catalog (luna_schema/tables/columns/factors) describes the physical tables
   * every non-missing SQLite datapoint appears exactly once as a typed cell
-  * destrat gives destrat-sqlite's wide output for SQLite and DuckDB inputs,
-    and the same long-output values (variable order within a row may differ)
+  * destrat gives destrat-sqlite's wide output for SQLite and DuckDB inputs
+    (-l, the long dump, is only in destrat-sqlite)
   * --parquet is typed and matches the TSV
   * -d --append continues refs and _seq; -a detects DuckDB by its header
   * conflicting output options leave existing files untouched
@@ -211,12 +211,9 @@ def test(tmp, lib):
         assert legacy, args
         assert run(tmp, "destrat", "out.db", *args).stdout == legacy, ("sqlite", args)
         assert run(tmp, "destrat", "out.duckdb", *args).stdout == legacy, ("duckdb", args)
-    for args in [["+STATS", "-r", "E", "CH", "-l"], ["+ANNOTS", "-r", "T", "INST", "ANNOT", "-l"]]:
-        legacy = run(tmp, "destrat-sqlite", "out.db", *args).stdout
-        assert run(tmp, "destrat", "out.db", *args).stdout == legacy, args
-        def body(out):
-            return sorted(line.split(b"\t", 1)[1] for line in out.splitlines())
-        assert body(run(tmp, "destrat", "out.duckdb", *args).stdout) == body(legacy), args
+    # -l (long dump) is only in destrat-sqlite; destrat rejects it
+    assert run(tmp, "destrat-sqlite", "out.db", "+STATS", "-r", "E", "CH", "-l").stdout
+    assert run(tmp, "destrat", "out.duckdb", "+STATS", "-r", "E", "CH", "-l", ok=False).returncode
     legacy = run(tmp, "destrat-sqlite", "out.db", "out.db", "+STATS", "-r", "E", "CH").stdout
     assert run(tmp, "destrat", "out.db", "out.duckdb", "+STATS", "-r", "E", "CH").stdout == legacy
 
@@ -237,7 +234,7 @@ def test(tmp, lib):
         for row, line in zip(rows, tsv):
             assert all(same_value("NA" if v is None else v, t) for v, t in zip(row.values(), line)), (row, line)
     reader.close()
-    assert run(tmp, "destrat", "out.duckdb", "+STATS", "-l", "--parquet", tmp / "x.parquet", ok=False).returncode
+    assert run(tmp, "destrat", "out.duckdb", "+STATS", "-t", tmp / "dump", "--parquet", tmp / "x.parquet", ok=False).returncode
 
     # append: -d --append continues refs and _seq; -a detects DuckDB by its header
     shutil.copy(tmp / "out.duckdb", tmp / "app.db")

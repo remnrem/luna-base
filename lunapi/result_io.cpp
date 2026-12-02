@@ -3,6 +3,8 @@
 #include "duckdb/format.h"
 #include "db/factor_types.h"
 #include "duckdb/reader_source.h"
+#include "lunapi/result_query.h"
+#include <sstream>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -15,6 +17,7 @@
 #include "duckdb/writer.h"
 #include "duckdb/parquet.h"
 #include "duckdb/catalog.h"
+#include "duckdb/reader_db.h"
 #include "cmddefs.h"
 #endif
 
@@ -176,11 +179,15 @@ duckdb_output_schema replay_schema(const std::vector<replay_table> &tables)
   return schema;
 }
 
-// Exact-factor DuckDB extracts can go straight through COPY, retaining schema
-// types (including all-null columns and unsigned interval endpoints).
+// Exact-factor DuckDB extracts go straight through COPY, retaining schema types
+// (including unsigned interval endpoints). Rows stream in stored order unless
+// sort is set (DuckDB then holds a sorted copy). Unless named in variables, a
+// declared variable with no values in the selection is left out, as in tables
+// read back; when no variable has values, all are kept for a typed empty file.
 void duckdb_parquet(const std::string &database, const std::string &path,
                     const std::string &command, const std::string &strata,
-                    const std::set<std::string> &variables, const std::set<std::string> &ids)
+                    const std::set<std::string> &variables, const std::set<std::string> &ids,
+                    bool sort)
 {
   using namespace luna_duck;
   connection db; db.open(database.c_str(),true);
@@ -205,12 +212,27 @@ void duckdb_parquet(const std::string &database, const std::string &path,
   }
   for (const auto &v : variables) if (!vars.count(v)) throw std::invalid_argument("unknown result variable: "+v);
   if (vars.empty()) throw std::invalid_argument("no result variables selected");
+  // no join: stored row order (see luna_results::indiv_sql)
+  const auto who=luna_results::indiv_sql(db,ids.empty(),ids);
+  std::string from=" FROM "+quote_ident(table->sql_name)+" AS t";
+  if (!who.keep.empty()) from+=" WHERE "+who.keep;
+  if (variables.empty()) {
+    std::string counts;
+    for (const auto &v : vars) counts+=(counts.empty()?"":", ")+std::string("count(t.")+quote_ident(v.second)+")";
+    luna_duck::cursor c(db,"SELECT "+counts+from);
+    if (c.next()) {
+      std::map<std::string,std::string> written;
+      int i=0;
+      for (const auto &v : vars) if (std::stoll(c.text(i++))) written.insert(v);
+      if (!written.empty()) vars.swap(written);
+    }
+  }
   std::set<std::string> output_names{"id"};
   auto claim=[&](std::string name) {
     std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){ return char(std::tolower(c)); });
     if (!output_names.insert(name).second) throw std::invalid_argument("duplicate Parquet output column: "+name);
   };
-  std::string query="SELECT i.indiv_id AS \"ID\"", order="i.indiv_id", present;
+  std::string query="SELECT "+who.id+" AS \"ID\"", order="\"ID\"", present;
   for (const auto &f : factors) {
     claim(f.first); const auto col="t."+quote_ident(f.second);
     query+=", "+col+" AS "+quote_ident(f.first); order+=", "+col;
@@ -220,22 +242,21 @@ void duckdb_parquet(const std::string &database, const std::string &path,
     query+=", "+col+" AS "+quote_ident(v.first);
     present+=(present.empty()?"":" OR ")+col+" IS NOT NULL";
   }
-  query+=" FROM "+quote_ident(table->sql_name)+" AS t JOIN luna_individuals AS i ON t._indiv=i.indiv_ref WHERE ("+present+")";
-  if (!ids.empty()) {
-    std::string selected;
-    for (const auto &id : ids) selected+=(selected.empty()?"":",")+quote_sql(id,'\'');
-    query+=" AND i.indiv_id IN ("+selected+")";
-  }
-  query+=" ORDER BY "+order+", t._seq";
+  query+=from+(who.keep.empty()?" WHERE (":" AND (")+present+")";
+  if (sort) query+=" ORDER BY "+order+", t._seq";
   db.exec("COPY ("+query+") TO "+quote_sql(path,'\'')+" (FORMAT PARQUET)");
 }
 
 #endif
 
+} // namespace
+
+namespace luna_results {
+
 // Reuse the reader adapters without any CLI globals or process-level entry point.
 rtables_t read_tables(const std::string &path, const std::set<std::string> &ids,
-                     std::vector<std::string> *observed, const std::string &command="",
-                     const std::set<std::string> &variables={}, const std::string &selected_strata="")
+                      std::vector<std::string> *observed, const std::string &command,
+                      const std::set<std::string> &variables, const std::string &selected_strata)
 {
 #ifdef HAS_DUCKDB
   auto source=luna_reader::open_source(path, false);
@@ -262,19 +283,28 @@ rtables_t read_tables(const std::string &path, const std::set<std::string> &ids,
     }
   for (const auto &v : variables) if (!matched_variables.count(v))
     throw std::invalid_argument("unknown result variable for selected command: "+v);
+  // A selected key (as the result cache names tables: sorted factors, E for
+  // epochs, T1_T2 for intervals) is matched in two steps: strata by their
+  // non-timepoint factors here, then the timepoint kind of each value below.
+  std::set<std::string> base;
+  if (!selected_strata.empty() && selected_strata!="BL") {
+    std::istringstream in(selected_strata);
+    std::string f;
+    while (std::getline(in,f,'_'))
+      if (f!=globals::epoch_strat && f!=globals::time_strat+"1" && f!=globals::time_strat+"2") base.insert(f);
+  }
   for (const auto &s : metadata.strata) {
     std::set<std::string> names;
     for (const auto &f : s.second.levels) {
       const auto &name=f.first.factor_name;
-      if (name.empty() || name[0]=='_') continue;
-      if (name==globals::time_strat) { names.insert(name+"1"); names.insert(name+"2"); }
-      else names.insert(name);
+      if (name.empty() || name[0]=='_' || name==globals::epoch_strat || name==globals::time_strat) continue;
+      names.insert(name);
     }
-    const auto label=names.empty()?"BL":Helper::stringize(names,"_");
-    if (selected_strata.empty() || selected_strata==label) strata.insert(s.first);
+    if (selected_strata.empty() || names==base) strata.insert(s.first);
   }
   luna_reader::extract_request_t request;
-  request.dump=true; request.include_root=selected_strata.empty() || selected_strata=="BL";
+  request.dump=true; request.include_root=selected_strata.empty() || base.empty();
+  std::map<std::pair<int,int>,bool> selected_keys;   // (stratum, timepoint kind) -> in the selected table
   request.inds=&individuals; request.cmds=&commands; request.vars=&vars; request.strata=&strata;
   retval_t ret;
   std::set<std::tuple<std::string,std::string,std::string>> boolean_columns;
@@ -286,6 +316,13 @@ rtables_t read_tables(const std::string &path, const std::set<std::string> &ids,
     const strata_t empty;
     const auto &s=dp.strata<0 ? empty : metadata.strata.at(dp.strata);
     const retval_factor_t fac(s,dp.tp);
+    if (!selected_strata.empty()) {
+      const auto k=std::make_pair(dp.strata, dp.tp.is_epoch() ? 1 : dp.tp.is_interval() ? 2 : 0);
+      auto hit=selected_keys.find(k);
+      if (hit==selected_keys.end())
+        hit=selected_keys.emplace(k,(fac.factors.empty()?std::string("BL"):Helper::sanitize(Helper::stringize(fac.factors,"_")))==selected_strata).first;
+      if (!hit->second) return;
+    }
     retval_strata_t level;
     for (const auto &f : s.levels) {
       const auto &name=f.first.factor_name;
@@ -333,7 +370,9 @@ rtables_t read_tables(const std::string &path, const std::set<std::string> &ids,
   }
   return result;
 }
-} // namespace
+} // namespace luna_results
+
+using luna_results::read_tables;
 
 bool lunapi_t::has_duckdb()
 {
@@ -447,7 +486,8 @@ std::vector<std::string> lunapi_t::import_db(const std::string &path, const std:
 
 void lunapi_t::export_parquet(const std::string &database, const std::string &path,
                               const std::string &command, const std::string &strata,
-                              const std::set<std::string> &variables, const std::set<std::string> &ids)
+                              const std::set<std::string> &variables, const std::set<std::string> &ids,
+                              bool sort)
 {
 #ifndef HAS_DUCKDB
   throw std::runtime_error("Parquet export requires DuckDB support compiled in");
@@ -461,18 +501,51 @@ void lunapi_t::export_parquet(const std::string &database, const std::string &pa
       (std::filesystem::exists(path) && std::filesystem::equivalent(database,path)))
     throw std::invalid_argument("Parquet output must differ from its input database");
   if (luna_duck::detect_format(database)==luna_duck::file_format::duckdb) {
-    duckdb_parquet(database,path,command,key,variables,ids);
+    duckdb_parquet(database,path,command,key,variables,ids,sort);
     return;
   }
   auto tables=read_tables(database,ids,nullptr,command,variables,key);
   const auto c=tables.tables.find(Helper::sanitize(command));
   if (c==tables.tables.end() || !c->second.count(key)) throw std::invalid_argument("no matching result table for Parquet export");
   const auto &t=c->second.at(key);
+  // Rows as read (stored order); on request sorted by ID then the factors.
+  std::vector<size_t> rows(t.nrows);
+  for (size_t r=0; r<rows.size(); ++r) rows[r]=r;
+  if (sort) {
+    const size_t nkeys=std::min(t.data.size(),size_t(1)+(key=="BL"?0:size_t(std::count(key.begin(),key.end(),'_')+1)));
+    auto less=[](const rtable_elem_t &a, const rtable_elem_t &b) {
+      auto num=[](const rtable_elem_t &x, double &d) {
+        if (const auto p=std::get_if<double>(&x)) d=*p;
+        else if (const auto p=std::get_if<int>(&x)) d=*p;
+        else if (const auto p=std::get_if<int64_t>(&x)) d=double(*p);
+        else if (const auto p=std::get_if<bool>(&x)) d=*p;
+        else return false;
+        return true;
+      };
+      const bool ma=std::holds_alternative<std::monostate>(a), mb=std::holds_alternative<std::monostate>(b);
+      if (ma||mb) return !ma && mb;  // missing last
+      double da,db;
+      const bool na=num(a,da), nb=num(b,db);
+      if (na&&nb) {
+        const auto ia=std::get_if<int64_t>(&a), ib=std::get_if<int64_t>(&b);
+        return ia&&ib ? *ia<*ib : da<db;
+      }
+      if (na!=nb) return na;  // numbers before text
+      return std::get<std::string>(a)<std::get<std::string>(b);
+    };
+    std::stable_sort(rows.begin(),rows.end(),[&](size_t x, size_t y) {
+      for (size_t k=0; k<nkeys; ++k) {
+        if (less(t.data[k][x],t.data[k][y])) return true;
+        if (less(t.data[k][y],t.data[k][x])) return false;
+      }
+      return false;
+    });
+  }
   std::vector<std::string> types;
   for (const auto &col : t.data) types.push_back(luna_duck::ltype_sql(infer(col)));
   luna_duck::parquet_table output;
   output.path=path; output.columns(t.cols,types);
-  for (int r=0; r<t.nrows; ++r) {
+  for (const size_t r : rows) {
     std::vector<luna_reader::cell_t> row;
     for (const auto &col : t.data) {
       const auto &v=col[r]; luna_reader::cell_t x;

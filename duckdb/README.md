@@ -93,7 +93,7 @@ Parquet and JSON work offline, without extension downloads.
 
 GitHub CI builds and tests on Linux x86-64, macOS Intel/ARM64 and Windows
 UCRT64. SDK caches are keyed by platform, architecture, compiler identity and
-dependency-script revision. Development pushes to `luna-2.0-dev` run CI too.
+dependency-script revision. Development pushes to `luna-1.9-dev` run CI too.
 Every job verifies the embedded version, checks the executables have no
 DuckDB shared-library dependency, runs parity tests, packages both readers,
 and repeats checks on the extracted archive with a fresh home directory.
@@ -213,9 +213,12 @@ recognised and rejected with a request to regenerate it with `-d`.
 
 ## Reader
 
-`destrat` takes the same options as the legacy `destrat-sqlite` and accepts any mix of
-SQLite and DuckDB inputs. It shares one front end (strata selection, wide
-merging, `-l`, `-t`, summaries) between two adapters:
+`destrat` takes the same options as the legacy `destrat-sqlite`, except the
+long one-line-per-value dump `-l`, the variable dictionary `-d` (variable
+descriptions come from Luna's command definitions instead) and the unused
+`-n` (all still in `destrat-sqlite`), and accepts any mix of SQLite and DuckDB inputs. It shares
+one front end (strata selection, wide merging, `-t`, summaries) between two
+adapters:
 
 * SQLite: the stored strata and datapoints, read as `destrat` reads them
 * DuckDB: strata synthesised from each table's level combinations, numbered in
@@ -224,9 +227,93 @@ merging, `-l`, `-t`, summaries) between two adapters:
 
 Values print as `destrat-sqlite` prints them from SQLite: whole-number reals as
 integers, other reals with 15 significant digits. Wide and `-t` output match
-`destrat-sqlite`. With `-l`, DuckDB inputs give the same values but list variables in
-column order within a row, since per-cell emission order is not stored.
+`destrat-sqlite`.
 Summary timestamps use DuckDB's timestamp format.
+
+Wide extraction of stored tables reads them directly. When a request selects
+exactly one typed DuckDB table in each input (`-r`/`-c` naming that table's
+factors, with `-s`/`+CMD`, `-v`, `-i`, `-p`, `-a` and level filters on
+non-time factors), the inputs hold different individuals (as
+`proc_parallel`'s per-worker results do), and the request is not `-x`,
+`destrat` does not stream values through the adapter. This covers wide
+output (text or `--parquet`), `-e`, the summaries (`--mean`, `--median`,
+`--sd`, `--range`, `--tabulate`, `--tabulate-all`, `--metrics-rows/-cols`) and
+`-t`. One pre-pass reads the
+table's level combinations (the adapter's strata and their order) with value
+counts, which fixes the output variables, columns and types; rows are then
+read in batches of individuals and ordered and merged in memory exactly as the
+general path does (individuals by ID; within one, rows in first-encounter
+order over stratum then emission order; later values replace earlier ones),
+and printed with the same formatters, so output is byte-for-byte the same.
+Batches are independent, so worker threads each read, order and lay out
+whole batches on their own DuckDB connection while the main thread writes
+finished batches strictly in order: output is the same for any number of
+threads. `--threads N` sets the number of threads (for DuckDB's queries too);
+the default is all cores. At most threads + 1 batches are in memory at once.
+
+`--parquet` does not stage the table in memory: each batch is laid out as
+typed columns and written by DuckDB's `COPY` from a table function; with
+several batches, each goes to its own file in a private temporary directory
+(the system temp directory, `TMPDIR`), and DuckDB then copies the parts in
+order into the output file and removes them. Columns are nullable (the staged
+writer marks a column not-null when it happens to hold no missing values).
+
+For a 144M-row PSD table (`+PSD -r F CH E`, 10 cores):
+
+| | text | `--parquet` |
+|---|---|---|
+| general path | 90 s, 17.6 GB | 80 s, 21 GB |
+| direct read, `--threads 1` | 20 s, 4.2 GB | 22 s, 4.3 GB |
+| direct read, `--threads 4` | 6.4 s, 4.5 GB | |
+| direct read, all cores | 5.5 s, 6.3 GB | 6.2 s, 6.6 GB |
+
+Three files holding that table's individuals between them read in 4.3 s and
+2.6 GB (general path: 81 s, 18 GB), with the same output as the single file.
+
+`-e` and the summaries need every output row in the general path's order (first
+encounter as it streams values: input by input, then by stratum, then emission
+order). One grouped query per input gives each row's first (stratum, `_seq`);
+`-e` then prints, for each individual, every row in that order. Summaries are
+computed per batch and merged in batch order, so each cell's values are in
+individual order as `display_aggregate` collects them; values are read as the
+general path reads them (the printed text, parsed back), so results are
+identical. On the PSD table:
+
+| | general path | direct read |
+|---|---|---|
+| `-r CH E -c F -v PSD --mean --median` | 73 s, 18 GB | 9.6 s, 7.8 GB |
+| `-r CH F E -v PSD --sd --range` | 66 s, 20 GB | 13.5 s, 8.3 GB |
+| `-r CH F E --tabulate --tabulate-all` | 45 s, 22 GB | 6.0 s, 4.9 GB |
+| `-r CH E -c F -v PSD -e` | 51 s, 19 GB | 3.5 s, 5.4 GB |
+
+`-t` writes each stored table (command and factor set) through the same path,
+with all factors as rows and `T` labelled `start-stop`; a table whose rows
+include values without a timepoint, or whose individuals overlap between
+inputs, is written by the general path, table by table. Dumping all 15 tables
+of the PSD file (13 GB of text) took 10.5 s and 9.9 GB (general path: 141 s,
+18 GB), with identical files.
+
+Each input is planned in turn (catalog, level combinations, row counts); if
+any input cannot be read directly, or an individual appears in more than one
+input, nothing has been written and every input is scanned again by the
+general path, which merges the rows (a shared individual is reported on
+stderr: `destrat: individual X appears in several inputs; using the general
+reader (slower)`). Any other request takes the general path. `DESTRAT_NO_FAST=1` forces
+the general path; `DESTRAT_FAST_VERBOSE=1` reports when the direct read is used,
+with timings. `tests/destrat_fast_check.py` compares the two paths query by
+query (with random databases from `tests/destrat_gen_dbs.py`, and sets split by
+individual from `tests/destrat_gen_split.py`); `tests/destrat_dump_check.py`
+compares `-t` directories.
+
+`-x` (a summary of the selected table: factor levels, individuals, commands
+and variables holding values) counts each table's values with one grouped
+query, rather than one filtered query per level combination: 0.8 s for the
+PSD table (25 s before).
+
+Reals print through `luna_reader::sqlite_real_text` (`duckdb/real_text.h`), a
+port of SQLite 3.41's `%!.15g` conversion, which is not correctly rounded and
+so cannot be replaced by a standard formatter; `tests/real_text_test.cc`
+checks it against `sqlite3_mprintf`.
 
 `-p N` (or `-pN`) formats only floating-point values to N decimal places; integer,
 boolean and text values (including dates and times) are unchanged. DuckDB
@@ -238,7 +325,7 @@ factors typed as declared (`T` as its `start_stop` label), and variable columns
 typed from their values (BIGINT, DOUBLE, BOOLEAN or VARCHAR). Values are not
 rounded by `-p`. SQLite files do not record integer vs real, so numeric
 factors and variables whose values are all whole numbers become BIGINT there.
-`--parquet` cannot be combined with `-l`, `-t`, summaries or `-z`.
+`--parquet` cannot be combined with `-t`, summaries or `-z`.
 
 ## Tests
 

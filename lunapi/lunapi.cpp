@@ -1550,6 +1550,9 @@ std::string lunapi_inst_t::eval_file( const std::string & cmdstr )
   cmd.replace_wildcards(id);
   // Include subject metadata in the transaction: failed subjects must not persist.
   writer.begin();
+  // As the CLI does per individual: a TAG set while evaluating a previous
+  // subject must not stratify this subject's file output.
+  writer.clear_tags();
   writer.id(id, edf_filename);
   cmd.eval(edf);
   if (globals::problem)

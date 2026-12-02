@@ -76,6 +76,13 @@ public:
   virtual std::set<std::string> variable_names() = 0;
   virtual int64_t count_values() = 0;
   virtual packets_t enumerate_stratum(int strata_id) = 0;           // (indiv, cmd, var) -> count
+  // enumerate_stratum for each of several strata (sources may do it in one pass)
+  virtual std::map<int, packets_t> enumerate_strata(const std::set<int> &strata_ids)
+  {
+    std::map<int, packets_t> r;
+    for (const int sid : strata_ids) r[sid] = enumerate_stratum(sid);
+    return r;
+  }
   virtual std::map<int, std::set<int>> vars_by_stratum() = 0;      // root reported as 1
   // distinct (command ID, stratum ID or -1 for root) holding selected values
   virtual std::vector<std::pair<int, int>> dump_sources(const std::set<int> &vars, const std::set<int> &inds) = 0;

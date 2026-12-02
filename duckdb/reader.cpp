@@ -34,7 +34,16 @@
 #include <unordered_map>
 #include <utility>
 #include <filesystem>
+#include <chrono>
+#include <functional>
 #include <charconv>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <string_view>
+#include <exception>
+#include <random>
 #include <cstdio>
 #ifdef WINDOWS
 #include <io.h>
@@ -46,6 +55,11 @@
 // Independent DuckDB port of utils/reader2.cpp.
 #include "reader_source.h"
 #include "parquet.h"
+#include "catalog.h"
+#include "connection.h"
+#include "schema.h"
+#include "reader_db.h"
+#include "real_text.h"
 
 #include "defs/defs.h"
 #include "helper/helper.h"
@@ -60,8 +74,6 @@ extern globals global;
 
 struct options_t {
   bool print_empty_rows; // -e
-  bool print_cmd_name;   // -n
-  bool long_format;      // -l
   double prec; // -p
   std::string prepend; // -a
   bool full;   // -f
@@ -77,6 +89,7 @@ struct options_t {
   bool tabulate_all = false;
   bool metrics_rows = false;
   bool metrics_layout_set = false;
+  int threads = 0;   // --threads N (0: all cores)
 
   char strata_delim;
   char faclvl_delim;
@@ -84,8 +97,6 @@ struct options_t {
   options_t()
     :
     print_empty_rows( false ) ,
-    print_cmd_name( false ) ,
-    long_format( false ) ,
     prec(3) ,
     prepend( "" ),
     full( true ) ,
@@ -165,8 +176,11 @@ struct output_file_t
 // Functions and structs
 //
 
-void dictionary();
 void extract();
+int fast_plan( const std::string & dump_command = "", const std::set<std::string> * dump_factors = nullptr );
+bool fast_emit();
+void fast_reset();
+bool fast_planned();
 void display();
 void display_aggregate();
 void summary();
@@ -204,7 +218,6 @@ std::set<int> inds_id;
 std::set<int> match_strata_ids;
 
 bool run_summary;
-bool run_dictionary;
 bool requested_variables = false;
 
 bool aggregate_requested()
@@ -277,7 +290,7 @@ int main(int argc , char ** argv ) try
 
 
   if ( argc < 2 )
-    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY] [--parquet FILE]" );
+    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY] [--parquet FILE] [--threads N]" );
 
   //
   // Get command line options
@@ -287,11 +300,10 @@ int main(int argc , char ** argv ) try
 
   run_summary = false; // dump by default, unless '-x'
 
-  run_dictionary = false;
 
   std::string cmd_spec = "."; // which luna command, if taking output from -r/-c , i.e. we need a -s too ('statement')
 
-  bool any_opt = false; // either -x, -l, -d or -r/-c : otherwise do summary
+  bool any_opt = false; // either -x, -d or -r/-c : otherwise do summary
 
   std::set<std::string> args_rvar, args_cvar, args_ind, args_var;
   std::set<std::string> warned_ambiguous_specs;
@@ -317,6 +329,13 @@ int main(int argc , char ** argv ) try
         any_opt = true;
         continue;
       }
+      if (std::string(argv[i]) == "--threads") {
+        int n = 0;
+        if (++i >= argc || !Helper::str2int(argv[i], &n) || n < 1)
+          Helper::halt("expecting a number of threads (1 or more) after --threads");
+        options.threads = n;
+        continue;
+      }
       if      ( strcmp( argv[i] , "--mean" ) == 0 ) { options.mean = true; any_opt = true; mode = '0'; }
       else if ( strcmp( argv[i] , "--median" ) == 0 ) { options.median = true; any_opt = true; mode = '0'; }
       else if ( strcmp( argv[i] , "--sd" ) == 0 ) { options.sd = true; any_opt = true; mode = '0'; }
@@ -340,10 +359,7 @@ int main(int argc , char ** argv ) try
           mode = '0';
         }
       else if ( strcmp( argv[i] , "-x" ) == 0 ) { run_summary = true; any_opt = true; mode = '0'; }
-      else if ( strcmp( argv[i] , "-l" ) == 0 ) { run_summary = false; any_opt = true; options.long_format = true; mode = '0'; }
-      else if ( strcmp( argv[i] , "-d" ) == 0 ) { run_dictionary = true; any_opt = true; mode = '0'; }
 
-      else if ( strcmp( argv[i] , "-n" ) == 0 ) { options.print_cmd_name = true; mode = '0'; }
       else if ( strcmp( argv[i] , "-e" ) == 0 ) { options.print_empty_rows = true; mode = '0'; }
       else if ( strcmp( argv[i] , "-z" ) == 0 ) options.compressed = true;
       else if ( strcmp( argv[i] , "-t" ) == 0 )
@@ -509,17 +525,17 @@ int main(int argc , char ** argv ) try
     Helper::halt( "--tabulate-all requires --tabulate" );
   if ( options.metrics_layout_set && ! ( options.mean || options.median || options.sd || options.range ) )
     Helper::halt( "--metrics-cols/--metrics-rows require a numeric summary option" );
-  if ( aggregate_requested() && ( run_summary || run_dictionary || options.long_format
+  if ( aggregate_requested() && ( run_summary
                                   || ! options.dump_directory.empty() || options.print_empty_rows ) )
-    Helper::halt( "summary options cannot be combined with -x, -d, -l, -t or -e" );
+    Helper::halt( "summary options cannot be combined with -x, -t or -e" );
 
   if ( ! options.dump_directory.empty() )
     {
       bool row_selection = false;
       for ( const auto & factor : args_rvar )
         if ( factor.empty() || factor[0] != '_' ) row_selection = true;
-      if ( run_summary || run_dictionary || options.long_format || row_selection || ! args_cvar.empty() )
-        Helper::halt( "-t writes all factor sets as rows; it cannot be combined with -r, -c, -l, -x or -d" );
+      if ( run_summary || row_selection || ! args_cvar.empty() )
+        Helper::halt( "-t writes all factor sets as rows; it cannot be combined with -r, -c or -x" );
     }
 
   //
@@ -529,9 +545,7 @@ int main(int argc , char ** argv ) try
   // Column identities are merged by factor names and levels across files.
 
   if (!parquet.path.empty()) {
-    if (options.long_format)
-      Helper::halt("--parquet writes wide output only; it cannot be combined with -l");
-    if (run_dictionary || run_summary || aggregate_requested() || options.compressed || !options.dump_directory.empty())
+    if (run_summary || aggregate_requested() || options.compressed || !options.dump_directory.empty())
       Helper::halt("--parquet supports wide extraction only");
     for (const auto &path : databases)
       if (std::filesystem::exists(parquet.path) && std::filesystem::equivalent(path,parquet.path))
@@ -618,10 +632,17 @@ int main(int argc , char ** argv ) try
   // Iterate over each database
   //
 
+  // Each input is scanned once. Wide extraction first tries the direct read
+  // of typed DuckDB tables (fast_plan for each input, then fast_emit); if any
+  // input cannot be read directly, or an individual appears in several
+  // inputs, nothing has been written and the inputs are scanned again by the
+  // general path.
+  bool announced = false;
+  auto scan = [&]( const bool fast ) -> bool {
   for (int d = 0 ; d < databases.size(); d++ )
     {
 
-      if ( databases.size() > 1 )
+      if ( databases.size() > 1 && ! announced )
 	std::cerr << "scanning " << d+1 << " of " << databases.size() << ": " << databases[d] << "\n";
 
       //
@@ -731,14 +752,6 @@ int main(int argc , char ** argv ) try
       // Perform actions
       //
 
-      if ( run_dictionary )
-	{
-	  dictionary();
-	  // and skip to next database
-	  close_reader_database();
-	  continue;
-	}
-
       //
       // Summary mode?
       //
@@ -799,8 +812,12 @@ int main(int argc , char ** argv ) try
 
       if ( run_summary )
 	summary();
+      else if ( fast )
+        {
+          if ( fast_plan() < 0 ) { close_reader_database(); return false; }
+        }
       else
-	extract(); // stream long output, or merge cells for wide output
+	extract(); // merge cells for wide output
 
       //
       // Done, move to the next DB
@@ -811,10 +828,21 @@ int main(int argc , char ** argv ) try
       close_reader_database();
 
     }
+  return true;
+  };
+
+  bool fast_done = false;
+  if ( ! run_summary && ! std::getenv( "DESTRAT_NO_FAST" ) )
+    {
+      if ( scan( true ) ) fast_done = fast_emit();
+      announced = databases.size() > 1;
+      fast_reset();
+    }
+  if ( ! fast_done ) scan( false );
 
   // all done?
 
-  if ( options.long_format || run_summary || run_dictionary )
+  if ( run_summary )
     {
       if (!parquet.path.empty()) parquet.finish();
       stdout_output.finish();
@@ -822,7 +850,7 @@ int main(int argc , char ** argv ) try
     }
 
   //
-  // Display all (unless already done via long-format)
+  // Display all
   //
 
   display();
@@ -994,6 +1022,10 @@ void summary()
 
   std::set<int>::const_iterator kk = match_strata_ids.begin();
 
+  // (indiv, cmd, var) counts of every selected stratum, in one pass where the
+  // source can (typed DuckDB: one grouped query per table)
+  std::map<int,packets_t> counted = source->enumerate_strata( match_strata_ids );
+
   std::map<std::string,int64_t> e_inds, e_cmds, e_vars;
   std::map<std::string,std::map<std::string,int64_t> > e_faclvl;
 
@@ -1004,7 +1036,7 @@ void summary()
       const strata_t & strata = writer.strata[ *kk ];
 
       // enumerate variables, for this strata
-      packets_t packets = enumerate_stratum(*kk);
+      const packets_t & packets = counted[ *kk ];
 
       packets_t::const_iterator pp = packets.begin();
       while ( pp != packets.end() )
@@ -1591,21 +1623,6 @@ bool get_matching_strata( bool show_table)
 
 
 
-void dictionary()
-{
-  std::map<int,var_t>::const_iterator vv = writer.variables.begin();
-  while ( vv != writer.variables.end() )
-    {
-      const var_t & var = vv->second;
-      output() << current_database << "\t"
-		<< var.var_name << "\t"
-		<< writer.commands[ var.cmd_id ].cmd_name << "\t"
-		<< var.var_label << "\n";
-      ++vv;
-    }
-}
-
-
 void open_reader_database( const std::string & filename )
 {
   writer.clear();
@@ -1656,7 +1673,6 @@ bool have_column_factor_order = false;
 struct labels_t
 {
   size_t row = 0, column = 0;
-  std::string long_label;
 };
 
 labels_t make_labels( int strata_id, const timepoint_t & timepoint )
@@ -1678,26 +1694,13 @@ labels_t make_labels( int strata_id, const timepoint_t & timepoint )
             + ( options.dump_directory.empty() ? "_" : "-" )
             + Helper::int2str( timepoint.stop );
 
-        if ( options.long_format )
-          {
-            if ( ! labels.long_label.empty() ) labels.long_label += '.';
-            // Preserve legacy long-output labels, including its E. prefix for T.
-            const std::string prefix = factor == "T" && timepoint.is_interval() ? "E" : factor;
-            labels.long_label += prefix + "." + level;
-          }
-        else if ( cfacs.count( factor ) )
+        if ( cfacs.count( factor ) )
           {
             if ( ! factor.empty() && factor[0] != '_' ) columns.emplace( factor, level );
           }
         else
           rows.emplace( factor, level );
       }
-
-  if ( options.long_format )
-    {
-      if ( labels.long_label.empty() ) labels.long_label = ".";
-      return labels;
-    }
 
   auto row = output_row_ids.emplace( std::move(rows), output_row_ids.size() );
   labels.row = row.first->second;
@@ -1734,7 +1737,7 @@ void extract()
   req.vars = &vars_id;
   req.cmds = &cmds_id;
 
-  if ( ! options.long_format && ! have_column_factor_order )
+  if ( ! have_column_factor_order )
     {
       // Preserve a single file's existing column labels; use that same
       // factor order for subsequent files, irrespective of their local IDs.
@@ -1748,7 +1751,7 @@ void extract()
 
   int previous_stratum = -2, previous_timepoint = -2;
   labels_t labels;
-  // Reuse label IDs within a stratum; long output retains just its last label.
+  // Reuse label IDs within a stratum.
   std::unordered_map<int,labels_t> label_cache;
   std::unordered_map<int,output_individual_t *> individual_cache;
   std::unordered_map<int,size_t> variable_cache;
@@ -1762,26 +1765,15 @@ void extract()
         {
           if ( stratum != previous_stratum ) label_cache.clear();
           auto cached = label_cache.find( tp );
-          if ( ! options.long_format && cached != label_cache.end() )
+          if ( cached != label_cache.end() )
             labels = cached->second;
           else
             {
               labels = make_labels( stratum, dp.tp );
-              if ( ! options.long_format ) label_cache.emplace( tp, labels );
+              label_cache.emplace( tp, labels );
             }
           previous_stratum = stratum;
           previous_timepoint = tp;
-        }
-
-      if ( options.long_format )
-        {
-          output() << current_database << '\t'
-                   << writer.individuals.at( dp.indiv ).indiv_name << '\t'
-                   << writer.commands.at( dp.cmd ).cmd_name << '\t'
-                   << labels.long_label << '\t'
-                   << writer.variables.at( dp.var ).var_name << '\t'
-                   << luna_reader::cell_text( dp.value ) << '\n';
-          return;
         }
 
       auto person = individual_cache.find( dp.indiv );
@@ -2312,6 +2304,13 @@ void dump_all( const std::string & command, const std::set<std::string> & people
 
   size_t active = databases.size();
   size_t written = 0;
+  auto use = [&]( size_t d ) {
+    if ( active == d ) return;
+    if ( active != databases.size() ) close_reader_database();
+    active = d;
+    current_database = databases[active];
+    open_reader_database( current_database );
+  };
   for ( const auto & entry : tables )
     {
       clear_output_table();
@@ -2320,15 +2319,39 @@ void dump_all( const std::string & command, const std::set<std::string> & people
       baseline_request = false;
       // Include NULL as well as non-NULL timepoints when dumping stored data.
       req_timepoints = true;
+
+      // A table read directly from typed DuckDB inputs (see fast_plan); else,
+      // or if an individual is in several inputs, the general path below.
+      if ( ! std::getenv( "DESTRAT_NO_FAST" ) )
+        {
+          fast_reset();
+          bool direct = true;
+          for ( const auto & part : entry.second.sources )
+            {
+              use( part.first );
+              if ( ! dump_selection( people, filter_variables ) ) continue;
+              match_strata_ids = part.second.strata;
+              cmds_id = part.second.commands;
+              dump_include_root = part.second.root;
+              if ( fast_plan( entry.first.first, &entry.first.second ) < 0 ) { direct = false; break; }
+            }
+          bool done = false;
+          if ( direct && fast_planned() )
+            {
+              output_file_t file;
+              file.open( entry.second.filename.string(), options.compressed );
+              done = fast_emit();
+              file.finish();
+              if ( done ) ++written;
+            }
+          else if ( direct ) done = true;   // nothing selected: no file, as below
+          fast_reset();
+          if ( done ) continue;
+        }
+
       for ( const auto & part : entry.second.sources )
         {
-          if ( active != part.first )
-            {
-              if ( active != databases.size() ) close_reader_database();
-              active = part.first;
-              current_database = databases[active];
-              open_reader_database( current_database );
-            }
+          use( part.first );
           if ( ! dump_selection( people, filter_variables ) ) continue;
           match_strata_ids = part.second.strata;
           cmds_id = part.second.commands;
@@ -2345,4 +2368,1541 @@ void dump_all( const std::string & command, const std::set<std::string> & people
   if ( active != databases.size() ) close_reader_database();
   clear_output_table();
   std::cerr << "wrote " << written << " combined table(s) to " << directory.string() << "\n";
+}
+
+
+// ---------------------------------------------------------------------------
+// Wide extraction from one typed DuckDB table, without per-value emission.
+//
+// The general path (extract + display) streams every value through the source
+// adapter, sorted by (stratum, _seq), and holds the whole output table as maps
+// of cells. When a request selects exactly one stored table of a single typed
+// DuckDB input, for wide output (no -e, -t, -x, -d or summaries, no column
+// factor or level filter on E/T), this gives the same output from a few
+// queries: a pre-pass over the table's factor-level combinations (the
+// adapter's strata, numbered by first emission, min _seq) with their value
+// counts, which fixes the output variables, columns and types; then the rows,
+// read in batches of individuals and ordered and merged in memory exactly as
+// extract() does (individuals by name; within one, rows in first-encounter
+// order over (stratum, _seq); a later value replaces an earlier one), and
+// printed with the same formatters. DESTRAT_NO_FAST=1 forces the general path.
+// ---------------------------------------------------------------------------
+
+namespace fast {
+
+using namespace luna_duck;
+using luna_reader::cell_t;
+
+// A streaming query with typed chunk access.
+class rows_t {
+  duckdb_prepared_statement stmt = nullptr;
+  duckdb_result res{};
+  bool have = false;
+public:
+  duckdb_data_chunk chunk = nullptr;
+  idx_t size = 0;
+  rows_t( connection & db, const std::string & sql ) : rows_t( db.handle, sql ) { }
+  rows_t( duckdb_connection handle, const std::string & sql )
+  {
+    if ( duckdb_prepare( handle, sql.c_str(), &stmt ) != DuckDBSuccess )
+      throw std::runtime_error( duckdb_prepare_error( stmt ) );
+    duckdb_pending_result pending;
+    if ( duckdb_pending_prepared_streaming( stmt, &pending ) != DuckDBSuccess )
+      {
+        const std::string e = duckdb_pending_error( pending );
+        duckdb_destroy_pending( &pending );
+        throw std::runtime_error( e );
+      }
+    const auto state = duckdb_execute_pending( pending, &res );
+    duckdb_destroy_pending( &pending );
+    have = true;
+    if ( state != DuckDBSuccess ) throw std::runtime_error( duckdb_result_error( &res ) );
+  }
+  rows_t( const rows_t & ) = delete;
+  ~rows_t()
+  {
+    if ( chunk ) duckdb_destroy_data_chunk( &chunk );
+    if ( have ) duckdb_destroy_result( &res );
+    duckdb_destroy_prepare( &stmt );
+  }
+  bool next()
+  {
+    while ( true )
+      {
+        if ( chunk ) duckdb_destroy_data_chunk( &chunk );
+        chunk = duckdb_fetch_chunk( res );
+        if ( ! chunk )
+          {
+            if ( const char * e = duckdb_result_error( &res ) ) throw std::runtime_error( e );
+            return false;
+          }
+        size = duckdb_data_chunk_get_size( chunk );
+        if ( size ) return true;
+      }
+  }
+  template <class T> const T * data( idx_t c ) const
+  { return static_cast<const T *>( duckdb_vector_get_data( duckdb_data_chunk_get_vector( chunk, c ) ) ); }
+  uint64_t * valid( idx_t c ) const { return duckdb_vector_get_validity( duckdb_data_chunk_get_vector( chunk, c ) ); }
+  static bool ok( uint64_t * v, idx_t r ) { return ! v || duckdb_validity_row_is_valid( v, r ); }
+  std::string text( idx_t c, idx_t r ) const
+  {
+    duckdb_string_t x = data<duckdb_string_t>( c )[r];
+    return std::string( duckdb_string_t_data( &x ), duckdb_string_t_length( x ) );
+  }
+};
+
+// SQL type a column is read as (as typed_source's stream_t::cell reads it).
+const char * read_type( ltype t )
+{
+  switch ( t ) {
+  case ltype::integer: return "BIGINT";
+  case ltype::real: return "DOUBLE";
+  case ltype::boolean: return "BOOLEAN";
+  case ltype::timepoint: return "UBIGINT";
+  default: return "VARCHAR";
+  }
+}
+
+// One value of a column read as read_type(t), as typed_source's cell().
+cell_t read_cell( const rows_t & q, idx_t c, idx_t r, ltype t )
+{
+  cell_t x;
+  if ( ! rows_t::ok( q.valid( c ), r ) ) return x;
+  switch ( t ) {
+  case ltype::integer: x.kind = cell_t::integer; x.i = q.data<int64_t>( c )[r]; break;
+  case ltype::real: x.kind = cell_t::real; x.d = q.data<double>( c )[r]; break;
+  case ltype::boolean: x.kind = cell_t::boolean; x.i = q.data<bool>( c )[r]; break;
+  case ltype::timepoint: x.kind = cell_t::integer; x.i = int64_t( q.data<uint64_t>( c )[r] ); break;
+  default: x.kind = cell_t::text; x.s = q.text( c, r );
+  }
+  return x;
+}
+
+// A factor level as the typed adapter names it (writer_t::level formatting).
+std::string level_text( const cell_t & c )
+{
+  switch ( c.kind ) {
+  case cell_t::integer: return std::to_string( c.i );
+  case cell_t::real: return Helper::dbl2str( c.d );
+  case cell_t::text: return c.s;
+  default: return ".";
+  }
+}
+
+int value_kind( ltype t )
+{
+  switch ( t ) {
+  case ltype::integer: case ltype::timepoint: return cell_t::integer;
+  case ltype::real: return cell_t::real;
+  case ltype::boolean: return cell_t::boolean;
+  default: return cell_t::text;
+  }
+}
+
+struct tvar_t {
+  std::string name, sql;
+  ltype type = ltype::text;
+};
+
+struct combo_t {
+  std::vector<cell_t> values;         // non-time factor levels (factor-column order)
+  std::vector<std::string> levels;    // their level names
+  int64_t first = 0;                  // min _seq: stratum order
+  std::vector<int64_t> counts;        // selected values per variable
+  int64_t rows = 0;                   // selected rows with any value
+  int rank = 0, row_part = 0, column = 0;
+};
+
+// One variable's values in a batch, typed, with presence.
+struct values_t {
+  int kind = cell_t::null;             // the cell kind of every value
+  bool timepoint = false;              // read as UBIGINT
+  std::vector<int64_t> i;              // integer, boolean
+  std::vector<double> d;               // real
+  std::vector<std::string> s;          // text
+  std::vector<uint8_t> ok;
+  void clear() { i.clear(); d.clear(); s.clear(); ok.clear(); }
+
+  void append( const rows_t & q, idx_t c, idx_t m )
+  {
+    uint64_t * valid = q.valid( c );
+    const size_t base = ok.size();
+    ok.resize( base + m );
+    for ( idx_t r = 0; r < m; ++r ) ok[ base + r ] = rows_t::ok( valid, r );
+    switch ( kind ) {
+    case cell_t::integer:
+      if ( timepoint ) { const uint64_t * x = q.data<uint64_t>( c ); for ( idx_t r = 0; r < m; ++r ) i.push_back( int64_t( x[r] ) ); }
+      else { const int64_t * x = q.data<int64_t>( c ); i.insert( i.end(), x, x + m ); }
+      break;
+    case cell_t::boolean: { const bool * x = q.data<bool>( c ); for ( idx_t r = 0; r < m; ++r ) i.push_back( x[r] ); break; }
+    case cell_t::real: { const double * x = q.data<double>( c ); d.insert( d.end(), x, x + m ); break; }
+    default:
+      for ( idx_t r = 0; r < m; ++r ) s.push_back( ok[ base + r ] ? q.text( c, r ) : std::string() );
+    }
+  }
+
+  cell_t cell( size_t r ) const
+  {
+    cell_t x;
+    if ( ! ok[r] ) return x;
+    x.kind = cell_t::kind_t( kind );
+    if ( kind == cell_t::real ) x.d = d[r];
+    else if ( kind == cell_t::text ) x.s = s[r];
+    else x.i = i[r];
+    return x;
+  }
+
+  // format_value( cell( r ) ) for a present value, appended to out
+  void text( size_t r, std::string & out ) const
+  {
+    char buf[64];
+    switch ( kind ) {
+    case cell_t::integer: out.append( buf, std::to_chars( buf, buf + sizeof buf, i[r] ).ptr ); return;
+    case cell_t::boolean: out += i[r] ? '1' : '0'; return;
+    case cell_t::text: out += s[r].empty() ? std::string( "NA" ) : s[r]; return;
+    default: break;
+    }
+    if ( ! options.full ) { out += format_value( cell( r ) ); return; }
+    const double v = d[r];
+    // as luna_reader::cell_text: whole-number reals as integers, else %!.15g
+    if ( std::isfinite( v ) && v == std::floor( v ) && v > -9.2233720368547e18 && v < 9.2233720368547e18 )
+      out.append( buf, std::to_chars( buf, buf + sizeof buf, int64_t( v ) ).ptr );
+    else
+      out.append( buf, luna_reader::sqlite_real_text( v, buf ) );
+  }
+};
+
+// One batch of stored rows, columnar.
+struct batch_t {
+  std::vector<int64_t> indiv, seq, epoch;
+  std::vector<uint64_t> start, stop;
+  std::vector<int32_t> combo;
+  std::vector<values_t> values;        // per table variable
+};
+
+struct person_t { std::vector<int64_t> refs; int64_t rows = 0; };
+
+// One input planned for the direct read (fast_plan), completed by fast_emit.
+struct file_t {
+  std::string path, table;
+  int e_col = -1, t_col = -1;
+  std::string e_sql, t0_sql, t1_sql;
+  std::vector<std::string> fnames, fsql;   // non-time factor columns
+  std::vector<ltype> ftypes;
+  std::vector<tvar_t> tvars;
+  std::string where, present;
+  std::vector<combo_t> combos;
+  std::vector<int> selected;
+  std::map<std::string,person_t> persons;
+  // set by fast_emit
+  std::vector<std::vector<std::string>> row_parts;
+  std::vector<std::vector<cell_t>> part_cells;
+  std::vector<int> grid_of_var;   // per tvar: output variable, or -1
+  std::vector<int> var_of_out;    // per output variable: tvar, or -1
+  std::vector<int> part_global;   // per row part: global row part
+  std::string rows_sql, from_sql, idx_sql;
+  idx_t first_var = 0;
+};
+
+std::vector<file_t> files;
+std::vector<std::string> column_order;
+bool have_column_order = false;
+double t_plan = 0;
+
+} // namespace fast
+
+bool fast_planned() { return ! fast::files.empty(); }
+void fast_reset() { fast::files.clear(); fast::column_order.clear(); fast::have_column_order = false; fast::t_plan = 0; }
+
+// Threads for the direct read and its DuckDB queries (--threads N, else all cores).
+unsigned fast_threads()
+{
+  return options.threads > 0 ? unsigned( options.threads ) : std::max( 1u, std::thread::hardware_concurrency() );
+}
+
+// Plans the direct read of the current input (called for each input in turn,
+// after strata matching): returns -1 if this input cannot be read directly,
+// in which case every input takes the general path. Reads only the input's
+// catalog, its level combinations (the adapter's strata, in their order) with
+// value counts, and per-individual row counts; fast_emit() does the rest.
+int fast_plan( const std::string & dump_command, const std::set<std::string> * dump_factors )
+{
+  using namespace fast;
+  const bool verbose = std::getenv( "DESTRAT_FAST_VERBOSE" ) != nullptr;
+  const auto started_at = std::chrono::steady_clock::now();
+
+  // -t (dump_all) plans one stored table at a time: its command and factor
+  // set, every value (timepoints need not be requested), all as rows.
+  const bool dump = dump_factors != nullptr;
+  if ( std::string( source->format() ) != "DuckDB" ) return -1;
+  if ( run_summary || baseline_request ) return -1;
+  if ( ! dump && ( ! options.dump_directory.empty() || ! cmds_id.empty() || match_strata_ids.empty() ) ) return -1;
+  if ( cfacs.count( "E" ) || cfacs.count( "T" ) ) return -1;
+
+  // the matched stored factor set and command
+  std::string command = dump_command;
+  std::set<std::string> factors;
+  if ( dump ) factors = *dump_factors;
+  else
+    for ( const auto & f : fmatch.factors )
+      if ( ! f.factor_name.empty() && f.factor_name[0] == '_' ) command = f.factor_name.substr( 1 );
+      else factors.insert( f.factor_name );
+  if ( command.empty() ) return -1;
+
+  std::map<std::string,const request_t *> level_requests;
+  for ( const auto * requests : { &rvars, &cvars } )
+    for ( const auto & r : *requests )
+      if ( r.is_level_specific() )
+        {
+          if ( r.fac == "E" || r.fac == "T" || r.fac.empty() || r.fac[0] == '_' ) return -1;
+          level_requests[ r.fac ] = &r;
+        }
+
+  connection db;
+  db.open( current_database.c_str(), true );
+  db.exec( "SET threads = " + std::to_string( fast_threads() ) );
+  const catalog_t cat = load_catalog( db );
+
+  // exactly one stored table for this command and factor set
+  const table_def * table = nullptr;
+  int e_col = -1, t_col = -1;
+  std::vector<int> fcols;
+  for ( const auto & t : cat.tables )
+    {
+      if ( t.command != command ) continue;
+      std::set<std::string> names;
+      int e = -1, tc = -1;
+      std::vector<int> fc;
+      for ( const auto & c : t.columns )
+        if ( c.role == role_factor && c.name == "E" ) { e = c.ordinal; names.insert( c.name ); }
+        else if ( c.role == role_factor ) { fc.push_back( c.ordinal ); names.insert( c.name ); }
+        else if ( c.role == role_interval_start ) { tc = c.ordinal; names.insert( c.name ); }
+      if ( names != factors ) continue;
+      if ( table ) return -1;
+      table = &t; e_col = e; t_col = tc; fcols = fc;
+    }
+  if ( ! table ) return -1;
+  if ( t_col >= 0 && table->columns[t_col].name != "T" ) return -1;
+  if ( ! dump && ( e_col >= 0 || t_col >= 0 ) != req_timepoints ) return -1;
+
+  // Column labels use the factor declaration order of the first input that
+  // reaches extraction (as extract() does).
+  if ( ! have_column_order )
+    {
+      for ( const auto & f : writer.factors )
+        if ( cfacs.count( f.second.factor_name ) && ! f.second.factor_name.empty()
+             && f.second.factor_name[0] != '_' )
+          column_order.push_back( f.second.factor_name );
+      have_column_order = true;
+    }
+
+  auto col = [&]( int c ) { return "t." + quote_ident( table->columns[c].sql_name ); };
+
+  file_t F;
+  F.path = current_database;
+  F.table = table->sql_name;
+  F.e_col = e_col; F.t_col = t_col;
+  if ( e_col >= 0 ) F.e_sql = col( e_col );
+  if ( t_col >= 0 ) { F.t0_sql = col( t_col ); F.t1_sql = col( t_col + 1 ); }
+  for ( const int c : fcols )
+    {
+      F.fnames.push_back( table->columns[c].name );
+      F.fsql.push_back( col( c ) );
+      F.ftypes.push_back( table->columns[c].type );
+    }
+  for ( const auto & c : table->columns )
+    if ( c.role == role_variable && vars.count( c.name ) )
+      F.tvars.push_back( { c.name, col( c.ordinal ), c.type } );
+  if ( verbose ) std::cerr << "destrat: fast path, " << F.path << ", table " << table->sql_name << "\n";
+  if ( F.tvars.empty() ) return 0;   // nothing selected from this input
+  const size_t nv = F.tvars.size(), nf = fcols.size();
+
+  // selected rows: individuals, a timepoint (when requested), any value
+  std::set<std::string> people;
+  for ( const int id : inds_id ) people.insert( writer.individuals.at( id ).indiv_name );
+  F.where = "TRUE";
+  if ( ! people.empty() )
+    {
+      std::string refs;
+      cursor c( db, "SELECT indiv_ref, indiv_id FROM luna_individuals" );
+      while ( c.next() )
+        if ( people.count( c.text( 1 ) ) ) refs += ( refs.empty() ? "" : "," ) + c.text( 0 );
+      if ( refs.empty() ) return 0;
+      F.where += " AND t._indiv IN (" + refs + ")";
+    }
+  if ( ! dump )
+    {
+      if ( e_col >= 0 ) F.where += " AND " + col( e_col ) + " IS NOT NULL";
+      if ( t_col >= 0 ) F.where += " AND " + col( t_col ) + " IS NOT NULL";
+    }
+  else if ( e_col >= 0 || t_col >= 0 )
+    {
+      // -t keeps values without a timepoint; they take the general path
+      cursor c( db, "SELECT count(*) FROM " + quote_ident( F.table ) + " AS t WHERE "
+                + ( e_col >= 0 ? col( e_col ) : col( t_col ) ) + " IS NULL" );
+      if ( c.next() && c.text( 0 ) != "0" ) return -1;
+    }
+  for ( const auto & v : F.tvars ) F.present += ( F.present.empty() ? "(" : " OR " ) + v.sql + " IS NOT NULL";
+  F.present += ")";
+
+  // Pre-pass: level combinations (strata), numbered by first emission over
+  // the whole table, with selected value counts.
+  auto & combos = F.combos;
+  {
+    std::string q = "SELECT ";
+    for ( size_t f = 0; f < nf; ++f )
+      q += "CAST(" + F.fsql[f] + " AS " + read_type( F.ftypes[f] ) + "), ";
+    q += "min(t._seq)";
+    for ( const auto & v : F.tvars ) q += ", count(" + v.sql + ") FILTER (WHERE " + F.where + ")";
+    q += ", count(*) FILTER (WHERE " + F.where + " AND " + F.present + ")";
+    q += " FROM " + quote_ident( F.table ) + " AS t";
+    if ( nf ) q += " GROUP BY ALL";
+    rows_t r( db, q );
+    while ( r.next() )
+      for ( idx_t i = 0; i < r.size; ++i )
+        {
+          if ( ! rows_t::ok( r.valid( nf ), i ) ) continue;   // empty table
+          combo_t c;
+          for ( size_t f = 0; f < nf; ++f )
+            {
+              c.values.push_back( read_cell( r, f, i, F.ftypes[f] ) );
+              c.levels.push_back( level_text( c.values.back() ) );
+            }
+          c.first = r.data<int64_t>( nf )[i];
+          for ( size_t v = 0; v < nv; ++v ) c.counts.push_back( r.data<int64_t>( nf + 1 + v )[i] );
+          c.rows = r.data<int64_t>( nf + 1 + nv )[i];
+          combos.push_back( std::move( c ) );
+        }
+  }
+  std::sort( combos.begin(), combos.end(), []( const combo_t & a, const combo_t & b ) { return a.first < b.first; } );
+
+  // strata kept by level filters, holding values
+  for ( size_t k = 0; k < combos.size(); ++k )
+    {
+      combos[k].rank = int( k );
+      bool keep = combos[k].rows > 0;
+      for ( size_t f = 0; f < nf && keep; ++f )
+        {
+          const auto r = level_requests.find( F.fnames[f] );
+          if ( r != level_requests.end() && ! r->second->includes( combos[k].levels[f] ) ) keep = false;
+        }
+      if ( keep ) F.selected.push_back( int( k ) );
+    }
+  if ( F.selected.empty() ) return 0;
+
+  // individuals by name, with their stored refs and selected rows
+  {
+    std::map<int64_t,std::string> names;
+    {
+      cursor c( db, "SELECT indiv_ref, indiv_id FROM luna_individuals" );
+      while ( c.next() ) names[ std::stoll( c.text( 0 ) ) ] = c.text( 1 );
+    }
+    rows_t r( db, "SELECT t._indiv, count(*) FROM " + quote_ident( F.table ) + " AS t WHERE "
+              + F.where + " AND " + F.present + " GROUP BY 1" );
+    while ( r.next() )
+      for ( idx_t i = 0; i < r.size; ++i )
+        {
+          const int64_t ref = r.data<int64_t>( 0 )[i];
+          auto & p = F.persons[ names.at( ref ) ];
+          p.refs.push_back( ref );
+          p.rows += r.data<int64_t>( 1 )[i];
+        }
+  }
+  files.push_back( std::move( F ) );
+  t_plan += std::chrono::duration<double>( std::chrono::steady_clock::now() - started_at ).count();
+  return 0;
+}
+
+// Writes the planned inputs' wide output. Returns false, having written
+// nothing, if an individual appears in more than one input: the general path
+// then merges their rows.
+bool fast_emit()
+{
+  using namespace fast;
+  const bool verbose = std::getenv( "DESTRAT_FAST_VERBOSE" ) != nullptr;
+  const auto started_at = std::chrono::steady_clock::now();
+  double t_read = 0, t_sort = 0;
+
+  // individuals by name, each from one input
+  struct who_t { size_t file; const std::string * name; const person_t * person; };
+  std::vector<who_t> everyone;
+  {
+    std::map<std::string,who_t> named;   // (names point into files[].persons)
+    for ( size_t f = 0; f < files.size(); ++f )
+      for ( const auto & p : files[f].persons )
+        if ( ! named.emplace( p.first, who_t{ f, &p.first, &p.second } ).second )
+          {
+            std::cerr << "destrat: individual " << p.first
+                      << " appears in several inputs; using the general reader (slower)\n";
+            return false;
+          }
+    for ( const auto & p : named ) everyone.push_back( p.second );
+  }
+  if ( files.empty() ) return true;
+  if ( verbose ) std::cerr << "destrat: plan " << t_plan << "s\n";
+
+  const unsigned nthreads = fast_threads();
+  std::vector<std::string> row_factors;              // visible row factors, header order
+  for ( const auto & f : rfacs ) if ( ! f.empty() && f[0] != '_' ) row_factors.push_back( f );
+
+  // output variables (with any selected value in any input), sorted by name
+  std::vector<std::string> out_names;
+  {
+    std::set<std::string> named;
+    for ( const auto & F : files )
+      for ( size_t v = 0; v < F.tvars.size(); ++v )
+        {
+          int64_t n = 0;
+          for ( const int k : F.selected ) n += F.combos[k].counts[v];
+          if ( n ) named.insert( F.tvars[v].name );
+        }
+    out_names.assign( named.begin(), named.end() );
+  }
+
+  // columns (labels over all inputs, sorted) and each input's row parts
+  std::vector<std::string> column_labels;
+  {
+    std::map<std::string,int> labels;
+    std::vector<std::map<int,std::string>> label_of( files.size() );
+    for ( size_t fi = 0; fi < files.size(); ++fi )
+      {
+        file_t & F = files[fi];
+        std::map<std::vector<std::string>,int> parts;
+        for ( const int k : F.selected )
+          {
+            std::map<std::string,std::string> levels;
+            for ( size_t f = 0; f < F.fnames.size(); ++f ) levels[ F.fnames[f] ] = F.combos[k].levels[f];
+            std::string label;
+            for ( const auto & factor : column_order )
+              {
+                const auto level = levels.find( factor );
+                if ( level == levels.end() ) continue;
+                if ( ! label.empty() ) label += options.strata_delim;
+                label += factor + options.faclvl_delim + level->second;
+              }
+            if ( label.empty() ) label = ".";
+            labels.emplace( label, 0 );
+            label_of[fi][k] = label;
+            std::vector<std::string> part;
+            for ( const auto & factor : row_factors )
+              {
+                const auto level = levels.find( factor );
+                part.push_back( level == levels.end() ? std::string() : level->second );
+              }
+            F.combos[k].row_part = parts.emplace( part, int( parts.size() ) ).first->second;
+          }
+        F.row_parts.resize( parts.size() );
+        for ( const auto & p : parts ) F.row_parts[ p.second ] = p.first;
+      }
+    // columns are printed sorted by label (as sorted_output_columns)
+    int n = 0;
+    for ( auto & l : labels ) { l.second = n++; column_labels.push_back( l.first ); }
+    for ( size_t fi = 0; fi < files.size(); ++fi )
+      for ( const int k : files[fi].selected ) files[fi].combos[k].column = labels.at( label_of[fi].at( k ) );
+  }
+  const size_t ncols = column_labels.size(), ngrid = out_names.size() * ncols;
+  for ( auto & F : files )
+    {
+      F.grid_of_var.assign( F.tvars.size(), -1 );
+      F.var_of_out.assign( out_names.size(), -1 );
+      for ( size_t v = 0; v < F.tvars.size(); ++v )
+        {
+          const auto at = std::lower_bound( out_names.begin(), out_names.end(), F.tvars[v].name );
+          if ( at == out_names.end() || *at != F.tvars[v].name ) continue;
+          F.grid_of_var[v] = int( at - out_names.begin() );
+          F.var_of_out[ size_t( F.grid_of_var[v] ) ] = int( v );
+        }
+    }
+
+  // header and (Parquet) column types
+  std::vector<std::string> header{ "ID" };
+  for ( const auto & f : row_factors ) header.push_back( f );
+  for ( const auto & name : out_names )
+    for ( const auto & label : column_labels )
+      header.push_back( options.prepend + name + ( label != "." ? "." + label : "" ) );
+  const bool to_parquet = ! parquet.path.empty();
+  const bool aggregate = aggregate_requested(), empty_rows = options.print_empty_rows;
+  const bool registry = aggregate || empty_rows;   // needs the global row list
+  std::vector<std::string> types{ "VARCHAR" };
+  if ( to_parquet )
+    {
+      for ( size_t i = 0; i < row_factors.size(); ++i )
+        {
+          std::set<int> kinds;
+          const std::string & f = row_factors[i];
+          if ( f == "E" || f == "T" )
+            {
+              const auto c = level_cell( f, f == "E" ? "1" : "1_2" );
+              if ( c.kind != cell_t::null ) kinds.insert( c.kind );
+            }
+          else
+            for ( const auto & F : files )
+              for ( const auto & part : F.row_parts )
+                {
+                  const auto c = level_cell( f, part[i] );
+                  if ( c.kind != cell_t::null ) kinds.insert( c.kind );
+                }
+          types.push_back( combine_types( kinds ) );
+        }
+      for ( size_t j = 0; j < out_names.size(); ++j )
+        for ( size_t c = 0; c < ncols; ++c )
+          {
+            std::set<int> kinds;
+            for ( const auto & F : files )
+              {
+                const int v = F.var_of_out[j];
+                if ( v < 0 ) continue;
+                int64_t n = 0;
+                for ( const int k : F.selected ) if ( F.combos[k].column == int( c ) ) n += F.combos[k].counts[ size_t( v ) ];
+                if ( n ) kinds.insert( value_kind( F.tvars[ size_t( v ) ].type ) );
+              }
+            types.push_back( combine_types( kinds ) );
+          }
+    }
+  // Parquet streams through a table function into COPY unless column names
+  // clash (case-insensitively, as DuckDB compares them): then the general
+  // writer reports the error as before.
+  bool stream_parquet = to_parquet;
+  {
+    std::set<std::string> lower;
+    for ( auto name : header )
+      {
+        std::transform( name.begin(), name.end(), name.begin(), []( unsigned char c ) { return char( std::tolower( c ) ); } );
+        if ( ! lower.insert( name ).second ) stream_parquet = false;
+      }
+  }
+  if ( to_parquet && ! stream_parquet ) parquet.columns( header, types );
+  if ( ! to_parquet && ! aggregate )
+    {
+      for ( size_t i = 0; i < header.size(); ++i ) output() << ( i ? "\t" : "" ) << header[i];
+      output() << '\n';
+    }
+
+  // One DuckDB instance, every input attached read-only (as d0, d1, ...).
+  connection db;
+  db.open( nullptr );
+  db.exec( "SET threads = " + std::to_string( nthreads ) );
+  for ( size_t fi = 0; fi < files.size(); ++fi )
+    {
+      file_t & F = files[fi];
+      const std::string alias = quote_ident( "d" + std::to_string( fi ) );
+      db.exec( "ATTACH " + quote_sql( F.path, '\'' ) + " AS " + alias + " (READ_ONLY)" );
+      const size_t nf = F.fnames.size();
+      std::string & q = F.rows_sql;
+      F.idx_sql = nf ? "s.idx" : std::to_string( F.selected[0] );
+      q = "SELECT t._indiv, " + F.idx_sql + ", t._seq";
+      if ( F.e_col >= 0 ) q += ", CAST(" + F.e_sql + " AS BIGINT)";
+      if ( F.t_col >= 0 ) q += ", CAST(" + F.t0_sql + " AS UBIGINT), CAST(" + F.t1_sql + " AS UBIGINT)";
+      F.first_var = 3 + ( F.e_col >= 0 ? 1 : 0 ) + ( F.t_col >= 0 ? 2 : 0 );
+      for ( const auto & v : F.tvars ) q += ", CAST(" + v.sql + " AS " + read_type( v.type ) + ")";
+      std::string & from = F.from_sql;
+      from = " FROM " + alias + ".main." + quote_ident( F.table ) + " AS t";
+      if ( nf )
+        {
+          std::string on;
+          for ( size_t f = 0; f < nf; ++f )
+            on += ( f ? " AND " : "" ) + std::string( "CAST(" ) + F.fsql[f] + " AS "
+              + read_type( F.ftypes[f] ) + ") IS NOT DISTINCT FROM s.c" + std::to_string( f );
+          from += " JOIN temp.luna_fast_" + std::to_string( fi ) + " AS s ON " + on;
+        }
+      from += " WHERE " + F.where + " AND " + F.present;
+      q += from;
+    }
+
+  // The selected strata of each input, for its row query's join. Temp tables
+  // belong to one connection, so each reading connection makes its own.
+  auto make_selections = [&]( duckdb_connection con ) {
+    for ( size_t fi = 0; fi < files.size(); ++fi )
+      {
+        const file_t & F = files[fi];
+        const size_t nf = F.fnames.size();
+        if ( ! nf ) continue;
+        const std::string name = "luna_fast_" + std::to_string( fi );
+        std::string ddl = "CREATE OR REPLACE TEMP TABLE " + name + "(idx INTEGER";
+        for ( size_t f = 0; f < nf; ++f )
+          ddl += ", c" + std::to_string( f ) + " " + read_type( F.ftypes[f] );
+        {
+          duckdb_result res;
+          const bool made = duckdb_query( con, ( ddl + ")" ).c_str(), &res ) == DuckDBSuccess;
+          const std::string e = made ? "" : duckdb_result_error( &res );
+          duckdb_destroy_result( &res );
+          if ( ! made ) throw std::runtime_error( e );
+        }
+        duckdb_appender app = nullptr;
+        if ( duckdb_appender_create_ext( con, "temp", "main", name.c_str(), &app ) != DuckDBSuccess )
+          {
+            duckdb_appender_destroy( &app );
+            throw std::runtime_error( "creating stratum selection" );
+          }
+        auto ok = [&]( duckdb_state st ) {
+          if ( st == DuckDBSuccess ) return;
+          const std::string e = duckdb_appender_error( app ) ? duckdb_appender_error( app ) : "appending stratum selection";
+          duckdb_appender_destroy( &app );
+          throw std::runtime_error( e );
+        };
+        for ( const int k : F.selected )
+          {
+            ok( duckdb_append_int32( app, k ) );
+            for ( const auto & v : F.combos[k].values )
+              switch ( v.kind ) {
+              case cell_t::integer: ok( duckdb_append_int64( app, v.i ) ); break;
+              case cell_t::real: ok( duckdb_append_double( app, v.d ) ); break;
+              case cell_t::boolean: ok( duckdb_append_bool( app, v.i != 0 ) ); break;
+              case cell_t::text: ok( duckdb_append_varchar_length( app, v.s.data(), v.s.size() ) ); break;
+              default: ok( duckdb_append_null( app ) );
+              }
+            ok( duckdb_appender_end_row( app ) );
+          }
+        ok( duckdb_appender_close( app ) );
+        duckdb_appender_destroy( &app );
+      }
+  };
+
+  // Row parts shared across inputs (by their levels).
+  std::vector<std::vector<std::string>> gparts;
+  {
+    std::map<std::vector<std::string>,int> ids;
+    for ( auto & F : files )
+      for ( const auto & part : F.row_parts )
+        {
+          const auto r = ids.emplace( part, int( gparts.size() ) );
+          if ( r.second ) gparts.push_back( part );
+          F.part_global.push_back( r.first->second );
+        }
+  }
+
+  // -e and summaries: every output row of every input, numbered in order of
+  // first encounter as the general path streams values (input by input;
+  // within one, by stratum, then emission order), identified by its levels.
+  struct gkey_t {
+    int part; int64_t e; uint64_t s0, s1;
+    bool operator==( const gkey_t & o ) const { return part == o.part && e == o.e && s0 == o.s0 && s1 == o.s1; }
+  };
+  struct gkey_hash {
+    size_t operator()( const gkey_t & k ) const
+    {
+      uint64_t h = uint64_t( k.part ) * 0x9e3779b97f4a7c15ULL;
+      for ( const uint64_t v : { uint64_t( k.e ), k.s0, k.s1 } ) h = ( h ^ v ) * 0xff51afd7ed558ccdULL + ( h >> 29 );
+      return size_t( h );
+    }
+  };
+  std::vector<gkey_t> grows;
+  std::unordered_map<gkey_t,uint32_t,gkey_hash> grow_id;
+  auto gkey = [&]( const file_t & F, int row_part, int64_t epoch, uint64_t start, uint64_t stop ) {
+    timepoint_t tp;
+    if ( F.e_col >= 0 ) tp.epoch = int( epoch );
+    if ( F.t_col >= 0 ) { tp.start = start; tp.stop = stop; }
+    return gkey_t{ F.part_global[ size_t( row_part ) ], tp.is_epoch() ? int64_t( tp.epoch ) : -1,
+                   tp.is_interval() ? tp.start : 0, tp.is_interval() ? tp.stop : 0 };
+  };
+  if ( registry )
+    {
+      make_selections( db.handle );
+      for ( const auto & F : files )
+        {
+          std::string q = "SELECT " + F.idx_sql;
+          if ( F.e_col >= 0 ) q += ", CAST(" + F.e_sql + " AS BIGINT)";
+          if ( F.t_col >= 0 ) q += ", CAST(" + F.t0_sql + " AS UBIGINT), CAST(" + F.t1_sql + " AS UBIGINT)";
+          q += ", min(t._seq)" + F.from_sql + " GROUP BY ALL";
+          const idx_t tc = F.e_col >= 0 ? 2 : 1, sc = tc + ( F.t_col >= 0 ? 2 : 0 );
+          std::unordered_map<gkey_t,std::pair<int,int64_t>,gkey_hash> first;
+          rows_t r( db, q );
+          while ( r.next() )
+            for ( idx_t i = 0; i < r.size; ++i )
+              {
+                const combo_t & c = F.combos[ size_t( r.data<int32_t>( 0 )[i] ) ];
+                const gkey_t k = gkey( F, c.row_part, F.e_col >= 0 ? r.data<int64_t>( 1 )[i] : -1,
+                                       F.t_col >= 0 ? r.data<uint64_t>( tc )[i] : 0,
+                                       F.t_col >= 0 ? r.data<uint64_t>( tc + 1 )[i] : 0 );
+                const std::pair<int,int64_t> o( c.rank, r.data<int64_t>( sc )[i] );
+                const auto at = first.emplace( k, o ).first;
+                if ( o < at->second ) at->second = o;
+              }
+          std::vector<std::pair<std::pair<int,int64_t>,gkey_t>> order;
+          for ( const auto & x : first ) order.push_back( { x.second, x.first } );
+          std::sort( order.begin(), order.end(), []( const auto & a, const auto & b ) { return a.first < b.first; } );
+          for ( const auto & x : order )
+            if ( grow_id.emplace( x.second, uint32_t( grows.size() ) ).second ) grows.push_back( x.second );
+        }
+    }
+
+  // Rows, a batch of individuals (all from one input) at a time. Batches are
+  // independent: worker threads each read, order and lay out whole batches on
+  // their own DuckDB connection while the main thread writes finished batches
+  // strictly in order, so the output does not depend on the number of threads.
+  int64_t max_ref = 0, total_rows = 0;
+  for ( const auto & F : files )
+    for ( const auto & p : F.persons )
+      {
+        total_rows += p.second.rows;
+        for ( const int64_t ref : p.second.refs ) max_ref = std::max( max_ref, ref );
+      }
+  // a few batches per thread, of 0.5M-2M rows (8M on one thread)
+  const int64_t batch_rows = nthreads == 1 ? 8000000
+    : std::max<int64_t>( 500000, std::min<int64_t>( 2000000, total_rows / ( int64_t( nthreads ) * 4 ) + 1 ) );
+
+  struct group_t {
+    size_t file = 0;
+    std::vector<std::pair<const std::string *,const person_t *>> members;
+  };
+  std::vector<group_t> groups;
+  {
+    int64_t pending = 0;
+    for ( const auto & who : everyone )
+      {
+        if ( groups.empty() || groups.back().file != who.file || pending >= batch_rows )
+          {
+            groups.emplace_back();
+            groups.back().file = who.file;
+            pending = 0;
+          }
+        groups.back().members.emplace_back( who.name, who.person );
+        pending += who.person->rows;
+      }
+  }
+
+  // Row factors typed for Parquet: once per row part (E and T vary by row).
+  // level_cell() is also called here for E and T so that later calls in worker
+  // threads only look up factor_kinds.
+  for ( auto & F : files )
+    {
+      F.part_cells.assign( F.row_parts.size(), {} );
+      for ( size_t k = 0; k < F.row_parts.size(); ++k )
+        for ( size_t i = 0; i < row_factors.size(); ++i )
+          F.part_cells[k].push_back( row_factors[i] == "E" || row_factors[i] == "T" ? cell_t() : level_cell( row_factors[i], F.row_parts[k][i] ) );
+    }
+  std::vector<std::vector<cell_t>> gpart_cells( gparts.size() );
+  for ( size_t k = 0; k < gparts.size(); ++k )
+    for ( size_t i = 0; i < row_factors.size(); ++i )
+      gpart_cells[k].push_back( row_factors[i] == "E" || row_factors[i] == "T" ? cell_t() : level_cell( row_factors[i], gparts[k][i] ) );
+  const bool e_integer = level_cell( "E", "1" ).kind == cell_t::integer;
+  level_cell( "T", "1_2" );
+
+  constexpr uint32_t none = UINT32_MAX;
+  struct work_t {
+    batch_t b;
+    std::vector<int> member_of;
+    std::vector<uint32_t> order, cells, first_of, slot, local_of;
+    std::unordered_map<std::string,uint32_t> keyed;   // intervals / sparse epochs
+    size_t n = 0, lo = 0, hi = 0;
+    const group_t * group = nullptr;
+    const file_t * file = nullptr;
+    const std::string * id = nullptr;
+    double t_read = 0, t_sort = 0;
+  };
+  auto new_work = [&]() {
+    work_t w;
+    w.member_of.assign( size_t( max_ref ) + 1, -1 );
+    return w;
+  };
+
+  // Reads one batch and puts its rows in emission order.
+  auto load_group = [&]( work_t & w, duckdb_connection con, const group_t & g ) {
+    auto clock0 = std::chrono::steady_clock::now();
+    if ( w.group ) for ( const auto & p : w.group->members ) for ( const int64_t ref : p.second->refs ) w.member_of[ size_t( ref ) ] = -1;
+    w.group = &g;
+    const file_t & F = files[ g.file ];
+    w.file = &F;
+    const size_t nv = F.tvars.size();
+    batch_t & b = w.b;
+    b.indiv.clear(); b.seq.clear(); b.epoch.clear(); b.start.clear(); b.stop.clear(); b.combo.clear();
+    b.values.resize( nv );
+    for ( size_t v = 0; v < nv; ++v )
+      {
+        b.values[v].clear();
+        b.values[v].kind = value_kind( F.tvars[v].type );
+        b.values[v].timepoint = F.tvars[v].type == ltype::timepoint;
+      }
+    std::string refs;
+    for ( size_t k = 0; k < g.members.size(); ++k )
+      for ( const int64_t ref : g.members[k].second->refs )
+        {
+          refs += ( refs.empty() ? "" : "," ) + std::to_string( ref );
+          w.member_of[ size_t( ref ) ] = int( k );
+        }
+    {
+      rows_t r( con, F.rows_sql + " AND t._indiv IN (" + refs + ")" );
+      while ( r.next() )
+        {
+          const idx_t m = r.size;
+          auto put = [&]( auto & to, const auto * from ) { to.insert( to.end(), from, from + m ); };
+          put( b.indiv, r.data<int64_t>( 0 ) );
+          put( b.combo, r.data<int32_t>( 1 ) );
+          put( b.seq, r.data<int64_t>( 2 ) );
+          if ( F.e_col >= 0 ) put( b.epoch, r.data<int64_t>( 3 ) );
+          if ( F.t_col >= 0 ) { const idx_t tc = F.e_col >= 0 ? 4 : 3; put( b.start, r.data<uint64_t>( tc ) ); put( b.stop, r.data<uint64_t>( tc + 1 ) ); }
+          for ( size_t v = 0; v < nv; ++v )
+            if ( F.grid_of_var[v] >= 0 ) b.values[v].append( r, F.first_var + v, m );
+        }
+    }
+    const size_t n = w.n = b.seq.size();
+    auto clock1 = std::chrono::steady_clock::now();
+    w.t_read += std::chrono::duration<double>( clock1 - clock0 ).count();
+
+    // Emission order: individual (by name), stratum, then _seq. Bucket rows
+    // by (individual, stratum), then order each bucket by _seq.
+    const size_t nranks = F.combos.size();
+    auto & order = w.order;
+    order.resize( n );
+    std::vector<size_t> bucket( n );
+    for ( size_t i = 0; i < n; ++i )
+      bucket[i] = size_t( w.member_of[ size_t( b.indiv[i] ) ] ) * nranks + size_t( F.combos[ b.combo[i] ].rank );
+    const size_t nbuckets = g.members.size() * nranks;
+    std::vector<size_t> bounds;
+    if ( nbuckets <= 4 * n + 1024 )
+      {
+        bounds.assign( nbuckets + 1, 0 );
+        for ( size_t i = 0; i < n; ++i ) ++bounds[ bucket[i] + 1 ];
+        for ( size_t k = 0; k < nbuckets; ++k ) bounds[k + 1] += bounds[k];
+        std::vector<size_t> at( bounds.begin(), bounds.end() - 1 );
+        for ( size_t i = 0; i < n; ++i ) order[ at[ bucket[i] ]++ ] = uint32_t( i );
+      }
+    else
+      {
+        std::iota( order.begin(), order.end(), 0 );
+        std::stable_sort( order.begin(), order.end(), [&]( uint32_t x, uint32_t y ) { return bucket[x] < bucket[y]; } );
+        bounds.push_back( 0 );
+        for ( size_t j = 1; j <= n; ++j )
+          if ( j == n || bucket[ order[j] ] != bucket[ order[j - 1] ] ) bounds.push_back( j );
+      }
+    for ( size_t k = 0; k + 1 < bounds.size(); ++k )
+      {
+        auto from = order.begin() + std::ptrdiff_t( bounds[k] ), to = order.begin() + std::ptrdiff_t( bounds[k + 1] );
+        auto by_seq = [&]( uint32_t x, uint32_t y ) { return b.seq[x] < b.seq[y]; };
+        if ( ! std::is_sorted( from, to, by_seq ) ) std::sort( from, to, by_seq );
+      }
+    w.t_sort += std::chrono::duration<double>( std::chrono::steady_clock::now() - clock1 ).count();
+    w.lo = w.hi = 0;
+  };
+
+  // The output rows of the individual whose stored rows start at w.lo.
+  auto load_person = [&]( work_t & w ) {
+    const file_t & F = *w.file;
+    const batch_t & b = w.b;
+    const auto & order = w.order;
+    const size_t lo = w.lo, n = w.n, nv = F.tvars.size(), nparts = F.row_parts.size();
+    const int g = w.member_of[ size_t( b.indiv[ order[lo] ] ) ];
+    size_t hi = lo;
+    while ( hi < n && w.member_of[ size_t( b.indiv[ order[hi] ] ) ] == g ) ++hi;
+    w.hi = hi;
+    w.id = w.group->members[ size_t( g ) ].first;
+    // keyed by (row part, timepoint label), in first-encounter order
+    int64_t lo_e = 0, hi_e = 0;
+    if ( F.e_col >= 0 )
+      {
+        lo_e = hi_e = b.epoch[ order[lo] ];
+        for ( size_t j = lo; j < hi; ++j ) { lo_e = std::min( lo_e, b.epoch[ order[j] ] ); hi_e = std::max( hi_e, b.epoch[ order[j] ] ); }
+      }
+    const uint64_t span = F.e_col >= 0 ? uint64_t( hi_e - lo_e ) + 1 : 1;
+    const bool direct = F.t_col < 0 && span <= 64 * ( hi - lo ) + 1024 && nparts * span <= 4 * ( hi - lo ) + ( uint64_t( 1 ) << 20 );
+    if ( direct ) w.slot.assign( nparts * span, none );
+    w.keyed.clear();
+    w.first_of.clear();
+    w.cells.clear();
+    for ( size_t j = lo; j < hi; ++j )
+      {
+        const uint32_t x = order[j];
+        const combo_t & c = F.combos[ b.combo[x] ];
+        uint32_t * at;
+        if ( direct )   // an epoch of -1 (label ".") is its own key here too
+          at = &w.slot[ size_t( c.row_part ) * span + ( F.e_col >= 0 ? uint64_t( b.epoch[x] - lo_e ) : 0 ) ];
+        else
+          {
+            timepoint_t tp;
+            if ( F.e_col >= 0 ) tp.epoch = int( b.epoch[x] );
+            if ( F.t_col >= 0 ) { tp.start = b.start[x]; tp.stop = b.stop[x]; }
+            const int64_t e = tp.is_epoch() ? tp.epoch : -1;
+            const uint64_t s0 = tp.is_interval() ? tp.start : 0, s1 = tp.is_interval() ? tp.stop : 0;
+            std::string key( reinterpret_cast<const char *>( &c.row_part ), sizeof c.row_part );
+            key.append( reinterpret_cast<const char *>( &e ), sizeof e );
+            key.append( reinterpret_cast<const char *>( &s0 ), sizeof s0 );
+            key.append( reinterpret_cast<const char *>( &s1 ), sizeof s1 );
+            at = &w.keyed.try_emplace( std::move( key ), none ).first->second;
+          }
+        if ( *at == none )
+          {
+            *at = uint32_t( w.first_of.size() );
+            w.first_of.push_back( x );
+            w.cells.resize( w.cells.size() + ngrid, none );
+          }
+        const size_t base = size_t( *at ) * ngrid + size_t( c.column );
+        for ( size_t v = 0; v < nv; ++v )
+          if ( F.grid_of_var[v] >= 0 && b.values[v].ok[x] )
+            w.cells[ base + size_t( F.grid_of_var[v] ) * ncols ] = x;
+      }
+  };
+
+  // An output row: its levels and its cells (null for a row the person lacks,
+  // which -e prints with every cell missing), and its global row.
+  struct row_t {
+    const std::vector<std::string> * part;
+    const std::vector<cell_t> * part_cells;
+    int64_t epoch;
+    uint64_t start, stop;
+    const uint32_t * cells;
+    uint32_t grow;
+  };
+  auto global_row = [&]( uint32_t gr ) {
+    const gkey_t & k = grows[gr];
+    return row_t{ &gparts[ size_t( k.part ) ], &gpart_cells[ size_t( k.part ) ], k.e, k.s0, k.s1, nullptr, gr };
+  };
+
+  // Calls f( row ) for each output row of the loaded batch, person by person
+  // (w.id): a person's rows in first-encounter order, or with -e every global
+  // row in order.
+  auto each_row = [&]( work_t & w, auto && f ) {
+    const file_t & F = *w.file;
+    const batch_t & b = w.b;
+    auto stored = [&]( size_t o ) {
+      const uint32_t x = w.first_of[o];
+      const int part = F.combos[ b.combo[x] ].row_part;
+      row_t r{ &F.row_parts[ size_t( part ) ], &F.part_cells[ size_t( part ) ],
+               F.e_col >= 0 ? b.epoch[x] : -1, F.t_col >= 0 ? b.start[x] : 0, F.t_col >= 0 ? b.stop[x] : 0,
+               &w.cells[ o * ngrid ], 0 };
+      if ( registry ) r.grow = grow_id.at( gkey( F, part, r.epoch, r.start, r.stop ) );
+      return r;
+    };
+    for ( w.lo = 0; w.lo < w.n; w.lo = w.hi )
+      {
+        load_person( w );
+        if ( ! empty_rows )
+          for ( size_t o = 0; o < w.first_of.size(); ++o ) f( stored( o ) );
+        else
+          {
+            w.local_of.assign( grows.size(), none );
+            for ( size_t o = 0; o < w.first_of.size(); ++o ) w.local_of[ stored( o ).grow ] = uint32_t( o );
+            for ( uint32_t gr = 0; gr < grows.size(); ++gr )
+              f( w.local_of[gr] != none ? stored( w.local_of[gr] ) : global_row( gr ) );
+          }
+      }
+  };
+
+  // The batch values of the variable in grid cell g (set only when present).
+  auto values_of = [&]( const work_t & w, size_t g ) -> const values_t & {
+    return w.b.values[ size_t( w.file->var_of_out[ g / ncols ] ) ];
+  };
+
+  // A row-factor level of an output row.
+  auto level = [&]( const row_t & r, size_t i, std::string & out ) {
+    const std::string & f = row_factors[i];
+    char buf[48];
+    if ( f == "E" )
+      {
+        if ( r.epoch != -1 ) out.append( buf, std::to_chars( buf, buf + sizeof buf, int( r.epoch ) ).ptr );
+        else out += '.';
+      }
+    else if ( f == "T" )
+      {
+        if ( ! ( r.start == 0 && r.stop == 0 ) )
+          {
+            out.append( buf, std::to_chars( buf, buf + sizeof buf, r.start ).ptr );
+            out += options.dump_directory.empty() ? '_' : '-';
+            out.append( buf, std::to_chars( buf, buf + sizeof buf, r.stop ).ptr );
+          }
+        else out += '.';
+      }
+    else out += ( *r.part )[i];
+  };
+
+  // Text: one batch formatted.
+  auto format_batch = [&]( work_t & w, std::string & text ) {
+    each_row( w, [&]( const row_t & r ) {
+      text += *w.id;
+      for ( size_t i = 0; i < row_factors.size(); ++i ) { text += '\t'; level( r, i, text ); }
+      for ( size_t g = 0; g < ngrid; ++g )
+        {
+          text += '\t';
+          if ( ! r.cells || r.cells[g] == none ) text += "NA";
+          else values_of( w, g ).text( r.cells[g], text );
+        }
+      text += '\n';
+    } );
+  };
+
+  // Summaries: one batch's contributions, merged by the main thread in batch
+  // order (so each cell's values are in person order, as display_aggregate
+  // collects them). Values are numbers as the general path reads them: the
+  // printed text (luna_reader::cell_text) parsed back.
+  struct halt_error : std::runtime_error { using std::runtime_error::runtime_error; };
+  struct product_t {
+    std::string text;
+    std::vector<std::pair<uint64_t,double>> values;            // (row * ngrid + cell, value)
+    std::unordered_map<uint32_t,uint64_t> row_counts;           // --tabulate
+    std::unordered_map<std::string,uint64_t> value_counts;     // --tabulate -v: (row, cell, text)
+    bool done = false;
+    std::exception_ptr error;
+  };
+  auto number = [&]( const values_t & v, uint32_t x, double & out ) -> bool {
+    switch ( v.kind ) {
+    case cell_t::integer: out = double( v.i[x] ); return true;
+    case cell_t::boolean: out = v.i[x] ? 1 : 0; return true;
+    case cell_t::real:
+      {
+        const double d = v.d[x];
+        if ( std::isfinite( d ) && d == std::floor( d ) && d > -9.2233720368547e18 && d < 9.2233720368547e18 )
+          { out = double( int64_t( d ) ); return true; }
+        char buf[64];
+        const std::string t( buf, size_t( luna_reader::sqlite_real_text( d, buf ) ) );
+        if ( ! Helper::str2dbl( t, &out ) || ! std::isfinite( out ) )
+          throw halt_error( "cannot summarize nonnumeric value '" + t + "'" );
+        return true;
+      }
+    default:
+      {
+        const std::string & t = v.s[x];
+        if ( t.empty() || t == "NA" ) return false;
+        if ( ! Helper::str2dbl( t, &out ) || ! std::isfinite( out ) )
+          throw halt_error( "cannot summarize nonnumeric value '" + t + "'" );
+        return true;
+      }
+    }
+  };
+  auto summarize_batch = [&]( work_t & w, product_t & p ) {
+    each_row( w, [&]( const row_t & r ) {
+      if ( options.tabulate && ! requested_variables ) { ++p.row_counts[ r.grow ]; return; }
+      for ( size_t g = 0; g < ngrid; ++g )
+        {
+          const uint32_t x = r.cells[g];
+          if ( x == none ) continue;
+          const values_t & v = values_of( w, g );
+          if ( options.tabulate )
+            {
+              const std::string text = luna_reader::cell_text( v.cell( x ) );
+              if ( text.empty() || text == "NA" ) continue;
+              const uint32_t g32 = uint32_t( g );
+              std::string key( reinterpret_cast<const char *>( &r.grow ), sizeof r.grow );
+              key.append( reinterpret_cast<const char *>( &g32 ), sizeof g32 );
+              ++p.value_counts[ key + text ];
+            }
+          else
+            {
+              double d;
+              if ( number( v, x, d ) ) p.values.emplace_back( uint64_t( r.grow ) * ngrid + g, d );
+            }
+        }
+    } );
+  };
+
+  // Parquet: one batch laid out as typed columns (with the types the general
+  // writer declares, and its conversions: parquet_table::append), then
+  // written by COPY from a table function serving those columns.
+  enum { col_bigint, col_double, col_boolean, col_varchar };
+  std::vector<int> col_type;
+  for ( const auto & t : types )
+    col_type.push_back( t == "BIGINT" ? col_bigint : t == "DOUBLE" ? col_double : t == "BOOLEAN" ? col_boolean : col_varchar );
+  struct column_t {
+    std::vector<int64_t> i;
+    std::vector<double> d;
+    std::vector<uint8_t> b, valid;
+    std::vector<std::string_view> s;
+  };
+  struct columns_t {
+    std::vector<column_t> cols;
+    std::deque<std::string> arena;   // text made for this batch
+    size_t rows = 0;
+    void clear() { for ( auto & c : cols ) { c.i.clear(); c.d.clear(); c.b.clear(); c.valid.clear(); c.s.clear(); } arena.clear(); rows = 0; }
+  };
+  auto layout_batch = [&]( work_t & w, columns_t & out ) {
+    out.cols.resize( types.size() );
+    out.clear();
+    auto push = [&]( size_t c, bool ok ) {   // a slot in column c
+      column_t & col = out.cols[c];
+      col.valid.push_back( ok );
+      switch ( col_type[c] ) {
+      case col_bigint: col.i.push_back( 0 ); break;
+      case col_double: col.d.push_back( 0 ); break;
+      case col_boolean: col.b.push_back( 0 ); break;
+      default: col.s.emplace_back();
+      }
+      return &col;
+    };
+    auto put_cell = [&]( size_t c, const cell_t & v ) {
+      column_t * col = push( c, v.kind != cell_t::null );
+      if ( v.kind == cell_t::null ) return;
+      switch ( col_type[c] ) {
+      case col_bigint: col->i.back() = v.i; break;
+      case col_double: col->d.back() = v.kind == cell_t::real ? v.d : double( v.i ); break;
+      case col_boolean: col->b.back() = v.i != 0; break;
+      default:
+        if ( v.kind == cell_t::text ) { out.arena.push_back( v.s ); col->s.back() = out.arena.back(); }
+        else { out.arena.push_back( luna_reader::cell_text( v ) ); col->s.back() = out.arena.back(); }
+      }
+    };
+    std::string l;
+    each_row( w, [&]( const row_t & r ) {
+      size_t c = 0;
+      push( c++, true )->s.back() = *w.id;
+      for ( size_t i = 0; i < row_factors.size(); ++i, ++c )
+        {
+          const std::string & f = row_factors[i];
+          if ( f == "E" && e_integer && col_type[c] == col_bigint )
+            {
+              const bool ok = r.epoch != -1;
+              push( c, ok )->i.back() = ok ? int( r.epoch ) : 0;
+            }
+          else if ( f == "E" || f == "T" ) { l.clear(); level( r, i, l ); put_cell( c, level_cell( f, l ) ); }
+          else
+            {
+              const cell_t & v = ( *r.part_cells )[i];
+              if ( v.kind == cell_t::text && col_type[c] == col_varchar ) push( c, true )->s.back() = v.s;
+              else put_cell( c, v );
+            }
+        }
+      const uint32_t * row = r.cells;
+      for ( size_t g = 0; g < ngrid; ++g, ++c )
+        {
+          if ( ! row || row[g] == none ) { push( c, false ); continue; }
+          const values_t & v = values_of( w, g );
+          if ( ! v.ok[ row[g] ] ) { push( c, false ); continue; }
+          if ( col_type[c] == col_double && v.kind == cell_t::real ) push( c, true )->d.back() = v.d[ row[g] ];
+          else if ( col_type[c] == col_bigint && v.kind == cell_t::integer ) push( c, true )->i.back() = v.i[ row[g] ];
+          else if ( col_type[c] == col_varchar && v.kind == cell_t::text ) push( c, true )->s.back() = v.s[ row[g] ];
+          else put_cell( c, v.cell( row[g] ) );
+        }
+      ++out.rows;
+    } );
+  };
+
+  // A private in-memory DuckDB (one thread) that writes a columns_t to a
+  // Parquet file through a table function.
+  struct parquet_out_t {
+    const std::vector<std::string> * names = nullptr;
+    const std::vector<int> * kinds = nullptr;
+    const columns_t * src = nullptr;
+    size_t at = 0;
+    std::string error;
+    connection out;
+  };
+  auto open_parquet_out = [&]( parquet_out_t & po ) {
+    po.names = &header; po.kinds = &col_type;
+    po.out.open( nullptr );
+    po.out.exec( "SET threads = 1" );
+    duckdb_table_function tf = duckdb_create_table_function();
+    duckdb_table_function_set_name( tf, "luna_destrat_rows" );
+    duckdb_table_function_set_extra_info( tf, &po, nullptr );
+    duckdb_table_function_set_bind( tf, []( duckdb_bind_info info ) {
+      const auto * po = static_cast<const parquet_out_t *>( duckdb_bind_get_extra_info( info ) );
+      for ( size_t i = 0; i < po->names->size(); ++i )
+        {
+          const int k = ( *po->kinds )[i];
+          duckdb_logical_type lt = duckdb_create_logical_type( k == col_bigint ? DUCKDB_TYPE_BIGINT
+            : k == col_double ? DUCKDB_TYPE_DOUBLE : k == col_boolean ? DUCKDB_TYPE_BOOLEAN : DUCKDB_TYPE_VARCHAR );
+          duckdb_bind_add_result_column( info, ( *po->names )[i].c_str(), lt );
+          duckdb_destroy_logical_type( &lt );
+        }
+    } );
+    duckdb_table_function_set_init( tf, []( duckdb_init_info info ) { duckdb_init_set_max_threads( info, 1 ); } );
+    duckdb_table_function_set_function( tf, []( duckdb_function_info info, duckdb_data_chunk chunk ) {
+      auto * po = static_cast<parquet_out_t *>( duckdb_function_get_extra_info( info ) );
+      const columns_t & src = *po->src;
+      const size_t m = std::min<size_t>( duckdb_vector_size(), src.rows - po->at ), at = po->at;
+      for ( size_t c = 0; c < src.cols.size(); ++c )
+        {
+          const column_t & col = src.cols[c];
+          duckdb_vector vec = duckdb_data_chunk_get_vector( chunk, c );
+          void * data = duckdb_vector_get_data( vec );
+          switch ( ( *po->kinds )[c] ) {
+          case col_bigint: std::memcpy( data, col.i.data() + at, m * sizeof( int64_t ) ); break;
+          case col_double: std::memcpy( data, col.d.data() + at, m * sizeof( double ) ); break;
+          case col_boolean: for ( size_t r = 0; r < m; ++r ) static_cast<bool *>( data )[r] = col.b[ at + r ] != 0; break;
+          default:
+            for ( size_t r = 0; r < m; ++r )
+              if ( col.valid[ at + r ] )
+                duckdb_vector_assign_string_element_len( vec, r, col.s[ at + r ].data(), col.s[ at + r ].size() );
+          }
+          for ( size_t r = 0; r < m; ++r )
+            if ( ! col.valid[ at + r ] )
+              {
+                duckdb_vector_ensure_validity_writable( vec );
+                duckdb_validity_set_row_invalid( duckdb_vector_get_validity( vec ), r );
+              }
+        }
+      duckdb_data_chunk_set_size( chunk, m );
+      po->at += m;
+    } );
+    const bool registered = duckdb_register_table_function( po.out.handle, tf ) == DuckDBSuccess;
+    duckdb_destroy_table_function( &tf );
+    if ( ! registered ) throw std::runtime_error( "registering the Parquet row source" );
+  };
+  auto write_parquet = [&]( parquet_out_t & po, const columns_t & src, const std::string & path ) {
+    po.src = &src; po.at = 0;
+    po.out.exec( "COPY (SELECT * FROM luna_destrat_rows()) TO " + quote_sql( path, '\'' ) + " (FORMAT PARQUET)" );
+  };
+
+  if ( to_parquet && ! stream_parquet )
+    {
+      // Column names clash: the general writer reports it, as before.
+      work_t w = new_work();
+      make_selections( db.handle );
+      for ( const auto & grp : groups )
+        {
+          load_group( w, db.handle, grp );
+          each_row( w, [&]( const row_t & r ) {
+            std::vector<cell_t> fields{ text_cell( *w.id ) };
+            std::string l;
+            for ( size_t i = 0; i < row_factors.size(); ++i ) { l.clear(); level( r, i, l ); fields.push_back( level_cell( row_factors[i], l ) ); }
+            for ( size_t g = 0; g < ngrid; ++g )
+              {
+                const uint32_t src = r.cells ? r.cells[g] : none;
+                fields.push_back( src == none ? cell_t() : values_of( w, g ).cell( src ) );
+              }
+            parquet.append( fields );
+          } );
+        }
+      t_read = w.t_read; t_sort = w.t_sort;
+    }
+  else
+    {
+      // Parquet with several batches: each is written to its own file in a
+      // private temporary directory, and DuckDB then copies the parts, in
+      // order, into the output file (read_parquet keeps file and row order).
+      const bool parts = to_parquet && groups.size() > 1;
+      std::filesystem::path part_dir;
+      if ( parts )
+        {
+          std::random_device rd;
+          for ( int attempt = 0; ; ++attempt )
+            {
+              part_dir = std::filesystem::temp_directory_path() / ( "destrat-" + std::to_string( rd() ) + std::to_string( rd() ) );
+              std::error_code ec;
+              if ( std::filesystem::create_directory( part_dir, ec ) ) break;
+              if ( attempt == 20 ) throw std::runtime_error( "cannot create a temporary directory for Parquet output" );
+            }
+        }
+      struct cleanup_t {
+        std::filesystem::path dir;
+        ~cleanup_t() { if ( ! dir.empty() ) { std::error_code ec; std::filesystem::remove_all( dir, ec ); } }
+      } cleanup{ part_dir };
+      auto part_path = [&]( size_t k ) { return ( part_dir / ( "part-" + std::to_string( k ) + ".parquet" ) ).string(); };
+
+      std::vector<product_t> products( groups.size() );
+      std::mutex mu;
+      std::condition_variable cv;
+      size_t next_job = 0, written = 0;
+      bool stop = false;
+      const size_t nworkers = std::max<size_t>( 1, std::min<size_t>( nthreads, groups.size() ) );
+      const size_t window = nworkers + 1;   // batches in memory at once, at most
+      std::mutex time_mu;
+
+      auto worker = [&]() {
+        duckdb_connection con = nullptr;
+        work_t w = new_work();
+        std::unique_ptr<parquet_out_t> po;
+        columns_t cols;
+        std::exception_ptr setup_error;
+        try
+          {
+            if ( duckdb_connect( db.db, &con ) != DuckDBSuccess ) throw std::runtime_error( "connecting to DuckDB" );
+            make_selections( con );
+            if ( to_parquet ) { po.reset( new parquet_out_t ); open_parquet_out( *po ); }
+          }
+        catch ( ... ) { setup_error = std::current_exception(); }
+        while ( true )
+          {
+            size_t k;
+            {
+              std::unique_lock<std::mutex> lock( mu );
+              cv.wait( lock, [&] { return stop || next_job >= groups.size() || next_job < written + window; } );
+              if ( stop || next_job >= groups.size() ) break;
+              k = next_job++;
+            }
+            product_t p;
+            if ( setup_error ) p.error = setup_error;
+            else
+              try
+                {
+                  load_group( w, con, groups[k] );
+                  if ( aggregate ) summarize_batch( w, p );
+                  else if ( ! to_parquet ) format_batch( w, p.text );
+                  else
+                    {
+                      layout_batch( w, cols );
+                      try { write_parquet( *po, cols, parts ? part_path( k ) : parquet.path ); }
+                      catch ( const std::exception & e ) { throw std::runtime_error( po->error.empty() ? e.what() : po->error ); }
+                    }
+                }
+              catch ( ... ) { p.error = std::current_exception(); }
+            {
+              std::lock_guard<std::mutex> lock( mu );
+              p.done = true;
+              if ( p.error ) stop = true;
+              products[k] = std::move( p );
+            }
+            cv.notify_all();
+          }
+        po.reset();
+        if ( con ) duckdb_disconnect( &con );
+        std::lock_guard<std::mutex> lock( time_mu );
+        t_read += w.t_read; t_sort += w.t_sort;
+      };
+
+      std::vector<std::thread> pool;
+      struct join_t {
+        std::vector<std::thread> & pool; std::mutex & mu; std::condition_variable & cv; bool & stop;
+        ~join_t() { { std::lock_guard<std::mutex> lock( mu ); stop = true; } cv.notify_all(); for ( auto & t : pool ) if ( t.joinable() ) t.join(); }
+      } joiner{ pool, mu, cv, stop };
+      for ( size_t t = 0; t < nworkers; ++t ) pool.emplace_back( worker );
+
+      // summaries, merged in batch order
+      const size_t nkeys = grows.size() * ngrid;
+      const bool dense = nkeys <= ( size_t( 1 ) << 26 );
+      std::vector<std::vector<double>> dense_values;
+      std::unordered_map<uint64_t,std::vector<double>> sparse_values;
+      if ( aggregate && ! options.tabulate && dense ) dense_values.resize( nkeys );
+      std::vector<uint64_t> row_counts( aggregate ? grows.size() : 0 );
+      std::map<std::tuple<size_t,std::string,std::string>,size_t> value_counts;
+
+      // write (or merge) finished batches in order
+      for ( size_t k = 0; k < groups.size(); ++k )
+        {
+          product_t p;
+          {
+            std::unique_lock<std::mutex> lock( mu );
+            cv.wait( lock, [&] { return products[k].done; } );
+            p = std::move( products[k] );
+            products[k] = product_t();
+          }
+          if ( p.error )
+            {
+              { std::lock_guard<std::mutex> lock( mu ); stop = true; }
+              cv.notify_all();
+              for ( auto & t : pool ) if ( t.joinable() ) t.join();
+              try { std::rethrow_exception( p.error ); }
+              catch ( const halt_error & e ) { Helper::halt( e.what() ); }
+            }
+          const std::string & text = p.text;
+          if ( ! text.empty() ) output().write( text.data(), std::streamsize( text.size() ) );
+          for ( const auto & x : p.values ) ( dense ? dense_values[ x.first ] : sparse_values[ x.first ] ).push_back( x.second );
+          for ( const auto & x : p.row_counts ) row_counts[ x.first ] += x.second;
+          for ( const auto & x : p.value_counts )
+            {
+              uint32_t gr, g;
+              std::memcpy( &gr, x.first.data(), sizeof gr );
+              std::memcpy( &g, x.first.data() + sizeof gr, sizeof g );
+              value_counts[ std::make_tuple( size_t( gr ), header[ 1 + row_factors.size() + g ], x.first.substr( sizeof gr + sizeof g ) ) ] += x.second;
+            }
+          {
+            std::lock_guard<std::mutex> lock( mu );
+            written = k + 1;
+          }
+          cv.notify_all();
+        }
+      { std::lock_guard<std::mutex> lock( mu ); stop = true; }
+      cv.notify_all();
+      for ( auto & t : pool ) t.join();
+      pool.clear();
+
+      if ( parts )
+        {
+          std::string list;
+          for ( size_t k = 0; k < groups.size(); ++k ) list += ( k ? ", " : "" ) + quote_sql( part_path( k ), '\'' );
+          connection merge;
+          merge.open( nullptr );
+          merge.exec( "SET threads = " + std::to_string( nthreads ) );
+          merge.exec( "COPY (SELECT * FROM read_parquet([" + list + "])) TO " + quote_sql( parquet.path, '\'' ) + " (FORMAT PARQUET)" );
+        }
+      if ( to_parquet ) parquet.path.clear();   // written: main() must not finish the general writer
+
+      // Summaries, printed as display_aggregate prints them.
+      if ( aggregate )
+        {
+          const size_t nrf = row_factors.size();
+          std::string out;
+          auto levels = [&]( uint32_t gr, bool leading ) {
+            const row_t r = global_row( gr );
+            for ( size_t i = 0; i < nrf; ++i ) { if ( leading || i ) out += '\t'; level( r, i, out ); }
+          };
+          if ( options.tabulate )
+            {
+              constexpr size_t tabulate_limit = 100;
+              if ( ! requested_variables )
+                {
+                  size_t n = 0;
+                  for ( const uint64_t c : row_counts ) n += c != 0;
+                  if ( n > tabulate_limit && ! options.tabulate_all )
+                    Helper::halt( "tabulation would produce " + std::to_string( n )
+                                  + " groups; this may be a continuous factor; re-run with --tabulate-all to confirm" );
+                  std::cerr << "tabulation: " << n << " group(s)\n";
+                  for ( const auto & f : row_factors ) out += f + '\t';
+                  out += "_N\n";
+                  for ( uint32_t gr = 0; gr < row_counts.size(); ++gr )
+                    {
+                      if ( ! row_counts[gr] ) continue;
+                      levels( gr, false );
+                      if ( nrf ) out += '\t';
+                      out += std::to_string( row_counts[gr] ) + '\n';
+                    }
+                }
+              else
+                {
+                  if ( value_counts.size() > tabulate_limit && ! options.tabulate_all )
+                    Helper::halt( "tabulation would produce " + std::to_string( value_counts.size() )
+                                  + " groups; this may be a continuous value; re-run with --tabulate-all to confirm" );
+                  std::cerr << "tabulation: " << value_counts.size() << " group(s)\n";
+                  for ( const auto & f : row_factors ) out += f + '\t';
+                  out += "_METRIC\t_VALUE\t_N\n";
+                  for ( const auto & c : value_counts )
+                    {
+                      levels( uint32_t( std::get<0>( c.first ) ), false );
+                      if ( nrf ) out += '\t';
+                      out += std::get<1>( c.first ) + '\t' + std::get<2>( c.first ) + '\t' + std::to_string( c.second ) + '\n';
+                    }
+                }
+            }
+          else
+            {
+              const std::vector<std::string> metrics = aggregate_metrics();
+              const std::vector<double> none_values;
+              auto values_at = [&]( uint32_t gr, size_t g ) -> const std::vector<double> & {
+                const uint64_t key = uint64_t( gr ) * ngrid + g;
+                if ( dense ) return dense_values[ key ];
+                const auto at = sparse_values.find( key );
+                return at == sparse_values.end() ? none_values : at->second;
+              };
+              const size_t first_measure = 1 + nrf;
+              if ( options.metrics_rows )
+                {
+                  out += "_METRIC";
+                  for ( const auto & f : row_factors ) out += '\t' + f;
+                  for ( size_t g = 0; g < ngrid; ++g ) out += '\t' + header[ first_measure + g ];
+                  out += '\n';
+                  for ( uint32_t gr = 0; gr < grows.size(); ++gr )
+                    for ( const auto & metric : metrics )
+                      {
+                        out += metric;
+                        levels( gr, true );
+                        for ( size_t g = 0; g < ngrid; ++g ) out += '\t' + aggregate_value( values_at( gr, g ), metric );
+                        out += '\n';
+                      }
+                }
+              else
+                {
+                  bool first = true;
+                  for ( const auto & f : row_factors ) { if ( ! first ) out += '\t'; out += f; first = false; }
+                  for ( size_t g = 0; g < ngrid; ++g )
+                    for ( const auto & metric : metrics )
+                      { if ( ! first ) out += '\t'; out += header[ first_measure + g ] + '_' + metric; first = false; }
+                  out += '\n';
+                  for ( uint32_t gr = 0; gr < grows.size(); ++gr )
+                    {
+                      levels( gr, false );
+                      bool first_value = nrf == 0;
+                      for ( size_t g = 0; g < ngrid; ++g )
+                        for ( const auto & metric : metrics )
+                          {
+                            if ( ! first_value ) out += '\t';
+                            out += aggregate_value( values_at( gr, g ), metric );
+                            first_value = false;
+                          }
+                      out += '\n';
+                    }
+                }
+            }
+          output().write( out.data(), std::streamsize( out.size() ) );
+        }
+    }
+  if ( verbose )
+    std::cerr << "destrat: read " << t_read << "s, order " << t_sort << "s, total "
+              << std::chrono::duration<double>( std::chrono::steady_clock::now() - started_at ).count() << "s\n";
+  return true;
 }

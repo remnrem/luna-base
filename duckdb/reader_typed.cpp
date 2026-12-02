@@ -10,6 +10,7 @@
 // filtering individuals/executions in SQL, and streaming rows in
 // (stratum, _seq) order.
 
+#include <cstdlib>
 #include "reader_source.h"
 #include "catalog.h"
 #include "connection.h"
@@ -544,6 +545,51 @@ public:
       packets.push_back(p);
     }
     return packets;
+  }
+
+  // As enumerate_stratum for each stratum, with one grouped query per table
+  // rather than one filtered query per level combination.
+  std::map<int, packets_t> enumerate_strata(const std::set<int> &sids) override
+  {
+    if (std::getenv("DESTRAT_NO_FAST")) return source_t::enumerate_strata(sids);   // per stratum, for comparison
+    std::map<int, std::map<std::tuple<int, int, int>, int64_t>> counts;
+    std::set<int> used;
+    for (const int sid : sids) {
+      const auto loc = sid_loc.find(sid);
+      if (loc != sid_loc.end())
+        for (const auto &tc : loc->second) used.insert(tc.first);
+    }
+    for (const int ti : used) {
+      const ttable_t &t = tables[ti];
+      if (t.vars.empty()) continue;
+      std::string q = "SELECT " + factor_select(t) + "t._indiv, t._exec";
+      for (const auto &v : t.vars) q += ", count(" + col(t, v.first) + ")";
+      q += " FROM " + quote_ident(t.def->sql_name) + " AS t GROUP BY ALL";
+      stream_t s(db, q);
+      const size_t base = t.fcols.size();
+      while (s.next()) {
+        const int sid = sid_of_row(t, s, 0);
+        if (!sids.count(sid)) continue;
+        const int indiv = indiv_of_ref.at(s.integer(base)), cmd = cmd_of_exec.at(s.integer(base + 1));
+        for (size_t i = 0; i < t.vars.size(); ++i) {
+          const int64_t n = s.integer(base + 2 + i);
+          if (n) counts[sid][std::make_tuple(indiv, cmd, t.vars[i].second)] += n;
+        }
+      }
+    }
+    std::map<int, packets_t> r;
+    for (const int sid : sids) {
+      packets_t &packets = r[sid];
+      for (const auto &c : counts[sid]) {
+        packet_t p{};
+        p.indiv_id = std::get<0>(c.first);
+        p.cmd_id = std::get<1>(c.first);
+        p.var_id = std::get<2>(c.first);
+        p.value = value_t(int(c.second));
+        packets.push_back(p);
+      }
+    }
+    return r;
   }
 
   std::map<int, std::set<int>> vars_by_stratum() override

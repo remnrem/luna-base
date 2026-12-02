@@ -1,4 +1,5 @@
 #include "reader_source.h"
+#include "real_text.h"
 #include "format.h"
 #include "db/sqlite3.h"
 
@@ -18,11 +19,9 @@ std::string cell_text(const cell_t &c)
     // SQLite's NUMERIC affinity stores whole-number reals as integers.
     if (std::isfinite(c.d) && c.d == std::floor(c.d) && c.d > -9.2233720368547e18 && c.d < 9.2233720368547e18)
       return std::to_string(int64_t(c.d));
-    char *formatted = sqlite3_mprintf("%!.15g", c.d);
-    if (!formatted) throw std::bad_alloc();
-    std::string s(formatted);
-    sqlite3_free(formatted);
-    return s;
+    // sqlite3_mprintf("%!.15g"), without its allocation (see real_text.h)
+    char buf[64];
+    return std::string(buf, sqlite_real_text(c.d, buf));
   }
   }
   return "";

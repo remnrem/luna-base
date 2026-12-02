@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Build a pinned, PIC-enabled DuckDB SDK; CMake is needed only here, not by Luna."""
+"""Build a pinned, PIC-enabled DuckDB SDK; CMake is needed only here, not by Luna.
+
+Toolchains:
+  gnu   GCC/Clang (Linux, macOS, MSYS2 UCRT64): lib/libduckdb_static.a
+  msvc  MSVC cl/lib with the dynamic CRT (/MD), for MSVC consumers such as the
+        lunapi Python wheel: lib/duckdb_static.lib. MinGW archives are not
+        usable by MSVC, and vice versa.
+"""
 import argparse
 import json
 import os
@@ -18,9 +25,83 @@ def run(*args, **kwargs):
     subprocess.run(list(map(str, args)), check=True, **kwargs)
 
 
+def is_msvc(args):
+    return args.toolchain == "msvc" or (
+        args.toolchain == "auto" and os.name == "nt" and not os.environ.get("MSYSTEM"))
+
+
+def system_libs():
+    """Libraries a consumer links after the archive (pinned DuckDB CMake target)."""
+    if os.name == "nt":
+        return ["ws2_32", "rstrtmgr", "bcrypt"]
+    if platform.system() == "Linux":
+        return ["dl", "pthread"]
+    return ["pthread"]
+
+
+def first_existing(*candidates):
+    for c in candidates:
+        if c.exists():
+            return c
+    raise SystemExit("missing build output: " + " | ".join(map(str, candidates)))
+
+
+def gnu_bundle(args, build_dir, output, work, loader):
+    cflags = ["-O2", "-fPIC"]
+    if args.osx_arch:
+        cflags += ["-arch", args.osx_arch]
+    if os.environ.get("MACOSX_DEPLOYMENT_TARGET"):
+        cflags += ["-mmacosx-version-min=" + os.environ["MACOSX_DEPLOYMENT_TARGET"]]
+    run(os.environ.get("CC", "cc"), *cflags, "-DDUCKDB_STATIC_BUILD",
+        "-I" + str(output / "include"), "-c", loader, "-o", work / "loader.o")
+    archives = [build_dir / "src/libduckdb_static.a"]
+    archives += [build_dir / "extension" / e / ("lib" + e + "_extension.a") for e in EXTENSIONS]
+    names = []
+    for i, archive in enumerate(archives):
+        name = f"input{i}.a"
+        shutil.copy2(archive, work / name)
+        names.append(name)
+    if platform.system() == "Darwin":
+        run("libtool", "-static", "-o", work / "bundle.a",
+            work / "loader.o", *[work / n for n in names])
+    else:
+        script = "CREATE bundle.a\nADDMOD loader.o\n"
+        script += "".join("ADDLIB " + n + "\n" for n in names)
+        script += "SAVE\nEND\n"
+        run(os.environ.get("AR", "ar"), "-M", input=script, text=True, cwd=work)
+        run(os.environ.get("RANLIB", "ranlib"), work / "bundle.a")
+    shutil.copy2(work / "bundle.a", output / "lib/libduckdb_static.a")
+    shared = build_dir / "src" / ("libduckdb.dylib" if platform.system() == "Darwin" else
+                                  "duckdb.dll" if os.name == "nt" else "libduckdb.so")
+    if os.name == "nt" and not shared.exists():
+        shared = build_dir / "src/libduckdb.dll"  # MinGW's default DLL prefix
+    return shared
+
+
+def msvc_bundle(args, build_dir, output, work, loader):
+    # cl/lib replace cc/ar/libtool; multi-config generators put outputs in Release/.
+    run("cl", "/nologo", "/c", "/O2", "/MD", "/DDUCKDB_STATIC_BUILD",
+        "/I" + str(output / "include"), loader, "/Fo" + str(work / "loader.obj"))
+    archives = [first_existing(build_dir / "src/Release/duckdb_static.lib",
+                               build_dir / "src/duckdb_static.lib")]
+    for e in EXTENSIONS:
+        archives.append(first_existing(build_dir / "extension" / e / "Release" / (e + "_extension.lib"),
+                                       build_dir / "extension" / e / (e + "_extension.lib")))
+    run("lib", "/nologo", "/OUT:" + str(work / "bundle.lib"), work / "loader.obj", *archives)
+    shutil.copy2(work / "bundle.lib", output / "lib/duckdb_static.lib")
+    return first_existing(build_dir / "src/Release/duckdb.dll", build_dir / "src/duckdb.dll")
+
+
+def compiler_identity(msvc):
+    if msvc:
+        return subprocess.run(["cl"], capture_output=True, encoding="utf-8", errors="replace").stderr
+    return subprocess.check_output([os.environ.get("CXX", "c++"), "--version"], encoding="utf-8", errors="replace")
+
+
 def build(args):
     source, output = args.source.resolve(), args.prefix.resolve()
     build_dir = args.build_dir.resolve()
+    msvc = is_msvc(args)
     if not source.exists():
         source.parent.mkdir(parents=True, exist_ok=True)
         run("git", "clone", "--depth", "1", "--branch", "v" + VERSION,
@@ -37,8 +118,16 @@ def build(args):
                  "-DENABLE_BUILTIN_HTTPLIB=OFF", "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF"]
     if args.generator:
         configure += ["-G", args.generator]
+    if msvc:
+        configure += ["-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL"]   # /MD, as Python extensions
+    if args.osx_arch:
+        configure += ["-DCMAKE_OSX_ARCHITECTURES=" + args.osx_arch]
+    if os.environ.get("MACOSX_DEPLOYMENT_TARGET"):
+        configure += ["-DCMAKE_OSX_DEPLOYMENT_TARGET=" + os.environ["MACOSX_DEPLOYMENT_TARGET"]]
     run(*configure)
-    targets = ["duckdb_static", *[e + "_extension" for e in EXTENSIONS], "duckdb"]
+    targets = ["duckdb_static", *[e + "_extension" for e in EXTENSIONS]]
+    if not args.no_shared:
+        targets.append("duckdb")
     run(args.cmake, "--build", build_dir, "--config", "Release", "--parallel", args.jobs,
         "--target", *targets)
     (output / "include").mkdir(parents=True, exist_ok=True)
@@ -58,49 +147,40 @@ def build(args):
         loader = work / "static_extension_loader.c"
         run(os.sys.executable, source / "scripts/generate_static_extension_loader.py",
             "--output", loader, *EXTENSIONS)
-        run(os.environ.get("CC", "cc"), "-O2", "-fPIC", "-DDUCKDB_STATIC_BUILD",
-            "-I" + str(output / "include"), "-c", loader, "-o", work / "loader.o")
-        archives = [build_dir / "src/libduckdb_static.a"]
-        archives += [build_dir / "extension" / e / ("lib" + e + "_extension.a") for e in EXTENSIONS]
-        names = []
-        for i, archive in enumerate(archives):
-            name = f"input{i}.a"
-            shutil.copy2(archive, work / name)
-            names.append(name)
-        if platform.system() == "Darwin":
-            run("libtool", "-static", "-o", work / "bundle.a",
-                work / "loader.o", *[work / n for n in names])
-        else:
-            script = "CREATE bundle.a\nADDMOD loader.o\n"
-            script += "".join("ADDLIB " + n + "\n" for n in names)
-            script += "SAVE\nEND\n"
-            run(os.environ.get("AR", "ar"), "-M", input=script, text=True, cwd=work)
-            run(os.environ.get("RANLIB", "ranlib"), work / "bundle.a")
-        shutil.copy2(work / "bundle.a", output / "lib/libduckdb_static.a")
+        shared = (msvc_bundle if msvc else gnu_bundle)(args, build_dir, output, work, loader)
     (output / "include/luna_duckdb_static.h").write_text(
         "// This SDK includes an explicit static extension registry.\n", encoding="utf-8")
     # A matching shared library is for Python ctypes parity checks only.
-    shared_name = "duckdb.dll" if os.name == "nt" else (
-        "libduckdb.dylib" if platform.system() == "Darwin" else "libduckdb.so")
-    shared = build_dir / "src" / shared_name
-    if os.name == "nt" and not shared.exists():
-        shared = build_dir / "src/libduckdb.dll"  # MinGW's default DLL prefix
-    shutil.copy2(shared, output / "lib" / shared_name)
+    if not args.no_shared:
+        name = "duckdb.dll" if os.name == "nt" else shared.name
+        shutil.copy2(shared, output / "lib" / name)
+    (output / "lunapi-link.txt").write_text("\n".join(system_libs()) + "\n", encoding="utf-8")
     manifest = {"version": VERSION, "commit": COMMIT, "extensions": EXTENSIONS,
                 "pic": True, "platform": platform.platform(),
-                "compiler": subprocess.check_output([os.environ.get("CXX", "c++"), "--version"], encoding="utf-8", errors="replace")}
-    if os.name == "nt":
+                "toolchain": "msvc" if msvc else "gnu",
+                "crt": "/MD" if msvc else None,
+                "osx_arch": args.osx_arch,
+                "macosx_deployment_target": os.environ.get("MACOSX_DEPLOYMENT_TARGET"),
+                "system_libs": system_libs(),
+                "compiler": compiler_identity(msvc)}
+    if os.name == "nt" and not msvc:
         manifest.update(msystem=os.environ.get("MSYSTEM"), mingw_prefix=os.environ.get("MINGW_PREFIX"))
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"Staged static DuckDB {VERSION}: {output}")
+    print(f"Staged static DuckDB {VERSION} ({manifest['toolchain']}): {output}")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--prefix", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--generator")
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--toolchain", choices=("auto", "gnu", "msvc"), default="auto",
+                        help="auto: msvc on native Windows outside MSYS2, otherwise gnu")
+    parser.add_argument("--osx-arch", help="single macOS architecture (arm64 or x86_64)")
+    parser.add_argument("--no-shared", action="store_true",
+                        help="skip the shared library (only used by ctypes parity tests)")
     build(parser.parse_args())
