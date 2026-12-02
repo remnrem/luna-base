@@ -8,6 +8,7 @@ checks use 'destrat --sql' (the same embedded DuckDB as Luna), so no DuckDB
 Python package or shared library is needed.
 
 Checks:
+  * -o writes DuckDB by default, --sqlite selects SQLite, -a keeps a file's format
   * the catalog (luna_schema/tables/columns/factors) describes the physical tables
   * every non-missing SQLite datapoint appears exactly once as a typed cell
   * destrat gives destrat-sqlite's wide output for SQLite and DuckDB inputs
@@ -157,8 +158,22 @@ def test(tmp):
                                               for i, s in enumerate(["W", "N1", "N2", "N2", "R", "W"])))
     (tmp / "inputs.lst").write_text("".join(
         f"{subject}\t{tmp/'sample.edf'}\t{tmp/'events.annot'},{tmp/'stages.annot'}\n" for subject in ("s1", "s2")))
-    run(tmp, "luna", tmp / "inputs.lst", "-o", "out.db", "-s", COMMANDS)
+    run(tmp, "luna", tmp / "inputs.lst", "-o", "out.db", "--sqlite", "-s", COMMANDS)
     run(tmp, "luna", tmp / "inputs.lst", "-d", "out.duckdb", "-s", COMMANDS)
+
+    # -o writes DuckDB by default (-d is an alias); --sqlite selects SQLite;
+    # a new -a file gets the default; the format is read from the header
+    def file_format(name):
+        head = (tmp / name).read_bytes()[:16]
+        return "sqlite" if head.startswith(b"SQLite format 3\0") else "duckdb" if head[8:12] == b"DUCK" else "other"
+    assert file_format("out.db") == "sqlite" and file_format("out.duckdb") == "duckdb"
+    run(tmp, "luna", tmp / "inputs.lst", "-o", "default.db", "-s", "HEADERS")
+    run(tmp, "luna", tmp / "inputs.lst", "-a", "new.db", "-s", "HEADERS")
+    run(tmp, "luna", tmp / "inputs.lst", "-a", "new-sqlite.db", "--sqlite", "-s", "HEADERS")
+    assert [file_format(n) for n in ("default.db", "new.db", "new-sqlite.db")] == ["duckdb", "duckdb", "sqlite"]
+    assert run(tmp, "destrat", "default.db", "+HEADERS").stdout == run(tmp, "destrat", "new-sqlite.db", "+HEADERS").stdout
+    assert b"DuckDB results file" in run(tmp, "destrat-sqlite", "default.db", "+HEADERS", ok=False).stderr
+    assert run(tmp, "luna", tmp / "inputs.lst", "-d", "x.db", "--sqlite", "-s", "HEADERS", ok=False).returncode
 
     # catalog describes the physical tables
     duck = Duck(tmp / "out.duckdb")
@@ -253,6 +268,12 @@ def test(tmp):
             protected.write_text("keep")
             proc = run(tmp, "luna", tmp / "inputs.lst", *pair, "-s", "HEADERS", ok=False)
             assert proc.returncode and protected.read_text() == "keep"
+    # -o/-a with -t (either order), or one option twice, is also rejected up front
+    for pair in [("-o", "c1.db", "-t", "c1"), ("-t", "c2", "-o", "c2.db"), ("-a", "c3.db", "-t", "c3"),
+                 ("-o", "c4.db", "-o", "c5.db"), ("-t", "c6", "-t", "c7")]:
+        proc = run(tmp, "luna", tmp / "inputs.lst", *pair, "-s", "HEADERS", ok=False)
+        assert proc.returncode and b"single output mode" in proc.stderr, (pair, proc.stderr)
+        assert not any((tmp / p).exists() for p in pair[1::2]), pair
     print("catalog, cell parity, reader parity (SQLite and DuckDB), typed Parquet, append and option conflicts passed.")
 
 

@@ -1,7 +1,9 @@
 # DuckDB output
 
-Optional typed DuckDB output for Luna, and `destrat`, a reader for both
-SQLite (`-o`) and DuckDB (`-d`) result files.
+Typed DuckDB output for Luna, and `destrat`, a reader for both DuckDB and
+SQLite result files. In a DuckDB build `-o` writes DuckDB by default;
+`--sqlite` keeps the older SQLite format, and existing SQLite files remain
+readable (and can be appended to with `-a`).
 
 When a DuckDB SDK is available, `destrat` is the DuckDB-enabled reader and the
 original SQLite-only reader (`utils/reader2.cpp`) is also built as
@@ -15,9 +17,9 @@ not given; `DUCKDB=1` with no SDK found stops with an error.
 
 ```sh
 make -j8 DUCKDB=1 DUCKDB_PATH=/tmp/duckdb-2.0.1 luna destrat
-./luna sample.lst -d results.duckdb -s 'STATS epoch'
-./destrat results.duckdb +STATS -r CH E > stats.tsv
-./destrat results.duckdb +STATS -r CH E --parquet stats.parquet
+./luna sample.lst -o results.db -s 'STATS epoch'
+./destrat results.db +STATS -r CH E > stats.tsv
+./destrat results.db +STATS -r CH E --parquet stats.parquet
 ```
 
 `DUCKDB_LINK=static` is the default. Set `DUCKDB_PATH` to a native SDK with
@@ -167,15 +169,24 @@ Python bindings and wheel integration remain separate.
 
 ## Output options
 
+In a DuckDB build (`DUCKDB=1`):
+
 | option | file absent | existing SQLite | existing DuckDB |
 |---|---|---|---|
-| `-o FILE` | create SQLite | replace | replace with SQLite |
-| `-d FILE` | create DuckDB | replace with DuckDB | replace |
-| `-a FILE` | create SQLite | append | append (needs `DUCKDB=1`) |
-| `-d FILE --append` | create DuckDB | error | append |
+| `-o FILE` | create DuckDB | replace with DuckDB | replace |
+| `-o FILE --sqlite` | create SQLite | replace | replace with SQLite |
+| `-a FILE` | create DuckDB | append | append |
+| `-a FILE --sqlite` | create SQLite | append | append |
+| `-o FILE --append` | create DuckDB | error | append |
 
-Formats are detected from the file header, not the extension. Conflicting
-output options are rejected before any file is touched.
+`-d FILE` is an explicit alias for DuckDB `-o FILE` (`-d FILE --append`
+likewise); `--sqlite` cannot be combined with `-d`. Without DuckDB, `-o` and
+`-a` write SQLite, `--sqlite` is accepted and changes nothing, and `-a` on a
+DuckDB file is an error. `destrat-sqlite` reads SQLite files only, and names
+the DuckDB-enabled `destrat` when given a DuckDB file.
+
+Formats are detected from the file header, not the extension, so `.db` suits
+both. Conflicting output options are rejected before any file is touched.
 
 ## Schema (version 1)
 

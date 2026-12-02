@@ -100,7 +100,7 @@ def run(luna, path, script, *options, fail=False, error=None):
 
 
 def stats(luna, path, db):
-    run(luna, path, "EPOCH len=3 & STATS sig=C3,C4,SLOW epoch", "-o", str(db))
+    run(luna, path, "EPOCH len=3 & STATS sig=C3,C4,SLOW epoch", "-o", str(db), "--sqlite")
     with sqlite3.connect(db) as conn:
         # Compare numerical result rows, ignoring recording IDs and log text.
         rows = conn.execute("SELECT cmd_id,variable_id,strata_id,timepoint_id,value FROM datapoints ORDER BY 1,2,3,4").fetchall()

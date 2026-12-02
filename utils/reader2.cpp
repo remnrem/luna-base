@@ -47,6 +47,7 @@
 #include "defs/defs.h"
 #include "helper/helper.h"
 #include "db/db.h"
+#include "duckdb/format.h"
 
 // #include "defs/defs.h"
 // #include "helper/helper.h"
@@ -540,6 +541,10 @@ int main(int argc , char ** argv )
       
       if ( ! Helper::fileExists( databases[d] ) ) 
 	Helper::halt( "could not find stout file " + databases[d] );
+      // luna -o writes DuckDB by default; this reader only reads SQLite
+      if ( luna_duck::detect_format( databases[d] ) == luna_duck::file_format::duckdb )
+	Helper::halt( databases[d] + " is a DuckDB results file: read it with the DuckDB-enabled destrat"
+		      " (this reader reads SQLite files, e.g. from luna -o out.db --sqlite)" );
       
       // Discovery needs only names, not the writer's full metadata caches.
       SQL discovery;

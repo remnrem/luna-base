@@ -47,35 +47,37 @@ extern globals global;
 static bool duckdb_output = false;
 static bool duckdb_append = false;
 #endif
+static bool sqlite_output = false;
 extern writer_t writer;
 
-// -o/-a write SQLite; -d writes typed DuckDB. For -a (and -d --append) the
-// existing file's format is read from its header, irrespective of extension.
+// Built with DuckDB, -o writes typed DuckDB (as does -d, an explicit alias)
+// unless --sqlite is given; without DuckDB, -o writes SQLite. -a appends in
+// the existing file's own format, read from its header irrespective of
+// extension, so older SQLite files can still be extended; a new -a file gets
+// the default format. -o/-d --append appends to a DuckDB file only.
 static void attach_output(const std::string &path)
 {
   const std::string file = Helper::expand(path);
   const luna_duck::file_format format = luna_duck::detect_format(file);
 #ifdef HAS_DUCKDB
-  if (duckdb_output || (cmd_t::append_stout_file && format == luna_duck::file_format::duckdb)) {
+  const bool fresh = format == luna_duck::file_format::absent || format == luna_duck::file_format::empty;
+  // decided per file: with a ^ wildcard, each -a file keeps its own format
+  const bool duck = duckdb_output || (cmd_t::append_stout_file &&
+      (format == luna_duck::file_format::duckdb || (fresh && !sqlite_output)));
+  if (duck) {
     // Close DuckDB in main's error handler, before process shutdown tears
     // down DuckDB's runtime. Helper::halt() otherwise calls std::exit().
     globals::bail_function = [](const std::string &msg) {
       throw std::runtime_error(msg);
     };
-  }
-  if (duckdb_output) {
     if (cmd_t::append_stout_file) {
       if (format == luna_duck::file_format::sqlite)
-        Helper::halt(file + " is an SQLite database: -d --append requires a DuckDB file (use -a to append to SQLite)");
+        Helper::halt(file + " is an SQLite database: --append requires a DuckDB file (use -a to append to SQLite)");
       if (format == luna_duck::file_format::other)
         Helper::halt(file + " is not a DuckDB database");
       if (format == luna_duck::file_format::empty) Helper::deleteFile(file);
     }
     writer.attach(path, false, make_duckdb_output(format == luna_duck::file_format::duckdb));
-    return;
-  }
-  if (cmd_t::append_stout_file && format == luna_duck::file_format::duckdb) {
-    writer.attach(path, false, make_duckdb_output(true));
     return;
   }
 #else
@@ -321,11 +323,11 @@ int main(int argc , char ** argv ) try
   std::string usage_msg = luna_base_version() +
     "\n"
     "primary usage: luna [sample-list|EDF" + std::string( edf_t::has_lsf() ? "|LSF" : "" ) + "] [n1] [n2] [id=ID] [@param-file] \n"
-    "                    [sig=s1,s2] [var1=val1] [-o out.db] "
+    "                    [sig=s1,s2] [var1=val1] [-o out.db"
 #ifdef HAS_DUCKDB
-    "[-d out.duckdb] "
+    " [--sqlite]"
 #endif
-    "[-s COMMANDS] [< command-file]\n"
+    "] [-s COMMANDS] [< command-file]\n"
     "\n"
     "                 url: http://zzz-luna.org/luna/\n\n"
     "                help: luna -h [domain|COMMAND]\n"
@@ -540,11 +542,21 @@ int main(int argc , char ** argv ) try
   
   cmdline_proc_t cmdline = parse_cmdline( argc , argv , &param_from_command_line );
 
+  // --sqlite qualifies -o or -a; it is accepted (and has no effect) in
+  // builds without DuckDB, where -o always writes SQLite
+  if ( sqlite_output && cmd_t::stout_file.empty() )
+    Helper::halt( "--sqlite applies only to -o or -a" );
+
 #ifdef HAS_DUCKDB
-  // --append only qualifies -d (-a appends to either format)
+  if ( sqlite_output && duckdb_output )
+    Helper::halt( "--sqlite cannot be combined with -d" );
+  // -o writes DuckDB by default (-a keeps an existing file's format)
+  if ( ! sqlite_output && ! cmd_t::stout_file.empty() && ! cmd_t::append_stout_file )
+    duckdb_output = true;
+  // --append qualifies -o/-d DuckDB output (-a appends to either format)
   if ( duckdb_append )
     {
-      if ( ! duckdb_output ) Helper::halt( "--append requires -d" );
+      if ( ! duckdb_output ) Helper::halt( "--append requires -o or -d DuckDB output (use -a to append to SQLite)" );
       cmd_t::append_stout_file = true;
     }
 #endif
@@ -1946,7 +1958,7 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
         if (i + 1 >= argc || !*argv[i+1] || argv[i+1][0] == '-')
           Helper::halt("expecting a DuckDB filename after -d");
         if (duckdb_output || !cmd_t::stout_file.empty() || cmd_t::plaintext_mode)
-          Helper::halt("specify a single output mode with -d");
+          Helper::halt("specify a single output mode: one of -o, -a, -d or -t");
         duckdb_output = true;
         cmd_t::stout_file = argv[++i];
         continue;
@@ -1954,19 +1966,25 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
         Helper::halt("-d requires DuckDB support, which was not compiled in (rebuild Luna with DUCKDB=1)");
 #endif
       }
+      if (Helper::iequals(tok[0], "--sqlite")) {
+        sqlite_output = true;
+        continue;
+      }
 #ifdef HAS_DUCKDB
       if (Helper::iequals(tok[0], "--append")) {
         duckdb_append = true;
         continue;
       }
       if (duckdb_output && is_output_option(tok[0]))
-        Helper::halt("specify a single output mode with -d");
+        Helper::halt("specify a single output mode: one of -o, -a, -d or -t");
 #endif
       if ( Helper::iequals( tok[0] , "-o" ) || Helper::iequals( tok[0] , "-a" ) )
 	{
 	  // next arg will be DB
 	  if ( i + 1 >= argc )
 	    Helper::halt( "expecting database name after -o/a" );
+	  if ( ! cmd_t::stout_file.empty() || cmd_t::plaintext_mode )
+	    Helper::halt( "specify a single output mode: one of -o, -a, -d or -t" );
 	  cmd_t::stout_file = argv[ ++i ];
 	  if ( Helper::iequals( tok[0] , "-a" ) ) cmd_t::append_stout_file = true;
 	  continue;
@@ -1980,6 +1998,8 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
 	  // next arg will be root (folder) for plain-text
 	  if ( i + 1 >= argc )
 	    Helper::halt( "expecting database name after -t" );
+	  if ( ! cmd_t::stout_file.empty() || cmd_t::plaintext_mode )
+	    Helper::halt( "specify a single output mode: one of -o, -a, -d or -t" );
 	  cmd_t::plaintext_root = argv[ ++i ];
 	  cmd_t::plaintext_mode = true;
 	  continue;
