@@ -3265,6 +3265,7 @@ void cmddefs_t::init()
   add_param( "FILTER" , "ngaus" , "13,2" , "Use a narrow-band Gaussian filter centered at freq with this FWHM" );
   add_param( "FILTER" , "butterworth" , "4" , "Use an IIR Butterworth filter of this order" );
   add_param( "FILTER" , "chebyshev" , "4,0.5" , "Use an IIR Chebyshev filter with order and epsilon" );
+  add_param( "FILTER" , "timing" , "" , "Log per-channel extraction, filtering, and signal update times in seconds" );
   add_param( "FILTER" , "silent" , "" , "Suppress filtering progress messages" );
 
   //

@@ -155,7 +155,7 @@ namespace dsptools
   void apply_fir( edf_t & edf , param_t & param );
 
   // narrow band via freq domain gaussian - handle separately
-  void apply_ngaus( edf_t & edf , int s, const double, const double );
+  void apply_ngaus( edf_t & edf , int s, const double, const double , bool timing = false );
   
   // filter given EDF and signal slot 's' (pull data, call apply_fir() 
   void apply_fir( edf_t & edf , int s , fir_t::filterType ,
@@ -165,7 +165,7 @@ namespace dsptools
 		  double f1, double f2 ,
 		  int order = 0 , fir_t::windowType = fir_t::HAMMING ,
 		  const bool use_fft = false ,
-		  const std::string & fir_file = "" );
+		  const std::string & fir_file = "" , bool timing = false );
 
   // do the actual filtering, given data
   std::vector<double> apply_fir( const std::vector<double> & , int fs , fir_t::filterType ftype ,
