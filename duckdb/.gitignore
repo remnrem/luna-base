@@ -1,0 +1,4 @@
+.build-mode-*
+*.o
+*.d
+__pycache__/
