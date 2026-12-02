@@ -41,6 +41,7 @@
 extern globals global;
 
 #include "duckdb/format.h"
+#include "duckdb/malloc_arena.h"
 #ifdef HAS_DUCKDB
 #include <duckdb.h>
 #include "duckdb/writer.h"
@@ -247,6 +248,9 @@ const start_override_t * find_start_override( const start_override_map_t & overr
 
 int main(int argc , char ** argv ) try
 {
+
+  // keep glibc malloc arenas within a ulimit -v cap (see duckdb/malloc_arena.h)
+  luna_limit_malloc_arenas();
 
 #if defined(WINDOWS) || defined(_WIN32)
   // Allow Chinese (and other non-ASCII) characters to display correctly

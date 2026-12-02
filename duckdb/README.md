@@ -71,6 +71,18 @@ The downloader records upstream provenance and third-party license source links.
 CI continues using the source builder below, including its aggregated license
 notices and controlled build flags; the downloader does not change CI caches.
 
+### Hosts with a virtual-memory limit (`ulimit -v`)
+
+On Linux, glibc gives threads their own malloc arenas (up to 8 per core), and each
+extra arena reserves up to 64 MB of address space. On hosts that cap virtual
+memory, as many HPC login nodes do, DuckDB's threads can exhaust the cap and fail
+with `Out of Memory Error: Allocation failure` even though little real memory is
+in use. When such a cap is set, `luna`, `destrat`, lunapi and the installer's
+check limit the process to 8 arenas (at most about 512 MB reserved;
+`duckdb/malloc_arena.h`). Without a cap they change nothing. A `MALLOC_ARENA_MAX`
+environment variable, if set, takes precedence; set it yourself (e.g.
+`export MALLOC_ARENA_MAX=8`) for other programs that link DuckDB.
+
 ## Native dependency build and CI
 
 `scripts/ci/build_duckdb.py` builds DuckDB 2.0.1 at the pinned commit

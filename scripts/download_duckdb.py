@@ -95,8 +95,19 @@ def validate_sdk(sdk, work, cxx, target):
 #include "duckdb.h"
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#if defined(__linux__) && defined(__GLIBC__)
+#include <malloc.h>
+#include <sys/resource.h>
+#endif
 extern "C" int duckdb_register_static_extensions(void);
 int main() {
+#if defined(__linux__) && defined(__GLIBC__)
+  // as luna/destrat/lunapi do (duckdb/malloc_arena.h): few malloc arenas under ulimit -v
+  struct rlimit as;
+  if (!std::getenv("MALLOC_ARENA_MAX") && getrlimit(RLIMIT_AS, &as) == 0 && as.rlim_cur != RLIM_INFINITY)
+    mallopt(M_ARENA_MAX, 8);
+#endif
   if (duckdb_register_static_extensions() || std::strcmp(duckdb_library_version(), "v2.0.1")) return 1;
   duckdb_database db = nullptr;
   duckdb_connection con = nullptr;

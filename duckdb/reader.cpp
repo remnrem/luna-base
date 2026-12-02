@@ -54,6 +54,7 @@
 
 // Independent DuckDB port of utils/reader2.cpp.
 #include "reader_source.h"
+#include "malloc_arena.h"
 #include "parquet.h"
 #include "catalog.h"
 #include "connection.h"
@@ -275,6 +276,9 @@ struct request_t
 
 int main(int argc , char ** argv ) try
 {
+
+  // keep glibc malloc arenas within a ulimit -v cap (see malloc_arena.h)
+  luna_limit_malloc_arenas();
 
   // Output uses C++ streams exclusively.
   std::ios::sync_with_stdio(false);
