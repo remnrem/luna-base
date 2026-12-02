@@ -15,13 +15,14 @@ python3 --version
 g++ --version
 cmake --version
 
-: "${FFTW_VERSION:?}" "${LIGHTGBM_REF:?}" "${LINUX_BUILD_IMAGE:?}"
+: "${FFTW_VERSION:?}" "${FFTW_SHA256:?}" "${LIGHTGBM_REF:?}" "${LINUX_BUILD_IMAGE:?}"
 deps="${PWD}/.ci-deps/linux-manylinux228"
 mkdir -p "${deps}"
 
 if [[ "${NATIVE_DEPS_MODE:-luna}" == all || ! -f "${deps}/fftw/lib/libfftw3.a" || ! -f "${deps}/lightgbm/lib_lightgbm.a" ]]; then
   work="$(mktemp -d "${deps}/native-build.XXXXXX")"
   curl --fail --location --retry 3 "https://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz" -o "${work}/fftw.tar.gz"
+  echo "${FFTW_SHA256}  ${work}/fftw.tar.gz" | sha256sum -c -
   tar -xzf "${work}/fftw.tar.gz" -C "${work}"
   (
     cd "${work}/fftw-${FFTW_VERSION}"

@@ -27,6 +27,8 @@ env:
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: '1'
   FFTW_VERSION: 3.3.10
+  # SHA-256 of fftw-3.3.10.tar.gz (matches the MD5 published by fftw.org).
+  FFTW_SHA256: 56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467
   LIGHTGBM_REF: v4.6.0
   ORT_REF: v1.29.0
   NATIVE_DEPS_MODE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.native_deps_mode || 'luna' }}
@@ -189,7 +191,8 @@ jobs:
           cd $HOME
           rm -rf fftw-${FFTW_VERSION}
           rm -rf fftw-${FFTW_VERSION}.tar.gz
-          curl -L -o fftw-${FFTW_VERSION}.tar.gz http://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          curl --fail --location --retry 3 -o fftw-${FFTW_VERSION}.tar.gz https://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          echo "${FFTW_SHA256}  fftw-${FFTW_VERSION}.tar.gz" | shasum -a 256 -c -
           tar -xzvf fftw-${FFTW_VERSION}.tar.gz
           cd fftw-${FFTW_VERSION}
           ./configure --disable-shared --enable-static --with-pic --prefix=${HOME}/fftw-${FFTW_VERSION}/
@@ -271,7 +274,8 @@ jobs:
           cd ${HOME}
           rm -rf fftw-${FFTW_VERSION}
           rm -rf fftw-${FFTW_VERSION}.tar.gz
-          curl -L -o fftw-${FFTW_VERSION}.tar.gz http://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          curl --fail --location --retry 3 -o fftw-${FFTW_VERSION}.tar.gz https://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          echo "${FFTW_SHA256}  fftw-${FFTW_VERSION}.tar.gz" | shasum -a 256 -c -
           tar -xzvf fftw-${FFTW_VERSION}.tar.gz
           cd fftw-${FFTW_VERSION}
           ./configure --disable-shared --enable-static --with-pic --prefix=$HOME/fftw-${FFTW_VERSION} CFLAGS="-arch arm64"
@@ -340,7 +344,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
             --env HOME=/tmp/luna-build-home --env CCACHE_DISABLE=1 \
-            --env FFTW_VERSION --env LIGHTGBM_REF --env NATIVE_DEPS_MODE \
+            --env FFTW_VERSION --env FFTW_SHA256 --env LIGHTGBM_REF --env NATIVE_DEPS_MODE \
             --env PYTHONIOENCODING --env PYTHONUTF8 \
             --env LINUX_BUILD_IMAGE --env LUNA_PACKAGE_VERSION \
             "$LINUX_BUILD_IMAGE" bash scripts/ci/build_linux_portable.sh
