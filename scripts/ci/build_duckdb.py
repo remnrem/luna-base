@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import re
 import subprocess
 import tempfile
 
@@ -86,6 +87,37 @@ def msvc_bundle(args, build_dir, output, work, loader):
     shutil.copy2(work / "bundle.lib", output / "lib/duckdb_static.lib")
 
 
+# DuckDB's CMakeLists.txt forces the static CRT with a plain
+#   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# which hides -DCMAKE_MSVC_RUNTIME_LIBRARY from the command line. Python
+# extensions use the DLL CRT (/MD), and MSVC cannot link the two, so MSVC
+# builds switch that line to the DLL runtime (MultiThreadedDLL / /MD).
+STATIC_CRT_LINE = 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")'
+DLL_CRT_LINE = 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")'
+
+
+def use_dll_crt(source):
+    cmake = source / "CMakeLists.txt"
+    text = cmake.read_text(encoding="utf-8")
+    if STATIC_CRT_LINE in text:
+        cmake.write_text(text.replace(STATIC_CRT_LINE, DLL_CRT_LINE), encoding="utf-8")
+        print("DuckDB CMakeLists.txt: static CRT setting switched to the DLL CRT (/MD)")
+    elif "CMAKE_MSVC_RUNTIME_LIBRARY" in text and DLL_CRT_LINE not in text:
+        raise SystemExit("DuckDB CMakeLists.txt sets CMAKE_MSVC_RUNTIME_LIBRARY in an unexpected way; "
+                         "update use_dll_crt() in build_duckdb.py")
+
+
+def check_dll_crt(library):
+    # /MT objects ask for LIBCMT/libcpmt; /MD objects ask for MSVCRT/msvcprt.
+    directives = subprocess.run(["dumpbin", "/nologo", "/directives", str(library)],
+                                capture_output=True, encoding="utf-8", errors="replace", check=True).stdout
+    static = sorted({d for d in re.findall(r"/DEFAULTLIB:\"?([^\s\"]+)", directives, re.I)
+                     if d.lower().removesuffix(".lib") in ("libcmt", "libcmtd", "libcpmt", "libcpmtd")})
+    if static:
+        raise SystemExit(f"{library} uses the static CRT ({', '.join(static)}); expected /MD only")
+    print(f"{library.name}: DLL CRT (/MD) only")
+
+
 def compiler_identity(msvc):
     if msvc:
         return subprocess.run(["cl"], capture_output=True, encoding="utf-8", errors="replace").stderr
@@ -103,6 +135,8 @@ def build(args):
     commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], encoding="utf-8").strip()
     if commit != COMMIT:
         raise SystemExit(f"Expected DuckDB {VERSION} at {COMMIT}, found {commit}")
+    if msvc:
+        use_dll_crt(source)
     configure = [args.cmake, "-S", source, "-B", build_dir,
                  "-DDUCKDB_EXPLICIT_VERSION=v" + VERSION,
                  "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
@@ -141,6 +175,8 @@ def build(args):
         run(os.sys.executable, source / "scripts/generate_static_extension_loader.py",
             "--output", loader, *EXTENSIONS)
         (msvc_bundle if msvc else gnu_bundle)(args, build_dir, output, work, loader)
+    if msvc:
+        check_dll_crt(output / "lib/duckdb_static.lib")
     (output / "include/luna_duckdb_static.h").write_text(
         "// This SDK includes an explicit static extension registry.\n", encoding="utf-8")
     (output / "lunapi-link.txt").write_text("\n".join(system_libs()) + "\n", encoding="utf-8")
