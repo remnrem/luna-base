@@ -100,7 +100,12 @@ int main() {
   if (duckdb_register_static_extensions() || std::strcmp(duckdb_library_version(), "v2.0.1")) return 1;
   duckdb_database db = nullptr;
   duckdb_connection con = nullptr;
-  if (duckdb_open(nullptr, &db) || duckdb_connect(db, &con)) return 2;
+  char *open_error = nullptr;
+  if (duckdb_open_ext(nullptr, &db, nullptr, &open_error)) {
+    std::fprintf(stderr, "duckdb_open failed: %s\n", open_error ? open_error : "(no message)");
+    duckdb_free(open_error); return 2;
+  }
+  if (duckdb_connect(db, &con)) { std::fprintf(stderr, "duckdb_connect failed\n"); return 2; }
   const char *queries[] = {
     "SELECT sum(i), json_extract('{\"v\":42}', '$.v') FROM range(3) t(i)",
     "COPY (SELECT 42 AS v) TO 'probe.parquet' (FORMAT PARQUET)",
