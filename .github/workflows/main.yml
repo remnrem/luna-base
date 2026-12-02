@@ -2,10 +2,10 @@ name: lunabase CI
 
 on:
   push:
-    branches: [master, luna-2.0-dev]
+    branches: [master, luna-1.9-dev]
     tags: v*
   pull_request:
-    branches: [master, luna-2.0-dev]
+    branches: [master, luna-1.9-dev]
     tags: v*
   workflow_dispatch:
     inputs:

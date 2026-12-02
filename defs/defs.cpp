@@ -267,14 +267,14 @@ void globals::init_defs()
   //
 
   // should always be 7 characters
-  version = "v1.8.0 ";
+  version = "v1.9.0 ";
 
   major_version_number = 1;
-  minor_version_number = 8;
+  minor_version_number = 9;
   patch_version_number = 0;
 
   // should always be 11 chars
-  date    = "21-Nov-2026";
+  date    = "02-Dec-2026";
 
   //
   // Return code
