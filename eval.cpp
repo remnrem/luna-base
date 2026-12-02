@@ -793,8 +793,16 @@ bool cmd_t::read( const std::string * str , bool silent )
 // Evaluate commands
 //
 
+namespace {
+bool use_dense_sample_store = false;
+bool quantize_dense_updates = false;
+}
+
 bool cmd_t::eval( edf_t & edf ) 
 {
+  if ( use_dense_sample_store )
+    edf.enable_dense_sample_store( quantize_dense_updates );
+
   
   //
   // Conditional evaluation
@@ -860,6 +868,13 @@ bool cmd_t::eval( edf_t & edf )
 	  continue;
 	}
 
+
+      if ( edf.uses_dense_sample_store() &&
+           ! ( is( c, "READ" ) || is( c, "STATS" ) || is( c, "PSD" ) || is( c, "EPOCH" ) ||
+               is( c, "MASK" ) || is( c, "RE" ) || is( c, "RESTRUCTURE" ) ||
+               is( c, "COPY" ) || is( c, "SIGNALS" ) || is( c, "REVERSE" ) ||
+               is( c, "FLIP" ) || is( c, "FILTER" ) ) )
+        Helper::halt( "sample-store=dense does not support command " + cmd(c) );
 
       //
       // Is the current mask empty? if so, skip unless this is a THAW
@@ -5933,6 +5948,20 @@ void proc_reverse( edf_t & edf , param_t & param  )
 	      
 void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 )
 {
+  if ( Helper::iequals( tok0 , "sample-store" ) )
+    {
+      if ( Helper::iequals( tok1 , "dense" ) ) use_dense_sample_store = true;
+      else if ( Helper::iequals( tok1 , "record" ) ) use_dense_sample_store = false;
+      else Helper::halt( "sample-store expects dense or record" );
+      return;
+    }
+  if ( Helper::iequals( tok0 , "dense-quantize-updates" ) )
+    {
+      quantize_dense_updates = Helper::yesno( tok1 );
+      return;
+    }
+
+
 
   // always record as a standard variable also (i.e. for lookup in
   // lunapi, etc) n.b. previously, we'd skip this and only add

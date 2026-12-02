@@ -764,7 +764,6 @@ void PWELCH::process()
   if ( Fs <= 0 ) Helper::halt( "sample rate must be > 0 in PWELCH::process()" );
   if ( M <= 0 ) Helper::halt( "segment size (M) must be > 0 in PWELCH::process()" );
 
-  int total_points             = data.size();
   int segment_size_points      = std::lround( M * Fs );   // 'nfft' in Matlab
 
   // handle special case: if only one segment, which is shorter than the total,
@@ -911,7 +910,7 @@ void PWELCH::process()
       
       //      FFT fft( nfft , Fs , FFT_FORWARD , window );
       
-      if ( p + segment_size_points > data.size() ) 
+      if ( p + segment_size_points > total_points )
 	Helper::halt( "internal error in pwelch()" );
       
       const bool detrend = false;

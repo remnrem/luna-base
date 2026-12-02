@@ -22,7 +22,6 @@
 #include "spectral/welch.h"
 #include "spectral/psd-aperiodic.h"
 #include "edf/edf.h"
-#include "edf/slice.h"
 #include "param.h"
 #include "annot/annot.h"
 #include "helper/helper.h"
@@ -382,6 +381,19 @@ annot_t * spectral_power( edf_t & edf ,
   
   logger << "  calculating PSD from " << min_power << " to " << max_power << " for " << ns << " signals\n"; 
 
+  // Read all selected channels together for a full pass over standard epochs.
+  // Masked and generic epoch requests can use the store's lazy slice path.
+  if ( edf.uses_dense_sample_store() && ! edf.timeline.generic_epochs() &&
+       ! edf.timeline.is_epoch_mask_set() && edf.timeline.num_epochs() > 0 )
+    {
+      std::vector<int> selected;
+      for ( int s = 0; s < ns; ++s )
+        if ( edf.header.is_data_channel( signals(s) ) && Fs[s] >= min_sr )
+          selected.push_back( signals(s) );
+      edf.pack_samples( selected );
+    }
+
+  std::vector<double> slice_scratch;
   for (int s = 0 ; s < ns; s++ )
     {
       
@@ -510,19 +522,19 @@ annot_t * spectral_power( edf_t & edf ,
 	  // Get data
 	  //
 
-	  slice_t slice( edf , signals(s) , interval );
-	   
-	   std::vector<double> * d = slice.nonconst_pdata();
+          size_t count = 0;
+          const double * d = edf.sample_view( signals(s), interval, slice_scratch, count );
+          if ( mean_centre_epoch || remove_linear_trend )
+            {
+              if ( count == 0 )
+                slice_scratch.clear();
+              else if ( d != slice_scratch.data() )
+                slice_scratch.assign( d, d + count );
+              if ( mean_centre_epoch ) MiscMath::centre( &slice_scratch );
+              else MiscMath::detrend( &slice_scratch );
+              d = slice_scratch.data();
+            }
 
-	   //
-	   // mean centre epoch?
-	   //
-
-	   if ( mean_centre_epoch ) 
-	     MiscMath::centre( d );
-	   else if ( remove_linear_trend )
-	     MiscMath::detrend( d );
-	   
 	   //
 	   // pwelch() to obtain full PSD
 	   //
@@ -530,7 +542,7 @@ annot_t * spectral_power( edf_t & edf ,
 	   const double overlap_sec = fft_segment_overlap;
 	   const double segment_sec  = fft_segment_size;
 	   
-	   const int total_points = d->size();
+	   const int total_points = count;
 	   const int segment_points = std::lround( segment_sec * Fs[s] );
 	   const int noverlap_points  = std::lround( overlap_sec * Fs[s] );
 	   if ( segment_points < 2 )
@@ -552,7 +564,7 @@ annot_t * spectral_power( edf_t & edf ,
  	   // logger << "noverlap_points = " << noverlap_points << "\n";
  	   // logger << "segment_points = " << segment_points << "\n\n";
 	   	   
-	   PWELCH pwelch( *d , 
+	   PWELCH pwelch( d , total_points ,
 			  Fs[s] , 
 			  segment_sec , 
 			  noverlap_segments , 
@@ -562,7 +574,7 @@ annot_t * spectral_power( edf_t & edf ,
 			  average_adj ,
 			  use_nextpow2 );
 
-	   aperiodic.epoch( pwelch.freq, pwelch.psd, bands_defined, *d, signals.label(s),
+	   aperiodic.epoch( pwelch.freq, pwelch.psd, bands_defined, d, total_points, signals.label(s),
 	                    edf.timeline.display_epoch(epoch), interval.start_sec(), interval.stop_sec() );
 	   
 	   bandaid.track_bands_per_epoch( pwelch.psdsum( SLOW ),

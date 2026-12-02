@@ -36,7 +36,7 @@ class psd_aperiodic_t {
 public:
   psd_aperiodic_t( param_t &, double min, double max );
   void epoch( const std::vector<double> & f, const std::vector<double> & p, bool bands,
-              const std::vector<double> & data, const std::string & channel,
+              const double * data, int samples, const std::string & channel,
               int epoch, double start, double stop );
   void summary( bool bands );
   void add( edf_t &, const std::string & label, int observed, int expected, int pad1, int pad2 );
