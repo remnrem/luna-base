@@ -125,6 +125,7 @@ void edf_t::init()
   edfz2 = NULL;
   
   header.init();  
+  lsf_input = false;
 
   // clear timeline (but reattach annot pointer)
   timeline = timeline_t( this );
@@ -1349,6 +1350,9 @@ bool edf_record_t::read( int r )
   // skip if already loaded?
   if ( edf->loaded( r ) ) return false;
 
+  if ( edf->lsf_input )
+    return Helper::vmode_halt( "LSF record missing from eager record store: " + Helper::int2str(r) );
+
   // The gzip-backed edfz2 path is preloaded; indexed EDFZ is read lazily.
   if ( edf->edfz2 != NULL ) Helper::halt( "internal error: EDFZ should have preloaded" );
   
@@ -2055,6 +2059,9 @@ bool edf_t::attach( const std::string & f ,
   filename = Helper::expand( f ) ;
 
   id = i; 
+
+  if ( has_lsf() && Helper::file_extension( f , "lsf" ) )
+    return attach_lsf( f , i , inp_signals , inp_signals_drop , silent );
 
   //
   // EDF or EDFZ or EDFZ2 (un-indexed)?
@@ -5807,6 +5814,13 @@ uint64_t edf_t::timepoint_from_EDF( int r )
   
   if ( cached_EDF_timepoints.find( r ) != cached_EDF_timepoints.end() )
     return cached_EDF_timepoints[ r ];
+
+  if ( lsf_input )
+    {
+      const auto p = timeline.rec2tp.find(r);
+      if ( p != timeline.rec2tp.end() ) return p->second;
+      Helper::halt( "LSF record has no timing metadata" );
+    }
   
   
   //

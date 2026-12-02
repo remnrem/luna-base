@@ -353,6 +353,9 @@ public:
 
   std::string                filename;
 
+  // LSF v1 eagerly reconstructs the existing record store.
+  bool                       lsf_input;
+
   std::string                id;
 
   std::vector<std::string>   annot_files; // for WRITE --> sample-list
@@ -651,6 +654,12 @@ public:
 	       const std::set<std::string> * inp_signals ,
 	       const std::set<std::string> * inp_signals_drop ,
 	       const bool silent = false );
+
+  bool attach_lsf( const std::string & path , const std::string & id ,
+                   const std::set<std::string> * signals ,
+                   const std::set<std::string> * drop , bool silent );
+  bool write_lsf( const std::string & path , const std::vector<int> & channels );
+  static bool has_lsf();
   
   bool read_records( int r , int r2 );
 

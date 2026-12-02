@@ -98,6 +98,8 @@ DEPS := $(OBJS:.o=.d)
 ##############################################################################
 
 DUCKDB ?= 0
+# LSF is experimental and hidden unless explicitly built with LSF=1.
+LSF ?= 0
 # The default reader always supports DuckDB; DUCKDB controls the CLI/library backend.
 DUCKDB_PATH ?= /usr/local
 DUCKDB_LINK ?= static
@@ -136,24 +138,28 @@ duckdb/%.o: CPPFLAGS += $(DUCK_INCLUDES) $(DUCK_DEFINES)
 ifeq ($(DUCKDB),1)
 DUCK_LIBRARY_OBJS = duckdb/writer.o duckdb/catalog.o duckdb/reader_source.o duckdb/reader_typed.o
 OBJS += $(DUCK_LIBRARY_OBJS)
-lunapi/lunapi.o lunapi/result_io.o: CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
+lunapi/lunapi.o lunapi/result_io.o lunapi/result_query.o: CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
 main.o: CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
 endif
+ifeq ($(LSF),1)
+edf/lsf.o: CPPFLAGS += -DHAS_LSF $(DUCK_INCLUDES) $(DUCK_DEFINES)
+endif
+LSF_DUCK_ENABLED = $(filter 1,$(DUCKDB) $(LSF))
 
 all: $(TARGETS)
 
 # Rebuild entry points when the DuckDB feature, SDK or link mode changes.
-DUCK_CONFIG_KEY := $(shell printf '%s\n' '$(DUCKDB)|$(DUCKDB_LINK)|$(DUCKDB_PATH)|$(DUCK_DEFINES)' | cksum | cut -d ' ' -f 1)
+DUCK_CONFIG_KEY := $(shell printf '%s\n' '$(DUCKDB)|$(LSF)|$(DUCKDB_LINK)|$(DUCKDB_PATH)|$(DUCK_DEFINES)' | cksum | cut -d ' ' -f 1)
 DUCK_MODE_STAMP = duckdb/.build-mode-$(DUCK_CONFIG_KEY)
 $(DUCK_MODE_STAMP):
 	$(RM) duckdb/.build-mode-*
 	touch $@
-main.o lunapi/lunapi.o lunapi/result_io.o libluna.a: $(DUCK_MODE_STAMP)
+main.o edf/lsf.o lunapi/lunapi.o lunapi/result_io.o lunapi/result_query.o libluna.a: $(DUCK_MODE_STAMP)
 DUCK_READER_OBJS = duckdb/reader.o duckdb/reader_source.o duckdb/reader_sqlite.o duckdb/reader_typed.o duckdb/catalog.o
 $(DUCK_READER_OBJS) duckdb/writer.o: $(DUCK_MODE_STAMP)
 ifeq ($(DUCKDB_LINK),static)
 destrat destrat-duckdb: $(DUCK_ARCHIVE)
-ifeq ($(DUCKDB),1)
+ifneq ($(LSF_DUCK_ENABLED),)
 luna $(SHARED_LIB): $(DUCK_ARCHIVE)
 endif
 endif
@@ -191,7 +197,7 @@ libluna: libluna.a $(SHARED_LIB)
 ##############################################################################
 
 luna: main.o $(OBJS)
-	$(CXX) -o $@ main.o $(OBJS) $(DEP_LIB) $(LDFLAGS) $(if $(filter 1,$(DUCKDB)),$(DUCK_LIBS))
+	$(CXX) -o $@ main.o $(OBJS) $(DEP_LIB) $(LDFLAGS) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 
 # Auto-generated header dependency files produced by `-MMD -MP`.
 -include main.d $(DEPS) tests/native-result-io-test.d
@@ -204,10 +210,10 @@ hdstats-pc-schema:
 
 ifeq ($(ARCH),MAC)
 $(SHARED_LIB): $(OBJS)
-	$(CXX) -dynamiclib $(LDFLAGS) -o $(SHARED_LIB) $(OBJS) $(DEP_LIB) $(if $(filter 1,$(DUCKDB)),$(DUCK_LIBS))
+	$(CXX) -dynamiclib $(LDFLAGS) -o $(SHARED_LIB) $(OBJS) $(DEP_LIB) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 else ifeq ($(ARCH),LINUX)
 $(SHARED_LIB): $(OBJS)
-	$(CXX) -shared $(LDFLAGS) -o $(SHARED_LIB) $(OBJS) $(DEP_LIB) $(if $(filter 1,$(DUCKDB)),$(DUCK_LIBS))
+	$(CXX) -shared $(LDFLAGS) -o $(SHARED_LIB) $(OBJS) $(DEP_LIB) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 endif
 
 libluna.a: $(OBJS)
@@ -226,16 +232,16 @@ libluna.a: $(OBJS)
 ##############################################################################
 
 static: main.o $(OBJS) $(FFTW)/lib/libfftw3.a
-	$(CXX) -static -static-libgcc -static-libstdc++ -o luna-static $^
+	$(CXX) -static -static-libgcc -static-libstdc++ -o luna-static $^ $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 
 # The original utils/reader.cpp is retained as reference source only.
 destrat-sqlite: utils/reader2.o libluna.a
-	$(CXX) -o $@ utils/reader2.o libluna.a -L. $(LDFLAGS) $(DEP_LIB)
+	$(CXX) -o $@ utils/reader2.o libluna.a -L. $(LDFLAGS) $(DEP_LIB) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 
 # Standalone consumer checks that the library archive exposes native result I/O.
 .PHONY: test-lunapi-io
-tests/native-result-io-test: tests/native_result_io.cc libluna.a $(DUCK_MODE_STAMP) $(if $(filter 1,$(DUCKDB)),$(DUCK_ARCHIVE))
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(if $(filter 1,$(DUCKDB)),-DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)) -o $@ tests/native_result_io.cc libluna.a $(DEP_LIB) $(LDFLAGS) $(if $(filter 1,$(DUCKDB)),$(DUCK_LIBS))
+tests/native-result-io-test: tests/native_result_io.cc libluna.a $(DUCK_MODE_STAMP) $(if $(and $(LSF_DUCK_ENABLED),$(filter static,$(DUCKDB_LINK))),$(DUCK_ARCHIVE))
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(if $(filter 1,$(DUCKDB)),-DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)) -o $@ tests/native_result_io.cc libluna.a $(DEP_LIB) $(LDFLAGS) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 test-lunapi-io: tests/native-result-io-test
 	./tests/native-result-io-test
 
@@ -249,7 +255,7 @@ fixrows: utils/fixrows.o
 	$(CXX) -o $@ utils/fixrows.o $(LDFLAGS)
 
 cgi-mapper: utils/cgi-mapper.o libluna.a
-	$(CXX) -o $@ $^ $(LDFLAGS) $(DEP_LIB)
+	$(CXX) -o $@ $^ $(LDFLAGS) $(DEP_LIB) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 
 behead: utils/behead.o
 	$(CXX) -o $@ utils/behead.o $(LDFLAGS)
@@ -258,7 +264,7 @@ dmerge: utils/merge.o utils/merge-helpers.o
 	$(CXX) -o $@ $^
 
 simassoc: utils/simassoc.o libluna.a
-	$(CXX) -o $@ $^ $(LDFLAGS) $(DEP_LIB)
+	$(CXX) -o $@ $^ $(LDFLAGS) $(DEP_LIB) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 
 
 ##############################################################################
@@ -270,7 +276,7 @@ simassoc: utils/simassoc.o libluna.a
 # - `clean` should continue removing generated build artifacts only.
 ##############################################################################
 
-.PHONY: all clean libluna static test test-verbose test-destrat test-destrat2
+.PHONY: all clean libluna static test test-verbose
 
 test: luna
 	./luna __LUNA_TESTS__ all
@@ -278,11 +284,13 @@ test: luna
 test-verbose: luna
 	./luna __LUNA_TESTS__ all verbose
 
-test-destrat: destrat
-	python3 tests/test_destrat2.py
+.PHONY: test-lsf
+test-lsf: luna
+	python3 tests/lsf_roundtrip.py --luna ./luna
 
-# Compatibility alias for the existing test command; builds only destrat.
-test-destrat2: test-destrat
+.PHONY: test-write-names
+test-write-names: luna
+	python3 tests/write_names.py --luna ./luna
 
 clean:
 	-$(RM) $(TARGETS) destrat2 regional tocol cgi-mapper dmerge simassoc \

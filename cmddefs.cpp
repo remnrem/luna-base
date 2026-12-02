@@ -2951,6 +2951,26 @@ void cmddefs_t::init()
   // WRITE
   //
 
+  if ( edf_t::has_lsf() )
+    {
+      add_cmd( "output" , "WRITE-LSF" , "Write a Luna Signal Format recording" );
+      add_verb( "WRITE-LSF" , "Write selected signals to a versioned .lsf directory bundle with Parquet sample columns. "
+                "Applies the same mask/restructure step as WRITE. Annotations remain external. "
+                "Requires LSF=1 at build time; existing output paths are refused." );
+      add_param( "WRITE-LSF" , "out" , "recording.lsf" , "Output bundle path (.lsf is appended if absent)" );
+      add_param( "WRITE-LSF" , "sig" , "C3,C4" , "Select data channels using normal signal selectors" );
+      add_param( "WRITE-LSF" , "channels" , "C4,C3" , "Select data channels in explicit output order" );
+      add_param( "WRITE-LSF" , "sample-list" , "lsf.lst" , "Append the completed recording to a sample list" );
+      add_param( "WRITE-LSF" , "with-annots" , "" , "Include external annotation paths in the sample list" );
+      add_table( "WRITE-LSF", "", "Summary from the implicit pre-write restructure step" );
+      add_var( "WRITE-LSF", "", "NR1", "Record count before restructuring", VT_INTEGER );
+      add_var( "WRITE-LSF", "", "NR2", "Record count after restructuring", VT_INTEGER );
+      add_var( "WRITE-LSF", "", "DUR1", "Duration before restructuring (seconds)", VT_REAL );
+      add_var( "WRITE-LSF", "", "DUR2", "Duration after restructuring (seconds)", VT_REAL );
+      add_var( "WRITE-LSF", "", "NS", "Retained data channel count", VT_INTEGER );
+      add_var( "WRITE-LSF", "", "NA", "Retained annotation channel count", VT_INTEGER );
+    }
+
   add_cmd( "output" , "WRITE" , "Write a new EDF file" );
   add_url( "WRITE" , "outputs/#write" );
   add_verb( "WRITE" ,

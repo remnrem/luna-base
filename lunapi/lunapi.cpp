@@ -1339,7 +1339,9 @@ bool lunapi_inst_t::attach_edf( const std::string & _filename ,
   
   const std::string filename = Helper::expand( _filename );
   
-  if ( ! Helper::fileExists( filename ) ) 
+  if ( ! Helper::fileExists( filename )
+       && !( edf_t::has_lsf() && Helper::file_extension(filename,"lsf")
+             && Helper::fileExists(filename + "/manifest.txt") ) )
     Helper::halt( "cannot find " + filename );
 
   // empty EDF?

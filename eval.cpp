@@ -34,6 +34,7 @@
 
 // defined in timeline/ralign.cpp
 void proc_review_alignment( edf_t & edf , param_t & param );
+void proc_write_lsf( edf_t & edf , param_t & param );
 
 extern logger_t logger;
 
@@ -912,6 +913,7 @@ bool cmd_t::eval( edf_t & edf )
       bool fnd = false;
       
       if ( (!fnd) && is( c, "WRITE" ) )        { fnd = true; proc_write( edf, param(c) ); }
+      if ( (!fnd) && edf_t::has_lsf() && is( c, "WRITE-LSF" ) )    { fnd = true; proc_write_lsf( edf, param(c) ); }
       if ( (!fnd) && is( c, "EDF-" ) )         { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "EDF-MINUS" ) )    { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "SET-TIMESTAMPS")) { fnd = true; proc_set_timestamps( edf , param(c) ); }
@@ -3384,6 +3386,9 @@ void proc_write( edf_t & edf , param_t & param )
   
   // add 'tag' to new EDF
   std::string filename = edf.filename;
+
+  if ( Helper::file_extension( filename, "lsf" ) )
+    filename = filename.substr(0, filename.size()-4);
 
   if ( Helper::file_extension( filename, "edf" ) || 
        Helper::file_extension( filename, "EDF" ) ) 

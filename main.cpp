@@ -308,6 +308,8 @@ int main(int argc , char ** argv ) try
 #else
       std::cerr << "  ONNX Runtime:  disabled\n";
 #endif
+      if ( edf_t::has_lsf() )
+        std::cerr << "  LSF:           enabled\n";
       std::exit( globals::retcode );
     }
   
@@ -318,7 +320,7 @@ int main(int argc , char ** argv ) try
   
   std::string usage_msg = luna_base_version() +
     "\n"
-    "primary usage: luna [sample-list|EDF] [n1] [n2] [id=ID] [@param-file] \n"
+    "primary usage: luna [sample-list|EDF" + std::string( edf_t::has_lsf() ? "|LSF" : "" ) + "] [n1] [n2] [id=ID] [@param-file] \n"
     "                    [sig=s1,s2] [var1=val1] [-o out.db] "
 #ifdef HAS_DUCKDB
     "[-d out.duckdb] "
@@ -703,7 +705,9 @@ void process_edfs( cmd_t & cmd )
 
   if ( cmd.num_cmds() == 0 ) return;  // nothing to do
   
-  if ( ! Helper::fileExists( cmd.data() ) ) 
+  if ( ! Helper::fileExists( cmd.data() )
+       && !( edf_t::has_lsf() && Helper::file_extension(cmd.data(),"lsf")
+             && Helper::fileExists(cmd.data() + "/manifest.txt") ) )
     Helper::halt( "could not find file list, " + cmd.data() );
 
   
@@ -718,7 +722,8 @@ void process_edfs( cmd_t & cmd )
 
   f = f.substr( (int)f.size() - 4 >= 0 ? (int)f.size() - 4 : 0 );
 
-  bool single_edf = Helper::iequals( f , ".edf" ) || Helper::iequals( f , ".rec" ) ;
+  bool single_edf = Helper::iequals( f , ".edf" ) || Helper::iequals( f , ".rec" )
+    || ( edf_t::has_lsf() && Helper::iequals( f , ".lsf" ) );
 
   if ( ! single_edf ) 
     {
@@ -957,6 +962,8 @@ void process_edfs( cmd_t & cmd )
 	  
 	  // remove .edf from ID, making file name ==> ID 
 	  if ( Helper::file_extension( rootname , "edf" ) )
+	    rootname = rootname.substr( 0 , rootname.size() - 4 );
+	  else if ( edf_t::has_lsf() && Helper::file_extension( rootname , "lsf" ) )
 	    rootname = rootname.substr( 0 , rootname.size() - 4 );
 	  else if ( Helper::file_extension( rootname , "edfz" ) )
 	    rootname = rootname.substr( 0 , rootname.size() - 5 );
