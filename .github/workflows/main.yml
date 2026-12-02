@@ -156,6 +156,11 @@ jobs:
   macos-build:
     needs: release-meta
     runs-on: macos-15-intel
+    env:
+      # Oldest macOS the Intel binaries run on (matches the lunapi wheels).
+      # clang, FFTW's configure, CMake (LightGBM) and build_duckdb.py all
+      # read it, so every component is built for this minimum.
+      MACOSX_DEPLOYMENT_TARGET: "10.15"
     steps:
       - uses: actions/checkout@v5
       - name: Cache native deps
@@ -166,7 +171,7 @@ jobs:
             ~/LightGBM
             ~/fftw-${{ env.FFTW_VERSION }}
             ~/onnxruntime/dist/cpu-shared
-          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-static-omp-off-v2
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-static-omp-off-v2-macos${{ env.MACOSX_DEPLOYMENT_TARGET }}
       - name: Native deps cache status
         run: |
           echo "NATIVE_DEPS_MODE=${NATIVE_DEPS_MODE}"
@@ -211,7 +216,9 @@ jobs:
           rebuild: ${{ env.NATIVE_DEPS_MODE == 'all' }}
       - name: Make
         run: |
-          make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb FFTW=${HOME}/fftw-${FFTW_VERSION} LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM ORT=0
+          set -o pipefail
+          make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb FFTW=${HOME}/fftw-${FFTW_VERSION} LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM ORT=0 2>&1 | tee build.log
+          python3 scripts/ci/check_macos_minos.py luna destrat destrat-sqlite behead --log build.log
           ./luna __LUNA_TESTS__ lgbm verbose
           python3 scripts/ci/check_duckdb.py --static-lightgbm
           v="${{ needs.release-meta.outputs.version }}"
@@ -236,6 +243,9 @@ jobs:
   macos-arm64-build:
       needs: release-meta
       runs-on: macos-15
+      env:
+        # Oldest macOS the Apple Silicon binaries run on (as the lunapi wheels).
+        MACOSX_DEPLOYMENT_TARGET: "11.0"
       steps:
       - uses: actions/checkout@v5
       - name: Cache native deps
@@ -246,7 +256,7 @@ jobs:
             ~/LightGBM
             ~/fftw-${{ env.FFTW_VERSION }}
             ~/onnxruntime/dist/cpu-shared
-          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-static-omp-off-v2
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-static-omp-off-v2-macos${{ env.MACOSX_DEPLOYMENT_TARGET }}
       - name: Native deps cache status
         run: |
           echo "NATIVE_DEPS_MODE=${NATIVE_DEPS_MODE}"
@@ -290,7 +300,9 @@ jobs:
           rebuild: ${{ env.NATIVE_DEPS_MODE == 'all' }}
       - name: Final Build
         run: |
-          make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM/ FFTW=$HOME/fftw-${FFTW_VERSION} ORT=0
+          set -o pipefail
+          make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM/ FFTW=$HOME/fftw-${FFTW_VERSION} ORT=0 2>&1 | tee build.log
+          python3 scripts/ci/check_macos_minos.py luna destrat destrat-sqlite behead --log build.log
           ./luna __LUNA_TESTS__ lgbm verbose
           python3 scripts/ci/check_duckdb.py --static-lightgbm
           v="${{ needs.release-meta.outputs.version }}"

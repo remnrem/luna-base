@@ -16,6 +16,7 @@
 #include "connection.h"
 #include "reader_db.h"
 #include "schema.h"
+#include "shortest_real.h"
 
 #include "helper/helper.h"
 
@@ -139,9 +140,7 @@ public:
 
 std::string real_repr(double d)
 {
-  char buf[64];
-  const auto r = std::to_chars(buf, buf + sizeof buf, d);
-  return std::string(buf, r.ptr);
+  return shortest_real(d);   // std::to_chars, or its equivalent on macOS < 13.3
 }
 
 // Exact identity of a level combination (used as a map key).

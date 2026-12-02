@@ -15,6 +15,7 @@
 #include "catalog.h"
 #include "connection.h"
 #include "schema.h"
+#include "shortest_real.h"
 
 #include "cmddefs.h"
 #include "defs/defs.h"
@@ -79,9 +80,7 @@ bool parse_real(const std::string &s, double *out)
 
 std::string real_text(double d)
 {
-  char buf[64];
-  const auto r = std::to_chars(buf, buf + sizeof buf, d);
-  return std::string(buf, r.ptr);
+  return shortest_real(d);   // std::to_chars, or its equivalent on macOS < 13.3
 }
 
 struct cell_t {

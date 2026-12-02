@@ -26,6 +26,8 @@ runs:
         compiler = subprocess.check_output(['g++', '--version'])
         identity = compiler + subprocess.check_output(['g++', '-dumpmachine'])
         identity += platform.platform().encode()
+        # macOS minimum (empty elsewhere, leaving other platforms' keys unchanged)
+        identity += os.environ.get('MACOSX_DEPLOYMENT_TARGET', '').encode()
         if os.name == 'nt':
             if os.environ.get('MSYSTEM') != 'UCRT64':
                 raise RuntimeError('Windows CI requires MSYS2 UCRT64')
