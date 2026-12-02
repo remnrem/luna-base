@@ -97,6 +97,15 @@ DEPS := $(OBJS:.o=.d)
 # - `all` is the default entry point and expands through TARGETS above.
 ##############################################################################
 
+# A DuckDB SDK in ./duckdb-sdk (from scripts/download_duckdb.py) is used
+# automatically when DUCKDB_PATH is not given, and then enables DUCKDB=1.
+LOCAL_DUCKDB_SDK := $(firstword $(wildcard $(CURDIR)/duckdb-sdk/lib/libduckdb_static.a))
+ifneq ($(LOCAL_DUCKDB_SDK),)
+ifeq ($(origin DUCKDB_PATH),undefined)
+DUCKDB_PATH := $(CURDIR)/duckdb-sdk
+DUCKDB ?= 1
+endif
+endif
 DUCKDB ?= 0
 # LSF is experimental and hidden unless explicitly built with LSF=1.
 LSF ?= 0
@@ -107,6 +116,7 @@ DUCK_INCLUDES = -I"$(DUCKDB_PATH)" -I"$(DUCKDB_PATH)/include"
 DUCK_LIB_DIRS = $(wildcard $(DUCKDB_PATH) $(DUCKDB_PATH)/lib $(DUCKDB_PATH)/bin)
 ifeq ($(DUCKDB_LINK),static)
 DUCK_ARCHIVE = $(firstword $(wildcard $(DUCKDB_PATH)/lib/libduckdb_static.a $(DUCKDB_PATH)/libduckdb_static.a))
+DUCK_SDK_FOUND := $(DUCK_ARCHIVE)
 # Leave a missing archive as a prerequisite so make fails rather than silently
 # falling back to a shared library. The legacy reader needs neither SDK.
 ifeq ($(strip $(DUCK_ARCHIVE)),)
@@ -126,6 +136,7 @@ DUCK_LIBS += -ldl
 endif
 endif
 else ifeq ($(DUCKDB_LINK),shared)
+DUCK_SDK_FOUND := $(wildcard $(DUCKDB_PATH)/include/duckdb.h $(DUCKDB_PATH)/duckdb.h)
 ifeq ($(ARCH),WINDOWS)
 DUCK_LIBS = $(foreach dir,$(DUCK_LIB_DIRS),-L"$(dir)") -l:duckdb.dll
 else
@@ -146,19 +157,32 @@ edf/lsf.o: CPPFLAGS += -DHAS_LSF $(DUCK_INCLUDES) $(DUCK_DEFINES)
 endif
 LSF_DUCK_ENABLED = $(filter 1,$(DUCKDB) $(LSF))
 
+ifeq ($(strip $(DUCK_SDK_FOUND)),)
+ifneq ($(LSF_DUCK_ENABLED),)
+ifeq ($(filter clean,$(MAKECMDGOALS)),)
+$(error DUCKDB=1 needs a DuckDB SDK, but none was found at $(DUCKDB_PATH). Run 'python3 scripts/download_duckdb.py' in this directory, or set DUCKDB_PATH)
+endif
+endif
+# Without an SDK, 'destrat' is the original SQLite-only reader (see below),
+# so a separate destrat-sqlite would be a duplicate.
+TARGETS := $(filter-out destrat-sqlite,$(TARGETS))
+endif
+
 all: $(TARGETS)
 
 # Rebuild entry points when the DuckDB feature, SDK or link mode changes.
-DUCK_CONFIG_KEY := $(shell printf '%s\n' '$(DUCKDB)|$(LSF)|$(DUCKDB_LINK)|$(DUCKDB_PATH)|$(DUCK_DEFINES)' | cksum | cut -d ' ' -f 1)
+DUCK_CONFIG_KEY := $(shell printf '%s\n' '$(DUCKDB)|$(LSF)|$(DUCKDB_LINK)|$(DUCKDB_PATH)|$(DUCK_DEFINES)|$(if $(strip $(DUCK_SDK_FOUND)),sdk,nosdk)' | cksum | cut -d ' ' -f 1)
 DUCK_MODE_STAMP = duckdb/.build-mode-$(DUCK_CONFIG_KEY)
 $(DUCK_MODE_STAMP):
 	$(RM) duckdb/.build-mode-*
 	touch $@
-main.o edf/lsf.o lunapi/lunapi.o lunapi/result_io.o lunapi/result_query.o libluna.a: $(DUCK_MODE_STAMP)
+main.o edf/lsf.o lunapi/lunapi.o lunapi/result_io.o lunapi/result_query.o libluna.a destrat: $(DUCK_MODE_STAMP)
 DUCK_READER_OBJS = duckdb/reader.o duckdb/reader_source.o duckdb/reader_sqlite.o duckdb/reader_typed.o duckdb/catalog.o
 $(DUCK_READER_OBJS) duckdb/writer.o: $(DUCK_MODE_STAMP)
 ifeq ($(DUCKDB_LINK),static)
+ifneq ($(strip $(DUCK_SDK_FOUND)),)
 destrat destrat-duckdb: $(DUCK_ARCHIVE)
+endif
 ifneq ($(LSF_DUCK_ENABLED),)
 luna $(SHARED_LIB): $(DUCK_ARCHIVE)
 endif
@@ -179,9 +203,18 @@ endif
 endif
 endif
 
+# destrat is the DuckDB-enabled reader when a DuckDB SDK is available, and
+# otherwise the original SQLite-only reader; 'destrat -v' says which.
+ifneq ($(strip $(DUCK_SDK_FOUND)),)
 # Keep the old DuckDB reader name available for existing scripts.
 destrat destrat-duckdb: $(DUCK_READER_OBJS) libluna.a
 	$(CXX) -o $@ $(DUCK_READER_OBJS) libluna.a $(DEP_LIB) $(LDFLAGS) $(DUCK_LIBS)
+else
+destrat: utils/reader2.o libluna.a
+	$(CXX) -o $@ utils/reader2.o libluna.a -L. $(LDFLAGS) $(DEP_LIB)
+destrat-duckdb:
+	@echo "destrat-duckdb needs a DuckDB SDK: run 'python3 scripts/download_duckdb.py' or set DUCKDB_PATH"; exit 1
+endif
 
 libluna: libluna.a $(SHARED_LIB)
 
@@ -296,4 +329,26 @@ clean:
 	-$(RM) $(TARGETS) destrat2 regional tocol cgi-mapper dmerge simassoc \
 		libluna.dylib libluna.so libluna.a luna-static main.o main.d tests/native-result-io-test tests/native-result-io-test.d \
 		$(OBJS) $(DEPS) $(addsuffix ~,$(SRCS) $(CSRCS))
-	-$(RM) utils/*.o utils/*.d utils/*~ duckdb/*.o duckdb/*.d duckdb/.build-mode-* lgbm/.link-mode-* destrat-duckdb
+	-$(RM) utils/*.o utils/*.d utils/*~ duckdb/*.o duckdb/*.d duckdb/.build-mode-* lgbm/.link-mode-* destrat-duckdb destrat-sqlite
+
+
+##############################################################################
+# Install
+#
+# make install [PREFIX=/usr/local] [DESTDIR=...] copies the built programs to
+# $(DESTDIR)$(PREFIX)/bin. DuckDB is linked statically, so nothing else is needed.
+##############################################################################
+
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+INSTALL ?= install
+ifeq ($(ARCH),WINDOWS)
+EXE_SUFFIX = .exe
+endif
+INSTALL_PROGRAMS = $(filter luna destrat destrat-sqlite behead fixrows,$(TARGETS))
+
+.PHONY: install
+install: $(INSTALL_PROGRAMS)
+	$(INSTALL) -d "$(DESTDIR)$(BINDIR)"
+	$(INSTALL) -m 755 $(addsuffix $(EXE_SUFFIX),$(INSTALL_PROGRAMS)) "$(DESTDIR)$(BINDIR)"
+	@echo "Installed $(INSTALL_PROGRAMS) to $(DESTDIR)$(BINDIR)"

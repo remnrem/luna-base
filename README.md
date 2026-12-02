@@ -73,6 +73,31 @@ Runtime reports the linked runtime's version. Build support does not establish
 that the model files required by a workflow are installed: obtain those files
 and configure their paths separately. `luna -v` does not check model availability.
 
+## Building from source
+
+```bash
+python3 scripts/download_duckdb.py     # optional: pinned DuckDB SDK into ./duckdb-sdk
+make -j8                               # Linux; on macOS: make -j8 ARCH=MAC FFTW=/opt/homebrew
+make install                           # to /usr/local/bin; or make install PREFIX=$HOME/.local
+```
+
+Add `LGBM=1 LGBM_PATH=...` to `make` for LightGBM support (e.g. POPS).
+
+**DuckDB.** If `./duckdb-sdk` exists, `make` builds with DuckDB automatically:
+Luna can write typed result databases (`-d results.duckdb`), `destrat` reads
+both DuckDB and SQLite result files, and the original SQLite-only reader is
+also built as `destrat-sqlite`. Without an SDK, Luna builds without DuckDB
+output and `destrat` is the original SQLite-only reader. `destrat -v` reports
+which one you have. To use an SDK elsewhere, pass `DUCKDB=1 DUCKDB_PATH=/path`.
+
+The download script needs Python 3, curl and a C/C++ compiler. It fetches
+DuckDB's official prebuilt static libraries (version and SHA-256 pinned) for
+macOS (Intel/Apple Silicon), Linux (x86-64/ARM64) or Windows (MSYS2 UCRT64),
+and checks that they link and run before installing. If they will not link
+with an older compiler, or the machine is offline, build the SDK from source
+with `scripts/ci/build_duckdb.py` (needs CMake and Git) and set `DUCKDB_PATH`.
+See [duckdb/README.md](duckdb/README.md) for details.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, feature requests, and pull request guidance specific to this C++ codebase.

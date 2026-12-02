@@ -225,7 +225,12 @@ def main():
         installed = install(args)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:
         parser.exit(1, f"DuckDB SDK installation failed: {error}\n")
-    print(f"SDK ready: {installed}\nBuild with DUCKDB=1 DUCKDB_PATH={shlex.quote(str(installed))}")
+    print(f"SDK ready: {installed}")
+    here = Path.cwd()
+    if installed == (here / "duckdb-sdk").absolute() and (here / "main.cpp").is_file() and (here / "Makefile").is_file():
+        print("Running 'make' in this Luna checkout will use it automatically.")
+    else:
+        print(f"Build Luna with DUCKDB=1 DUCKDB_PATH={shlex.quote(str(installed))}")
 
 
 if __name__ == "__main__":

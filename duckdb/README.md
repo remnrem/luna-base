@@ -3,11 +3,15 @@
 Optional typed DuckDB output for Luna, and `destrat`, a reader for both
 SQLite (`-o`) and DuckDB (`-d`) result files.
 
-`destrat` is the default reader and requires the DuckDB SDK to build. The
-legacy SQLite-only reader is built as `destrat-sqlite` from `utils/reader2.cpp`
-and does not require DuckDB. `make destrat-duckdb` remains available as a
-compatibility target for the new reader. `DUCKDB=1` enables DuckDB output in
-Luna; it is not required to build the new reader.
+When a DuckDB SDK is available, `destrat` is the DuckDB-enabled reader and the
+original SQLite-only reader (`utils/reader2.cpp`) is also built as
+`destrat-sqlite`. Without an SDK, `destrat` is the original reader and no
+`destrat-sqlite` is built. `destrat -v` (alone) or `destrat --version` reports
+which reader it is. `make destrat-duckdb` remains available as a compatibility
+target for the DuckDB-enabled reader. `DUCKDB=1` enables DuckDB output in Luna;
+it is not required to build the DuckDB-enabled reader. A `./duckdb-sdk`
+directory is used automatically (and enables `DUCKDB=1`) when `DUCKDB_PATH` is
+not given; `DUCKDB=1` with no SDK found stops with an error.
 
 ```sh
 make -j8 DUCKDB=1 DUCKDB_PATH=/tmp/duckdb-2.0.1 luna destrat
@@ -30,8 +34,8 @@ make DUCKDB=1 DUCKDB_LINK=shared DUCKDB_PATH=/path/to/sdk luna destrat
 ```
 
 Shared Windows builds require `duckdb.dll` alongside the executables. Static
-builds do not. `make luna` without `DUCKDB=1` builds Luna without DuckDB output;
-the new `destrat` still needs its SDK. `make destrat-sqlite` needs no DuckDB SDK.
+builds do not. `make luna` without `DUCKDB=1` builds Luna without DuckDB output.
+`make destrat-sqlite` never needs a DuckDB SDK.
 
 ## Download an SDK for local builds
 
@@ -39,7 +43,7 @@ From the Luna checkout, run:
 
 ```sh
 python3 scripts/download_duckdb.py
-make -j8 ARCH=MAC DUCKDB=1 DUCKDB_PATH="$PWD/duckdb-sdk" FFTW=/opt/homebrew LGBM_PATH=/opt/homebrew
+make -j8 ARCH=MAC FFTW=/opt/homebrew     # ./duckdb-sdk is picked up automatically
 ```
 
 The installer puts `duckdb-sdk/` in **your current working directory**, regardless

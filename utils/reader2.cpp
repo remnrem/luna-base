@@ -265,9 +265,22 @@ int main(int argc , char ** argv )
   // turn off logging
   global.api();
 
+  // 'destrat -v' alone (or --version) reports which reader this is; with a
+  // database argument, -v still selects variables.
+  if ( ( argc == 2 && strcmp( argv[1] , "-v" ) == 0 ) ||
+       ( argc >= 2 && strcmp( argv[1] , "--version" ) == 0 ) )
+    {
+      global.init_defs();  // sets the version strings
+      global.api();        // ...and keep logging off
+      std::cout << "destrat (original, SQLite only): reads SQLite (-o) result databases;"
+                << " DuckDB (-d) results need the DuckDB-enabled destrat\n"
+                << "luna-base " << Helper::trim( globals::version ) << " (" << globals::date << ")\n";
+      return 0;
+    }
+
 
   if ( argc < 2 ) 
-    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY]" );
+    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY]\n       destrat -v | --version" );
   
   //
   // Get command line options
