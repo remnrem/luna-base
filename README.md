@@ -77,11 +77,12 @@ and configure their paths separately. `luna -v` does not check model availabilit
 
 ```bash
 python3 scripts/download_duckdb.py     # optional: pinned DuckDB SDK into ./duckdb-sdk
-make -j8                               # Linux; on macOS: make -j8 ARCH=MAC FFTW=/opt/homebrew
+make -j8                               # macOS with Homebrew FFTW: make -j8 FFTW=/opt/homebrew
 make install                           # to /usr/local/bin; or make install PREFIX=$HOME/.local
 ```
 
-Add `LGBM=1 LGBM_PATH=...` to `make` for LightGBM support (e.g. POPS).
+Add `LGBM=1 LGBM_PATH=...` to `make` for LightGBM support (e.g. POPS). The
+platform (`ARCH=LINUX`, `MAC` or `WINDOWS`) is detected; pass `ARCH=...` to override.
 
 **DuckDB.** If `./duckdb-sdk` exists, `make` builds with DuckDB automatically:
 Luna can write typed result databases (`-d results.duckdb`), `destrat` reads

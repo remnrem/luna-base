@@ -27,7 +27,7 @@ make -j8 DUCKDB=1 DUCKDB_PATH=/tmp/duckdb-2.0.1 luna destrat
 The archive must include the extensions you need; the build script below
 bundles core functions, Parquet and JSON, with an explicit extension registry.
 There is no fallback to shared linking if the static archive is missing.
-For Windows builds use MSYS2 UCRT64, `ARCH=WINDOWS`, and a matching GCC/MinGW-w64 SDK, not MSVC libraries. `MINGW_PREFIX` follows the active MSYS2 environment (default `/ucrt64`).
+For Windows builds use MSYS2 UCRT64 (`ARCH=WINDOWS` is detected) and a matching GCC/MinGW-w64 SDK, not MSVC libraries. `MINGW_PREFIX` follows the active MSYS2 environment (default `/ucrt64`).
 
 For an existing shared-library SDK, opt in explicitly:
 
@@ -45,7 +45,7 @@ From the Luna checkout, run:
 
 ```sh
 python3 scripts/download_duckdb.py
-make -j8 ARCH=MAC FFTW=/opt/homebrew     # ./duckdb-sdk is picked up automatically
+make -j8 FFTW=/opt/homebrew              # ./duckdb-sdk is picked up automatically
 ```
 
 The installer puts `duckdb-sdk/` in **your current working directory**, regardless
@@ -83,9 +83,9 @@ python3 scripts/ci/build_duckdb.py --prefix .ci-deps/duckdb --source .ci-deps/du
 make DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb luna destrat destrat-sqlite
 ```
 
-On macOS add `ARCH=MAC` to Make. With MSYS2 UCRT64 use
-`--generator "MinGW Makefiles"` for the dependency, then `mingw32-make
-ARCH=WINDOWS ...` for Luna. The dependency build is PIC-enabled for future
+Make detects the platform (`ARCH=MAC` on macOS, `ARCH=WINDOWS` on Windows).
+With MSYS2 UCRT64 use `--generator "MinGW Makefiles"` for the dependency, then
+`mingw32-make ...` for Luna. The dependency build is PIC-enabled for future
 Python-extension reuse; it does not require Luna's unrelated `STATIC=1` option.
 
 The SDK includes a combined static archive, headers, license and provenance

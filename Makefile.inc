@@ -5,10 +5,19 @@
 # - ARCH on the command line or in the environment, e.g. `make ARCH=MAC`.
 # Standard/internal:
 # - Supported values are LINUX, MAC, and WINDOWS.
+# - When ARCH is not given it is detected: WINDOWS when the OS environment
+#   variable is Windows_NT (set by Windows itself, so this covers MSYS2 and
+#   mingw32-make), MAC when `uname -s` is Darwin, and LINUX otherwise.
 ##############################################################################
 
 ifndef ARCH
+ifeq ($(OS),Windows_NT)
+ARCH = WINDOWS
+else ifeq ($(shell uname -s 2>/dev/null),Darwin)
+ARCH = MAC
+else
 ARCH = LINUX
+endif
 endif
 
 
