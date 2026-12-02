@@ -145,15 +145,15 @@ endif
 else
 $(error DUCKDB_LINK must be static or shared)
 endif
-duckdb/%.o: CPPFLAGS += $(DUCK_INCLUDES) $(DUCK_DEFINES)
+duckdb/%.o: override CPPFLAGS += $(DUCK_INCLUDES) $(DUCK_DEFINES)
 ifeq ($(DUCKDB),1)
 DUCK_LIBRARY_OBJS = duckdb/writer.o duckdb/catalog.o duckdb/reader_source.o duckdb/reader_typed.o
 OBJS += $(DUCK_LIBRARY_OBJS)
-lunapi/lunapi.o lunapi/result_io.o lunapi/result_query.o: CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
-main.o: CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
+lunapi/lunapi.o lunapi/result_io.o lunapi/result_query.o: override CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
+main.o: override CPPFLAGS += -DHAS_DUCKDB $(DUCK_INCLUDES) $(DUCK_DEFINES)
 endif
 ifeq ($(LSF),1)
-edf/lsf.o: CPPFLAGS += -DHAS_LSF $(DUCK_INCLUDES) $(DUCK_DEFINES)
+edf/lsf.o: override CPPFLAGS += -DHAS_LSF $(DUCK_INCLUDES) $(DUCK_DEFINES)
 endif
 LSF_DUCK_ENABLED = $(filter 1,$(DUCKDB) $(LSF))
 
