@@ -211,25 +211,24 @@ std::map<std::string,std::string> writer_t::faclvl_notime() const
 
 std::string strata_t::print_zfile_tag() const
 {
-
-  // factors only, (no commands, no TAGs) in a underscore-delim list
-
-  if ( levels.size() == 0 ) return ""; // baseline
-
-  std::stringstream ss;
+  // Sort filename factors by name, independently of registration order.
+  std::set<std::string> names;
   std::map<factor_t,level_t>::const_iterator aa = levels.begin();
-  bool printed = false;
   while ( aa != levels.end() )
     {
-      // skip commands
-      if ( aa->first.factor_name[0] == '_' ) { ++aa; continue; } 
-      
-      if ( printed ) ss << "_";
-      ss << aa->first.factor_name ;
-      printed = true;
+      // The command name is prepended separately by zfiles_t::new_file().
+      if ( aa->first.factor_name[0] != '_' )
+        names.insert( aa->first.factor_name );
       ++aa;
     }
-  std::string rstr = ss.str();
+
+  std::stringstream ss;
+  for ( std::set<std::string>::const_iterator name = names.begin();
+        name != names.end(); ++name )
+    {
+      if ( name != names.begin() ) ss << "_";
+      ss << *name;
+    }
   return ss.str();
 }
  
