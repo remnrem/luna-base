@@ -91,12 +91,12 @@ also built as `destrat-sqlite`. Without an SDK, Luna builds without DuckDB
 output and `destrat` is the original SQLite-only reader. `destrat -v` reports
 which one you have. To use an SDK elsewhere, pass `DUCKDB=1 DUCKDB_PATH=/path`.
 
-The download script needs Python 3, curl and a C/C++ compiler. It fetches
-DuckDB's official prebuilt static libraries (version and SHA-256 pinned) for
-macOS (Intel/Apple Silicon), Linux (x86-64/ARM64) or Windows (MSYS2 UCRT64),
-and checks that they link and run before installing. If they will not link
-with an older compiler, or the machine is offline, build the SDK from source
-with `scripts/ci/build_duckdb.py` (needs CMake and Git) and set `DUCKDB_PATH`.
+The SDK installer needs Python 3 and a C/C++ compiler. On x86-64 it uses
+Git, CMake and Make to build the pinned DuckDB source with baseline CPU
+flags. On ARM64 it uses curl to fetch the SHA-256-pinned upstream archives.
+Both paths check that the SDK links and runs before installing it.
+On compatible x86-64 machines, `--upstream-prebuilt` downloads the pinned
+upstream archive. The Linux x86-64 archive requires x86-64-v3.
 See [duckdb/README.md](duckdb/README.md) for details.
 
 ## Contributing

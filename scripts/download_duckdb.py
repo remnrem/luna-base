@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and assemble Luna's static DuckDB SDK in ./duckdb-sdk (no DuckDB build)."""
+"""Install Luna's static DuckDB SDK in ./duckdb-sdk from pinned sources or archives."""
 import argparse
 import hashlib
 import json
@@ -140,14 +140,43 @@ int main() {
     if target.startswith("linux-"):
         libs.append("-ldl")
     if target == "windows-mingw":
-        libs += ["-lws2_32", "-lrstrtmgr"]
+        libs += ["-lws2_32", "-lrstrtmgr", "-lbcrypt"]
     run([*cxx, "-std=c++17", "-DDUCKDB_STATIC_BUILD", "-I" + str(sdk / "include"),
          source, sdk / "lib/libduckdb_static.a", *libs, "-o", binary])
     run([binary], cwd=work)
 
 
+def install_x86_baseline(prefix, target, jobs, cxx):
+    # Upstream x86 archives do not guarantee the baseline instruction set.
+    builder = Path(__file__).resolve().parent / "ci/build_duckdb.py"
+    with tempfile.TemporaryDirectory(prefix=".duckdb-sdk-", dir=prefix.parent) as temp:
+        work = Path(temp)
+        sdk = work / "sdk"
+        generator = "MinGW Makefiles" if target == "windows-mingw" else "Unix Makefiles"
+        command = [sys.executable, builder, "--toolchain", "gnu", "--generator", generator,
+                   "--source", work / "source", "--build-dir", work / "build",
+                   "--prefix", sdk, "--jobs", jobs]
+        if target == "osx-amd64":
+            command += ["--osx-arch", "x86_64"]
+        print("Building pinned DuckDB with the x86-64 baseline...", flush=True)
+        run(command)
+        manifest_path = sdk / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("cpu_target") != "x86-64":
+            raise RuntimeError("The compiler did not target the x86-64 baseline")
+        validate_sdk(sdk, work, cxx, target)
+        manifest["platform"] = target
+        manifest["sha256"] = {p.relative_to(sdk).as_posix(): digest(p)
+                              for p in sdk.rglob("*") if p.is_file() and p != manifest_path}
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        sdk.rename(prefix)
+    return prefix
+
+
 def install(args):
     target = native_platform()
+    x86 = target in ("osx-amd64", "linux-amd64", "linux-amd64-musl", "windows-mingw")
+    baseline = x86 and not args.upstream_prebuilt
     prefix = args.prefix.absolute()
     cache = args.cache_dir.absolute() if args.cache_dir else prefix.parent / ".duckdb-downloads" / VERSION
     if prefix.exists() or prefix.is_symlink():
@@ -158,18 +187,23 @@ def install(args):
                 raise RuntimeError(f"Unrecognized SDK manifest in {prefix}")
             files = manifest.get("sha256", {})
             required = {"include/" + name for name in HEADERS} | {"include/luna_duckdb_static.h", "lib/libduckdb_static.a", "DUCKDB-LICENSE"}
+            matching_source = (manifest.get("cpu_target") == "x86-64" if baseline
+                               else manifest.get("source_sha256") == STATIC[target])
             if (manifest.get("version") == VERSION and manifest.get("platform") == target
+                    and matching_source
                     and isinstance(files, dict) and required.issubset(files) and all((prefix / name).is_file() and digest(prefix / name) == value for name, value in files.items())
                     and (target != "windows-mingw" or manifest.get("msystem") == os.environ.get("MSYSTEM"))):
                 print(f"Verified SDK already installed: {prefix}")
                 return prefix
         raise RuntimeError(f"Refusing to overwrite {prefix}; choose a different --prefix or move it aside")
     cc, cxx = shlex.split(os.environ.get("CC", "cc")), shlex.split(os.environ.get("CXX", "c++"))
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    if baseline:
+        return install_x86_baseline(prefix, target, args.jobs, cxx)
     tools = ["curl", cc[0], cxx[0]] + (["libtool"] if target.startswith("osx-") else ["ar", "ranlib"])
     for tool in tools:
         if not shutil.which(tool):
             raise RuntimeError(f"Required tool not found: {tool}")
-    prefix.parent.mkdir(parents=True, exist_ok=True)
     filename = f"duckdb-static-libs-{target}.tar.gz"
     downloaded = fetch(f"{RELEASE}/{filename}", STATIC[target], cache, filename)
     license_file = fetch(f"https://raw.githubusercontent.com/duckdb/duckdb/{COMMIT}/LICENSE",
@@ -220,7 +254,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=Path("duckdb-sdk"), help="SDK directory relative to your current directory (default: ./duckdb-sdk)")
     parser.add_argument("--cache-dir", type=Path, help="Verified archive cache (default: .duckdb-downloads/2.0.1 beside the SDK)")
+    parser.add_argument("--jobs", type=int, default=4, help="Parallel build jobs for the x86-64 SDK")
+    parser.add_argument("--upstream-prebuilt", action="store_true",
+                        help="Download the pinned upstream static archive (Linux x86-64 requires x86-64-v3)")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     try:
         installed = install(args)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, tarfile.TarError) as error:

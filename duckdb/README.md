@@ -53,23 +53,29 @@ of where the script itself lives. `--prefix` selects another location. It caches
 verified downloads in `.duckdb-downloads/2.0.1/` beside the SDK and does not install
 anything under your home directory or system library directories.
 
-It downloads official, SHA-256-pinned DuckDB 2.0.1 static archives for the native
-architecture, combines the engine/core_functions/Parquet/JSON archives, and
-compiles a small C registration shim. It does not compile DuckDB itself and
-needs no CMake or Git. Python 3, curl and the normal native C/C++ build tools are
-required. The installer tests an actual native link and JSON/Parquet round trip
-before installing. A matching verified SDK is reused; unrelated or incomplete
-existing directories are never overwritten.
+On Intel macOS, x86-64 Linux (glibc or musl), and Windows in MSYS2 UCRT64,
+the installer builds pinned DuckDB 2.0.1 with the baseline x86-64 instruction
+set. It needs Python 3, Git, CMake, Make and a C/C++ compiler. Use `--jobs`
+to set the number of compile jobs. Intel macOS builds default to a macOS
+10.15 deployment target, which `MACOSX_DEPLOYMENT_TARGET` can override.
 
-Supported targets are macOS Intel/ARM64, Linux x86-64/ARM64 (glibc or musl), and
-Windows x86-64 in MSYS2 UCRT64. DuckDB's upstream archive is still named
-`windows-mingw`; that is an asset name, not a request to use the deprecated
-MINGW64 environment. The Windows archive is not compatible with MSVC. Use the matching `ARCH` and Make tool for your platform. Official prebuilt
-Linux libraries still require a compatible system C/C++ runtime.
+To skip the source build on a compatible x86-64 machine, use the pinned
+upstream archive:
 
-The downloader records upstream provenance and third-party license source links.
-CI continues using the source builder below, including its aggregated license
-notices and controlled build flags; the downloader does not change CI caches.
+```sh
+python3 scripts/download_duckdb.py --upstream-prebuilt --prefix duckdb-sdk-upstream
+make DUCKDB=1 DUCKDB_PATH=duckdb-sdk-upstream
+```
+
+Upstream Linux x86-64 archives require **x86-64-v3**. The Intel macOS and
+MSYS2 UCRT64 archives use their upstream platform targets. The separate
+prefix lets you keep the baseline SDK alongside the upstream SDK.
+
+On ARM64 macOS and Linux, the installer uses curl to download official
+SHA-256-pinned archives and builds the C registration shim. Both install
+paths include core_functions, Parquet and JSON and verify a native link
+and JSON/Parquet round trip. The installer reuses verified SDKs and requires
+a different `--prefix` if the existing directory contains an older SDK.
 
 ### Hosts with a virtual-memory limit (`ulimit -v`)
 

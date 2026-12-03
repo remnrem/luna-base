@@ -3374,7 +3374,7 @@ void cmddefs_t::init()
   add_var( "EDGER" , "CH,E" , "H2", "Second Hjorth statistic (if h2 set)" , VT_REAL );
   add_var( "EDGER" , "CH,E" , "H3", "Third Hjorth statistic" , VT_REAL );
   add_var( "EDGER" , "CH,E" , "FLAG", "Indicator of whether epoch is bad (0=good/1=bad)" , VT_BOOLEAN );
-  add_var( "EDGER" , "CH,E" , "STAT", "Smoothed flag (0/1) indicator" , VT_BOOLEAN );
+  add_var( "EDGER" , "CH,E" , "STAT", "Smoothed bad-epoch indicator" , VT_REAL );
   add_var( "EDGER" , "CH,E" , "XON", "Primary statistic to determine lights on (trailing artifact)" , VT_REAL );
   add_var( "EDGER" , "CH,E" , "XOFF", "Primary statistic to determine lights off (leading artifact)" , VT_REAL );
   add_var( "EDGER" , "CH,E" , "TRIM", "Indicator (0/1) for whether this epoch should be trimmed" , VT_BOOLEAN );
@@ -3858,7 +3858,9 @@ void cmddefs_t::init()
   add_table( "STAGE" , "E" , "Stage annotations per-epoch" );
   add_var( "STAGE" , "E" , "CLOCK_TIME" , "Clock time (hh:mm:ss)" , VT_TEXT );
   add_var( "STAGE" , "E" , "MINS" , "Elapsed time from start of EDF (minutes)" , VT_REAL );
+  add_var( "STAGE" , "E" , "START_SEC" , "Start time (seconds since start of EDF)" , VT_REAL );
   add_var( "STAGE" , "E" , "STAGE" , "Sleep stage (text value)" , VT_TEXT );
+  add_var( "STAGE" , "E" , "OSTAGE" , "Original stage label (before modifications)" , VT_TEXT );
   add_var( "STAGE" , "E" , "STAGE_N" , "Numeric encoding of sleep stage" , VT_INTEGER );
 
   //
@@ -4387,6 +4389,10 @@ void cmddefs_t::init()
   add_param( "POPS" , "hold-outs" , "ids.txt" , "POPS / POPS-CODA: alias for validation= when specifying held-out subject IDs" );
 
   add_table( "POPS" , "" , "POPS metrics" );
+  add_var( "POPS" , "" , "NE_OKAY" , "Number of usable epochs" , VT_INTEGER );
+  add_var( "POPS" , "" , "NE_FLAGGED" , "Number of flagged epochs" , VT_INTEGER );
+  add_var( "POPS" , "" , "OK" , "Whether scoring succeeded" , VT_BOOLEAN );
+  add_var( "POPS" , "" , "MSG" , "Reason scoring could not complete" , VT_TEXT );
   add_var( "POPS", "" , "ACC" , "Accuracy" , VT_REAL );
   add_var( "POPS", "" , "ACC3" , "Accuracy for 3-class model" , VT_REAL );
   add_var( "POPS", "" , "K" , "Kappa statistic" , VT_REAL );
@@ -4420,6 +4426,7 @@ void cmddefs_t::init()
   add_var( "POPS" , "E" , "PP_W" , "Posterior probability of wake" , VT_REAL );
   add_var( "POPS" , "E" , "PRED", "Predicted stage" , VT_TEXT );
   add_var( "POPS" , "E" , "PRIOR" , "Observed stage (if known)" , VT_TEXT );
+  add_var( "POPS" , "E" , "PRIOR30" , "Observed 30-second stage for this posterior row" , VT_TEXT );
   add_var( "POPS" , "E" , "START" , "Start time (hh:mm:ss)" , VT_TEXT );
   add_var( "POPS" , "E" , "STOP" , "Stop time (hh:mm:ss)" , VT_TEXT);
   
@@ -4473,6 +4480,8 @@ void cmddefs_t::init()
   add_table( "POPS" , "PRED,OBS" , "Confusion matrix" );
   add_var( "POPS" , "PRED,OBS" , "N" , "Count" , VT_INTEGER );
   add_var( "POPS" , "PRED,OBS" , "P" , "Proportion" , VT_REAL );
+  add_var( "POPS" , "PRED,OBS" , "P_COND_OBS" , "Proportion conditional on observed stage" , VT_REAL );
+  add_var( "POPS" , "PRED,OBS" , "P_COND_PRED" , "Proportion conditional on predicted stage" , VT_REAL );
 
 
   add_table( "POPS" , "CHEQ" , "Channel-equivalent stats" );
@@ -4537,6 +4546,8 @@ void cmddefs_t::init()
   add_table( "POPS" , "PRED,OBS,CHEQ" , "Confusion matrix" );
   add_var( "POPS" , "PRED,OBS,CHEQ" , "N" , "Count" , VT_INTEGER );
   add_var( "POPS" , "PRED,OBS,CHEQ" , "P" , "Proportion" , VT_REAL );
+  add_var( "POPS" , "PRED,OBS,CHEQ" , "P_COND_OBS" , "Proportion conditional on observed stage" , VT_REAL );
+  add_var( "POPS" , "PRED,OBS,CHEQ" , "P_COND_PRED" , "Proportion conditional on predicted stage" , VT_REAL );
 
   //
   // REBASE
@@ -4700,6 +4711,35 @@ void cmddefs_t::init()
   add_param( "RUN-POPS" , "posterior-prefix" , "PP or PP,CP" , "Forwarded to POPS: prefix for posterior emission to the in-memory EDF" );
   add_param( "RUN-POPS" , "weights" , "" , "Forwarded direct inverse posterior-calibration weights, W,R,N1,N2,N3; overrides optional <lib>.wgts" );
   add_param( "RUN-POPS" , "unweighted" , "F" , "Disable inverse posterior-weight correction from either weights= or an optional <lib>.wgts file" );
+
+  // Reuse output definitions for alternate strata and nested commands.
+  const auto copy_output_table = [this]( const std::string &target , const std::string &names ,
+                                         const std::string &source , const tfac_t &factors )
+  {
+    const tfac_t destination( names );
+    if ( otables[target].count( destination ) == 0 )
+      add_table( target , names , otables.at( source ).at( factors ) ,
+                 ofacs.at( source ).at( factors ) , is_hidden_table( source , factors ) );
+    for ( const auto &var : ovars.at( source ).at( factors ) )
+      if ( ovars[target][destination].count( var.first ) == 0 )
+        add_var( target , names , var.first , var.second ,
+                 otypes.at( source ).at( factors ).at( var.first ) ,
+                 is_hidden_var( source , factors , var.first ) );
+  };
+
+  copy_output_table( "POPS" , "COL" , "POPS" , tfac_t( "COL,CHEQ" ) );
+  copy_output_table( "POPS" , "MDL" , "POPS" , tfac_t( "" ) );
+  for ( const std::string factors : { "" , "E" , "SS" , "PRED,OBS" , "ETYPE" , "SS,ETYPE" } )
+    copy_output_table( "POPS" , factors.empty() ? "CODA" : "CODA," + factors ,
+                       "POPS" , tfac_t( factors ) );
+  add_var( "POPS" , "CODA,E" , "PP_NR" , "Posterior probability of NREM" , VT_REAL );
+
+  for ( const auto &table : otables.at( "EDGER" ) )
+    copy_output_table( "POPS" , table.first.fac.empty() ? "" : table.first.as_string() ,
+                       "EDGER" , table.first );
+  for ( const auto &table : otables.at( "POPS" ) )
+    copy_output_table( "RUN-POPS" , table.first.fac.empty() ? "" : table.first.as_string() ,
+                       "POPS" , table.first );
 
   //
   // EVAL-STAGES

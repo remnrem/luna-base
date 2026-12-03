@@ -163,6 +163,12 @@ class duck_writer final : public output_store_t {
     throw std::runtime_error(msg);
   }
 
+  [[noreturn]] void fail_cmddefs(const std::string &msg)
+  {
+    fail(msg + ". Please report this to luna.remnrem@gmail.com. "
+         "In the meantime, add --sqlite after -o <file> to use the legacy output format.");
+  }
+
   void ok(duckdb_state s, duckdb_appender app, const std::string &what)
   {
     if (s == DuckDBSuccess) return;
@@ -326,7 +332,7 @@ class duck_writer final : public output_store_t {
     for (const auto &v : registered_vars(*t)) {
       const vtype_t vt = variable_type(*t, v);
       if (vt == VT_UNDEFINED)
-        fail("variable " + v + " of " + cmd + " [" + t->def.core_factors + "] has no type in cmddefs");
+        fail_cmddefs("variable " + v + " of " + cmd + " [" + t->def.core_factors + "] has no type in cmddefs");
       push_column(*t, v, role_variable, var_ltype(vt), globals::cmddefs().fetch_desc_var(cmd, t->def.core_factors, v), vt);
     }
 
@@ -766,8 +772,8 @@ public:
       else {
         const vtype_t vt = variable_type(t, vname);
         if (vt == VT_UNDEFINED)
-          fail("variable " + vname + " of " + t.def.command + " [" + (t.def.core_factors.empty() ? "baseline" : t.def.core_factors)
-               + "] is not defined in cmddefs");
+          fail_cmddefs("variable " + vname + " of " + t.def.command + " [" + (t.def.core_factors.empty() ? "baseline" : t.def.core_factors)
+                       + "] is not defined in cmddefs");
         col = add_variable_column(t, vname, vt);
       }
       t.var_cache[var] = col;
