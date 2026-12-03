@@ -5,10 +5,19 @@
 # - ARCH on the command line or in the environment, e.g. `make ARCH=MAC`.
 # Standard/internal:
 # - Supported values are LINUX, MAC, and WINDOWS.
+# - When ARCH is not given it is detected: WINDOWS when the OS environment
+#   variable is Windows_NT (set by Windows itself, so this covers MSYS2 and
+#   mingw32-make), MAC when `uname -s` is Darwin, and LINUX otherwise.
 ##############################################################################
 
 ifndef ARCH
+ifeq ($(OS),Windows_NT)
+ARCH = WINDOWS
+else ifeq ($(shell uname -s 2>/dev/null),Darwin)
+ARCH = MAC
+else
 ARCH = LINUX
+endif
 endif
 
 
@@ -25,6 +34,10 @@ endif
 
 LGBM ?= 1
 LGBM_PATH ?= /opt/homebrew
+# CI opts into an explicit archive; shared remains convenient for Homebrew builds.
+LGBM_LINK ?= shared
+# Distribution-only Linux mode; glibc remains dynamic.
+PORTABLE_LINUX ?= 0
 
 # LightGBM has no public version query. Source trees provide VERSION.txt;
 # packaged installs can supply LGBM_VERSION explicitly for `luna -v`.
@@ -58,7 +71,9 @@ ifdef FFTW
 DEP_INCLUDES += -I$(FFTW)/include
 DEP_LIB += -L$(FFTW)/lib
 ifeq ($(ARCH),LINUX)
+ifneq ($(PORTABLE_LINUX),1)
 DEP_LIB += -Wl,-rpath,$(FFTW)/lib
+endif
 endif
 endif
 
@@ -156,20 +171,31 @@ LDFLAGS = -L. -L..
 # Debug alternative:
 # LDFLAGS = -fsanitize=address,undefined -L. -L..
 
-# Windows assumptions currently target a mingw64-style environment.
+# MSYS2 exports MINGW_PREFIX for its active toolchain. Default to UCRT64
+# when invoking a Windows build without that environment variable.
 ifeq ($(ARCH),WINDOWS)
-LDFLAGS += -L/usr/local/lib -L/mingw64/lib/ -L/mingw64/bin/ -static \
+MINGW_PREFIX ?= /ucrt64
+LDFLAGS += -L$(MINGW_PREFIX)/lib/ -L$(MINGW_PREFIX)/bin/ -static \
            -static-libgcc -static-libstdc++
 else
 LDFLAGS += -L/usr/local/lib
+endif
+ifeq ($(ARCH),LINUX)
+CXXFLAGS += -pthread
+LDFLAGS += -pthread
+ifeq ($(PORTABLE_LINUX),1)
+LDFLAGS += -static-libgcc -static-libstdc++
+endif
 endif
 
 ifeq ($(LGBM),1)
 ifdef LGBM_PATH
 ifeq ($(ARCH),WINDOWS)
-DEP_LIB += -L/mingw64/bin/
+DEP_LIB += -L$(MINGW_PREFIX)/bin/
 else
+ifeq ($(LGBM_LINK),shared)
 DEP_LIB += -Wl,-rpath,$(LGBM_PATH)/lib/ -Wl,-rpath,$(LGBM_PATH)/
+endif
 endif
 endif
 endif
@@ -187,8 +213,17 @@ endif
 ifeq ($(LGBM),1)
 ifeq ($(ARCH),WINDOWS)
 DEP_LIB += -l:lib_lightgbm.dll
-else
+else ifeq ($(LGBM_LINK),static)
+LGBM_STATIC_ARCHIVE = $(firstword $(wildcard $(LGBM_PATH)/lib/lib_lightgbm.a $(LGBM_PATH)/lib_lightgbm.a))
+ifeq ($(strip $(LGBM_STATIC_ARCHIVE)),)
+LGBM_STATIC_ARCHIVE = $(LGBM_PATH)/lib_lightgbm.a
+endif
+# Never let -l choose a stale shared library alongside the static archive.
+DEP_LIB += "$(LGBM_STATIC_ARCHIVE)"
+else ifeq ($(LGBM_LINK),shared)
 DEP_LIB += -l_lightgbm
+else
+$(error LGBM_LINK must be static or shared)
 endif
 endif
 

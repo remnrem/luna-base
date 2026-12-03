@@ -21,6 +21,7 @@
 
 #include "dsp/iir.h"
 #include "dsp/filter.h"
+#include "dsp/filter-signal.h"
 
 #include "helper/helper.h"
 #include "helper/logger.h"
@@ -59,6 +60,7 @@ void dsptools::apply_iir( edf_t & edf , param_t & param )
 {
 
   const bool silent = param.has( "silent" );
+  const bool timing = param.has( "timing" );
   
   if ( param.has( "butterworth" ) == param.has( "chebyshev" ) )
     Helper::halt( "IIR requires either butterworth or chebyshev" );
@@ -183,15 +185,9 @@ void dsptools::apply_iir( edf_t & edf , param_t & param )
       // Get signal, filter and update
       //
       
-      interval_t interval = edf.timeline.wholetrace();
-      
-      slice_t slice( edf , signals(s) , interval );
-      
-      const std::vector<double> * d = slice.pdata();
-      
-      std::vector<double> filtered = iir.apply( *d );
-      
-      edf.update_signal( signals(s) , &filtered );
+      filter_signal( edf , signals(s) , timing , [&]( const std::vector<double> & data ) {
+        return iir.apply( data );
+      } );
 
       // next signal
     }

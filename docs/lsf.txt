@@ -1,0 +1,223 @@
+Luna Signal Format (LSF), versions 1 and 2
+=================================
+
+LSF is a Parquet-backed intermediate recording format. In this first stage,
+reading LSF reconstructs Luna's existing EDF digital record store. Analysis,
+mutation, epoching, masking and WRITE then use their established implementations.
+LSF does not yet provide a direct-vector numerical backend or zero-copy slicing.
+Standard EDF input/output paths continue to work without LSF support enabled.
+
+Build
+-----
+
+Enable LSF with LSF=1 and the existing DuckDB SDK settings, for example:
+
+  make -j4 ARCH=MAC FFTW=/opt/homebrew LSF=1 \
+       DUCKDB_PATH=/opt/homebrew DUCKDB_LINK=shared
+
+LSF is experimental and off by default (LSF=0), including in DUCKDB=1 builds.
+In an LSF=0 build it is hidden entirely: WRITE-LSF is not a recognized command
+and is absent from help, .lsf paths are not recognized as recordings or found
+by --build, and --version/usage do not mention LSF. The code is retained.
+LSF=1 DUCKDB=0 enables recording I/O without enabling DuckDB results output.
+LSF=0 DUCKDB=0 builds need no DuckDB dependency for recording I/O. Static builds
+use the same DuckDB SDK/static-extension infrastructure as results I/O; Parquet
+must be available in that SDK. LSF never deliberately downloads an extension.
+
+Usage
+-----
+
+  luna input.edf -s 'WRITE-LSF out=recording.lsf'
+  luna recording.lsf -s 'STATS sig=C3,C4'
+  luna recording.lsf -s 'WRITE edf=converted'
+  luna recording.lsf -s 'WRITE edf=converted EDF+D'
+
+New writes use version 2. Existing version 1 bundles remain readable; rewrite
+them to a new path with WRITE-LSF to obtain the smaller layout.
+
+The existing WRITE options determine EDF output behavior, including conversion
+of single-segment EDF+D when EDF+D is not explicitly requested. LSF itself keeps
+exact elapsed record onsets and never closes gaps on disk.
+
+  luna input.edf -s 'WRITE-LSF out=eeg sig=C3,C4'
+  luna input.edf -s 'WRITE-LSF out=reordered.lsf channels=C4,C3'
+  luna recording.lsf sig=C3 -s 'STATS'
+
+WRITE-LSF appends .lsf if absent. out is required. It refuses existing paths,
+including its input bundle; choose a new path to save a processed recording.
+The parent directory must exist. channels specifies exact output order; sig uses
+normal signal selectors. Only selected data channels are exported. A projected
+attachment exposes only loaded channels, just as an EDF attachment does; it does
+not retain hidden channels for subsequent exports. Attach-time selection is also
+supported for discontinuous LSF recordings.
+
+The existing sample-list builder also discovers .lsf bundles:
+
+  luna --build recording-directory > recordings.lst
+
+WRITE-LSF applies the same implicit EPOCH/restructure step as WRITE, including
+the effects of a previously set mask. The resulting retained records are stored
+in timeline order, with their original elapsed onsets. Record indices in a newly
+attached recording are compact, as with a newly written and reattached EDF.
+
+Annotations remain external. LSF neither embeds nor automatically writes events:
+
+  luna input.edf -s 'WRITE-ANNOTS file=events.annot & WRITE-LSF out=recording.lsf'
+
+Associate events.annot with the LSF recording through the normal sample list or
+annotation input options. A synthetic timing-only EDF Annotations channel is
+reconstructed in memory when needed by EDF+ commands; it contains no event data.
+If the source had embedded EDF annotation events, WRITE-LSF logs a reminder to
+save them separately. The recording's clock and elapsed coordinates are retained.
+
+  luna input.lst -s 'WRITE-LSF out=recording.lsf sample-list=new.lst with-annots'
+
+sample-list appends an entry only after successful publication. with-annots copies
+the existing external annotation references into that entry; it does not create
+new annotation files. For multiple subjects, use the usual command-variable
+substitution to give each subject a unique output path.
+
+Physical layout
+---------------
+
+An .lsf recording is a directory:
+
+  recording.lsf/
+    manifest.txt
+    grid-<N>.parquet
+    ...
+
+N is samples per EDF record on this grid. All grids share the recording's
+record duration and record onset table; therefore equal N means the same complete
+sampling grid. Each Parquet file is a flat wide table with one row per stored
+sample position, concatenating retained records without filling gaps. Columns:
+
+  c<I>    : INT16 / DuckDB SMALLINT, one column per channel on this grid
+
+I is the channel's zero-based index in the manifest's ordered channel list.
+Parquet columns are ordered by I within each file. All fields must be non-NULL.
+In version 2, physical file order (row groups, pages and rows) is sample order.
+Writers must preserve append order; readers must not use unordered parallel scans.
+The current implementation uses single-threaded, order-preserving COPY/scans.
+There is no per-sample ordinal, elapsed timestamp or string channel ID.
+
+Version 1 has an additional first column, _sample (UINT64/UBIGINT), identifying
+contiguous sample positions 0..(records*N)-1. Legacy reads retain the index sort
+and validation. Version 2 removes this redundant column and the corresponding
+sort. Changing only the manifest version without rewriting payloads is invalid.
+The writer currently uses ZSTD compression and 262144-row groups. These encoder
+choices are not semantic requirements; they may be tuned without a format change.
+
+Manifest grammar
+----------------
+
+The manifest is a whitespace-delimited, locale-independent text stream. The
+writer emits the following lines; line boundaries are for readability:
+
+  LUNA_LSF 2
+  tp_1sec nr record_duration_seconds record_duration_tp edfplus continuous ns
+  source_id
+  edf_version
+  patient_id
+  recording_info
+  startdate
+  starttime
+  recording_reserved
+  [ns channel descriptors]
+  [nr uint64 record onsets, in elapsed tp]
+  END
+
+Each channel descriptor contains, in order:
+
+  label transducer unit prefilter signal_reserved N pmin pmax dmin dmax
+
+All string fields are lowercase hexadecimal byte strings; '-' means empty.
+This includes whitespace and arbitrary reserved bytes without escaping problems.
+recording_reserved is exactly 44 bytes. Doubles are emitted with max_digits10;
+integers use exact decimal text. Boolean flags are 0 or 1. Unknown versions,
+inconsistent schemas, invalid calibration/counts, overlapping timing, truncated
+payloads and incomplete manifests are rejected. The source ID is provenance;
+the attaching caller/sample list supplies the current recording ID.
+
+Both versions are restricted to the existing digital EDF-compatible representation. Each
+channel has a positive integral N, signed 16-bit digital samples, finite distinct
+physical endpoints, and ordered digital endpoints within int16 range. Descending
+physical calibration is allowed. Bounds describe calibration, not a requirement
+that every sample fall inside the declared digital bounds. Native float64 signals,
+irregular sample grids and per-channel missing coverage require future features
+or a new format version; they must not be silently requantized into this version.
+
+Timing and numerical semantics
+------------------------------
+
+tp_1sec must match Luna's current uint64_t timeline unit (1,000,000,000 in both versions).
+For record r, sample s of a channel containing N samples per record:
+
+  sample_tp = record_onset_tp[r] + floor(record_duration_tp * s / N)
+
+This is the existing EDF rule, including rounding restarting at each record.
+Use checked arithmetic if implementing another reader. Acquisition coverage is
+[onset, onset+record_duration_tp), not [onset,last_sample_tp+1). Consecutive
+records need not be adjacent in elapsed time. A continuous recording must start
+at zero and have onsets r*record_duration_tp. Gaps require EDF+ discontinuous
+flags. Total covered time and elapsed extent may differ.
+
+Physical conversion uses the existing EDF formula:
+
+  bitvalue = (pmax-pmin)/(dmax-dmin)
+  offset = pmax/bitvalue-dmax
+  physical = bitvalue*(offset+digital)
+
+The reader initializes both current and original calibration from this serialized
+current state, as a new EDF attachment would. It does not repeat external EDF
+date-format interpretation of the already normalized stored date. Standard label
+selection, aliases, label normalization, anonymization, clear-reserved and forced
+start date/time settings are applied on attachment. EDF force-read options retain
+their explicit gap-collapsing semantics. Numerical commands continue to update
+through the existing record store and its established quantization policies.
+
+Publication and performance
+---------------------------
+
+The writer uses a sibling temporary directory, writes the manifest after payloads,
+then publishes by directory rename. Failures remove that writer's temporary
+directory. Existing output paths are refused. The bundle must be kept together;
+do not modify its files while a reader is attaching it.
+
+The reader eagerly loads selected signal columns into records. All schemas and
+sample counts are checked without decoding unselected signal values. Version 1
+readers additionally validate sample indices.
+The writer uses bulk DuckDB data chunks, staging one rate group at a time before
+COPY to Parquet. Version 2 readers stream decoded chunks into preallocated records,
+without sorting or materializing the complete query result. Record pointers avoid
+repeated map lookups during scattering. Version 1 still needs its legacy parallel sort.
+Version 1 retains materialized results for that sort; version 2 uses streaming.
+DuckDB startup, decoding and rebuilding EDF records remain costs; a whole-load
+speed improvement over uncompressed EDF is not guaranteed.
+
+See lsf-performance.txt for the measured v1 overhead and v2 results on a PSG.
+
+The next stage will introduce a common numerical storage interface and a
+contiguous-buffer backend. Flat signal columns, stable channel IDs and timing
+metadata are deliberately independent of the in-memory record adapter. Other
+formats can later implement that same interface without changing commands.
+
+Verification
+------------
+
+  make <same build settings> test-lsf
+  python3 tests/lsf_roundtrip.py --luna ./luna
+  python3 tests/lsf_roundtrip.py --luna ./luna --disabled
+  python3 tests/lsf_roundtrip.py --luna ./luna --legacy-luna /path/to/v1/luna
+
+The --disabled command is for an LSF=0 binary (the default); it checks that
+EDF work is unaffected and WRITE-LSF is not recognized. The optional
+--legacy-luna command checks backward compatibility against a v1 writer.
+Integration fixtures cover EDF,
+EDF+C and EDF+D, fractional record duration, mixed/sub-Hz rates, exact digital
+samples and timing, header semantics, whole/epoch analysis, matrix slicing,
+mutation, resampling/reference, freeze/thaw, channel projection and order,
+mask/restructure, external annotation references, LSF rewrites, malformed bundles
+and overwrite protection. These are compatibility checks, not a claim that every
+command has already been exercised. Byte-identical EDF headers/TAL payloads are
+not promised: semantic signal/timing/header preservation is the compatibility target.

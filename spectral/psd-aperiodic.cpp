@@ -150,7 +150,7 @@ void psd_aperiodic_t::report( const std::vector<double> & f, const std::vector<d
 }
 
 void psd_aperiodic_t::epoch( const std::vector<double> & f, const std::vector<double> & p, bool bands,
-                            const std::vector<double> & data, const std::string & channel,
+                            const double * data, int samples, const std::string & channel,
                             int epoch, double start, double stop )
 {
   if (!enabled) return;
@@ -163,10 +163,11 @@ void psd_aperiodic_t::epoch( const std::vector<double> & f, const std::vector<do
   // Exact constant input can leave minute rounding residuals after centering;
   // their window leakage must not be interpreted as an aperiodic background.
   bool varies=false, finite=true;
-  for (double value : data)
+  for (int i = 0; i < samples; ++i)
     {
+      const double value = data[i];
       if (!std::isfinite(value)) { finite=false; break; }
-      if (value!=data.front()) varies=true;
+      if (value!=data[0]) varies=true;
     }
   any_variable = any_variable || (finite && varies);
   // Fit every window even for summary-only requests, so failure counts always
@@ -174,7 +175,7 @@ void psd_aperiodic_t::epoch( const std::vector<double> & f, const std::vector<do
   auto fit = finite && varies ? psd_aperiodic::fit(f,p,regions,threshold,iterations,pivot,min_db,evaluation)
                               : psd_aperiodic::fit_t();
   if (!finite) fit.failure = "non-finite input samples";
-  else if (!varies) fit.failure = data.empty() ? "empty input window" : "constant input window";
+  else if (!varies) fit.failure = samples == 0 ? "empty input window" : "constant input window";
   // Stage a complete window before appending any values. If one requested
   // component is undefined, replace the whole window and flag it consistently.
   bool usable=fit.valid;

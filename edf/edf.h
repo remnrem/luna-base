@@ -34,6 +34,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <memory>
 #include <stdint.h>
 
 typedef unsigned char byte_t;
@@ -41,6 +42,7 @@ typedef unsigned char byte_t;
 struct param_t;
 
 struct edf_t;
+class dense_sample_store_t;
 
 struct cansigs_t;
 
@@ -344,6 +346,7 @@ struct edf_t
   
   friend struct edf_header_t;
   friend struct edf_record_t;
+  friend class dense_sample_store_t;
 
 public:
 
@@ -352,6 +355,9 @@ public:
   //
 
   std::string                filename;
+
+  // LSF v1 eagerly reconstructs the existing record store.
+  bool                       lsf_input;
 
   std::string                id;
 
@@ -592,6 +598,8 @@ public:
 
   
 private:
+  std::shared_ptr<dense_sample_store_t> dense_samples;
+  bool dense_quantize_updates = false;
   
   //
   // File buffer for standard EDF
@@ -638,6 +646,14 @@ public:
   edf_t( annotation_set_t * );
 
   ~edf_t();
+  void enable_dense_sample_store( bool quantize_updates );
+  bool uses_dense_sample_store() const { return dense_samples != nullptr; }
+
+  // Borrow until the next sample request for this channel or a store mutation.
+  // If staging is needed, the returned pointer refers to caller-owned scratch.
+  const double * sample_view( int signal , const interval_t & interval ,
+                              std::vector<double> & scratch , size_t & count );
+  void pack_samples( const std::vector<int> & signals );
 
   void closeout_inputs();
   void init();
@@ -651,6 +667,12 @@ public:
 	       const std::set<std::string> * inp_signals ,
 	       const std::set<std::string> * inp_signals_drop ,
 	       const bool silent = false );
+
+  bool attach_lsf( const std::string & path , const std::string & id ,
+                   const std::set<std::string> * signals ,
+                   const std::set<std::string> * drop , bool silent );
+  bool write_lsf( const std::string & path , const std::vector<int> & channels );
+  static bool has_lsf();
   
   bool read_records( int r , int r2 );
 

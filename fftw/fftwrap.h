@@ -432,7 +432,22 @@ class PWELCH
 	 bool average_adj = false ,
 	 bool use_nextpow2 = false ,
 	 bool do_normalization = true ) 
-   : data(data) , Fs(Fs) , M(M) , noverlap_segments(noverlap_segments) , 
+   : PWELCH( data.data() , data.size() , Fs , M , noverlap_segments , W ,
+             use_median , calc_seg_sd , average_adj , use_nextpow2 , do_normalization )
+  {}
+
+ PWELCH( const double * data ,
+         int total_points ,
+         double Fs ,
+         double M ,
+         int noverlap_segments ,
+         window_function_t W = WINDOW_TUKEY50 ,
+         bool use_median = false ,
+         bool calc_seg_sd = false ,
+         bool average_adj = false ,
+         bool use_nextpow2 = false ,
+         bool do_normalization = true )
+   : data(data) , total_points(total_points) , Fs(Fs) , M(M) , noverlap_segments(noverlap_segments) ,
      window(W),
      use_median(use_median), calc_seg_sd(calc_seg_sd),
      average_adj(average_adj) , use_nextpow2( use_nextpow2)  , do_normalization(do_normalization) 
@@ -519,7 +534,8 @@ class PWELCH
   void process();
   
   // input signal  
-  const std::vector<double> & data;
+  const double * data;
+  const int total_points;
   
   // sampling rate (points per second)
   const double Fs; 

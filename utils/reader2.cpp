@@ -47,6 +47,7 @@
 #include "defs/defs.h"
 #include "helper/helper.h"
 #include "db/db.h"
+#include "duckdb/format.h"
 
 // #include "defs/defs.h"
 // #include "helper/helper.h"
@@ -265,9 +266,22 @@ int main(int argc , char ** argv )
   // turn off logging
   global.api();
 
+  // 'destrat -v' alone (or --version) reports which reader this is; with a
+  // database argument, -v still selects variables.
+  if ( ( argc == 2 && strcmp( argv[1] , "-v" ) == 0 ) ||
+       ( argc >= 2 && strcmp( argv[1] , "--version" ) == 0 ) )
+    {
+      global.init_defs();  // sets the version strings
+      global.api();        // ...and keep logging off
+      std::cout << "destrat (original, SQLite only): reads SQLite (-o) result databases;"
+                << " DuckDB (-d) results need the DuckDB-enabled destrat\n"
+                << "luna-base " << Helper::trim( globals::version ) << " (" << globals::date << ")\n";
+      return 0;
+    }
+
 
   if ( argc < 2 ) 
-    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY]" );
+    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY]\n       destrat -v | --version" );
   
   //
   // Get command line options
@@ -527,6 +541,10 @@ int main(int argc , char ** argv )
       
       if ( ! Helper::fileExists( databases[d] ) ) 
 	Helper::halt( "could not find stout file " + databases[d] );
+      // luna -o writes DuckDB by default; this reader only reads SQLite
+      if ( luna_duck::detect_format( databases[d] ) == luna_duck::file_format::duckdb )
+	Helper::halt( databases[d] + " is a DuckDB results file: read it with the DuckDB-enabled destrat"
+		      " (this reader reads SQLite files, e.g. from luna -o out.db --sqlite)" );
       
       // Discovery needs only names, not the writer's full metadata caches.
       SQL discovery;

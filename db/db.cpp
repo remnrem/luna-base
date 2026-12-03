@@ -19,6 +19,7 @@
 //
 //    --------------------------------------------------------------------
 
+#include "factor_types.h"
 #include "db.h"
 
 #include <iostream>
@@ -776,7 +777,7 @@ timepoint_t   StratOutDBase::insert_interval_timepoint( const interval_t & inter
 }
 
 
-factor_t  StratOutDBase::insert_factor( const std::string & fac_name, const bool is_numeric )
+factor_t  StratOutDBase::insert_factor( const std::string & fac_name, const bool is_numeric , const bool )
 {
   sql.bind_text( stmt_insert_factor , ":fac_name" , fac_name );
   sql.bind_int( stmt_insert_factor , ":is_num" , is_numeric );
@@ -1251,7 +1252,8 @@ bool writer_t::close()
   // otherwise, handle any DB-related stuff
   if ( ! attached() ) return false;
   clear(); 
-  db.dettach();
+  store().dettach();
+  alternate_store.reset();
   
   return true; 
 } 
@@ -1458,7 +1460,7 @@ bool writer_t::level( const std::string & level_name , const std::string & facto
   if ( levels_idmap.find( level_key ) == levels_idmap.end() )
     {
       // if not, add to DB,
-      level_t level = db.insert_level( level_name , factor.factor_id );
+      level_t level = store().insert_level( level_name , factor.factor_id );
       // and then cache
       levels_idmap[ level_key ] = level.level_id;
       levels[ level.level_id ] = level;
@@ -1476,11 +1478,11 @@ bool writer_t::level( const std::string & level_name , const std::string & facto
   return true;
 }
 
-bool writer_t::numeric_factor( const std::string & fac_name )
+bool writer_t::numeric_factor( const std::string & fac_name , const bool integer )
   {
     if ( factors_idmap.find( fac_name ) == factors_idmap.end() )
       {
-	factor_t factor = db.insert_factor( fac_name , 1 );  // 1 -> numeric factor
+	factor_t factor = store().insert_factor( fac_name , 1 , integer );  // 1 -> numeric factor
 	//	std::cout << "ASSIGN: num " << fac_name << " " << factor.factor_id << "\n";
 	factors_idmap[ fac_name ] = factor.factor_id;
 	factors[ factor.factor_id ] = factor;
@@ -1492,7 +1494,7 @@ bool writer_t::string_factor( const std::string & fac_name )
   {
     if ( factors_idmap.find( fac_name ) == factors_idmap.end() )
       {
-	factor_t factor = db.insert_factor( fac_name , 0 ); // 0 -> string factor  
+	factor_t factor = store().insert_factor( fac_name , 0 ); // 0 -> string factor
 	//std::cout << "ASSIGN: str " << fac_name << " " << factor.factor_id << "\n";
 	factors_idmap[ fac_name ] = factor.factor_id;
 	factors[ factor.factor_id ] = factor;
@@ -1501,39 +1503,43 @@ bool writer_t::string_factor( const std::string & fac_name )
   }
 
 
+std::vector<std::pair<std::string,char>> luna_standard_factors()
+{
+  return {
+    {globals::epoch_strat, 'i'},
+    {globals::comp_strat, 'i'},
+    {globals::sample_strat, 'i'},
+    {globals::freq_strat, 'r'},
+    {globals::sec_strat, 'r'},
+    {globals::cycle_strat, 'i'},
+    {globals::band_strat, 't'},
+    {globals::annot_strat, 't'},
+    {globals::annot_instance_strat, 't'},
+    {globals::annot_meta_strat, 't'},
+    {globals::signal_strat, 't'},
+    {globals::stage_strat, 't'},
+    {globals::count_strat, 'i'},
+    {globals::time_strat, 'r'},
+    {globals::value_strat, 'r'},
+    {"EID", 'i'},
+    {"IC", 'i'},
+    {"I", 'i'},
+    {"TAP", 'i'},
+    {"TH", 'r'},
+    {"SPINDLE", 'i'},
+    {"MSEC", 'r'},
+    {"PHASE", 'r'},
+    {"PSC", 'i'},
+    {"SEG", 'i'},
+    {"OFFSET", 'r'}
+  };
+}
+
 void writer_t::set_types()
 {
-
-  //  std::cout << "SETTING_TYPES()\n";
-  
-  numeric_factor( globals::epoch_strat );
-  numeric_factor( globals::comp_strat ); 
-  numeric_factor( globals::sample_strat );
-  numeric_factor( globals::freq_strat );
-  numeric_factor( globals::sec_strat );
-  numeric_factor( globals::cycle_strat );
-  string_factor( globals::band_strat );
-  string_factor( globals::annot_strat );
-  string_factor( globals::annot_instance_strat );
-  string_factor( globals::annot_meta_strat );
-  string_factor( globals::signal_strat );
-  string_factor( globals::stage_strat );
-  numeric_factor( globals::count_strat );
-  numeric_factor( globals::time_strat );
-  numeric_factor( globals::value_strat );
-
-  numeric_factor( "EID" );
-  numeric_factor( "IC" );
-  numeric_factor( "I" ); // from PSC
-  numeric_factor( "TAP" );
-  numeric_factor( "TH" );
-  numeric_factor( "SPINDLE" );
-  numeric_factor( "MSEC" );
-  numeric_factor( "PHASE" );
-  numeric_factor( "PSC" );
-  numeric_factor( "SEG" );
-  numeric_factor( "OFFSET" );
-  
+  for (const auto &f : luna_standard_factors())
+    if (f.second == 't') string_factor(f.first);
+    else numeric_factor(f.first, f.second == 'i');
 }
 
 

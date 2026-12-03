@@ -20,6 +20,7 @@
 //    --------------------------------------------------------------------
 
 #include "edf.h"
+#include "dense_sample_store.h"
 #include "param.h"
 #include "defs/defs.h"
 #include "helper/helper.h"
@@ -78,8 +79,20 @@ edf_t::~edf_t()
 }
 
 
+void edf_t::enable_dense_sample_store( bool quantize_updates )
+{
+  if ( dense_samples ) return;
+  if ( ! file || lsf_input || edfz || edfz2 )
+    Helper::halt( "sample-store=dense currently requires an uncompressed EDF input" );
+  if ( globals::read_digital_values )
+    Helper::halt( "sample-store=dense currently requires physical samples" );
+  dense_samples.reset( new dense_sample_store_t( *this ) );
+  dense_quantize_updates = quantize_updates;
+}
+
 void edf_t::closeout_inputs()
 {
+  dense_samples.reset();
   //    std::cerr << " closing out\n";
   if ( file != NULL )
     fclose(file);
@@ -106,6 +119,7 @@ void edf_t::closeout_inputs()
   
 void edf_t::init()
 {
+  dense_samples.reset();
   if ( file != NULL ) 
     fclose(file);
   file = NULL;
@@ -125,6 +139,7 @@ void edf_t::init()
   edfz2 = NULL;
   
   header.init();  
+  lsf_input = false;
 
   // clear timeline (but reattach annot pointer)
   timeline = timeline_t( this );
@@ -1349,6 +1364,9 @@ bool edf_record_t::read( int r )
   // skip if already loaded?
   if ( edf->loaded( r ) ) return false;
 
+  if ( edf->lsf_input )
+    return Helper::vmode_halt( "LSF record missing from eager record store: " + Helper::int2str(r) );
+
   // The gzip-backed edfz2 path is preloaded; indexed EDFZ is read lazily.
   if ( edf->edfz2 != NULL ) Helper::halt( "internal error: EDFZ should have preloaded" );
   
@@ -1472,6 +1490,7 @@ bool edf_record_t::read( int r )
 
 bool edf_t::read_records( int r1 , int r2 )
 {
+  if ( dense_samples ) Helper::halt( "record loading is unavailable with sample-store=dense" );
 
   // This only tries to load records that are 'retained' and 
   // not already in memory
@@ -2047,6 +2066,9 @@ bool edf_t::attach( const std::string & f ,
 		    const bool silent )
 {
 
+  if ( has_lsf() && Helper::file_extension( f , "lsf" ) )
+    return attach_lsf( f , i , inp_signals , inp_signals_drop , silent );
+
   //
   // Store filename and ID
   //
@@ -2382,49 +2404,29 @@ void edf_t::swap_in_aliases()
 }
 
 
-std::vector<double> edf_t::fixedrate_signal( uint64_t start , 
-					     uint64_t stop , 
-					     const int signal , 
-					     const int downsample ,
-					     std::vector<uint64_t> * tp , 
-					     std::vector<int> * rec ,
-					     std::vector<int> * smp ,
-					     std::vector<int16_t> * ddata ) 
+static bool resolve_sample_interval( const edf_t & edf , int signal , uint64_t start , uint64_t stop ,
+                                     int & start_record , int & start_sample ,
+                                     int & stop_record , int & stop_sample )
 {
-  
-  std::vector<double> ret;
-
-  if ( tp != NULL ) 
-    tp->clear();
-
-  if ( rec != NULL ) 
-    rec->clear();
-
-  if ( smp != NULL )
-    smp->clear();
-  
-  if ( ddata != NULL )
-    ddata->clear();
-  
   //
   // Ensure we are within bounds
   //
-  
-  const uint64_t tail_tp1 = timeline.last_time_point_tp + 1LLU;
+
+  const uint64_t tail_tp1 = edf.timeline.last_time_point_tp + 1LLU;
 
   if ( start >= tail_tp1 )
     {
       if ( luna_re_debug_enabled() )
         std::cerr << "[LUNA_RE_DEBUG] fixedrate_signal(): start beyond tail"
-                  << " sig=" << header.label[ signal ]
+                  << " sig=" << edf.header.label[ signal ]
                   << " start=" << start
                   << " stop=" << stop
                   << " tail_tp1=" << tail_tp1
-                  << " continuous=" << header.continuous
+                  << " continuous=" << edf.header.continuous
                   << "\n";
-      return ret;
+      return false;
     }
-  
+
   if ( stop > tail_tp1 )
     stop = tail_tp1;
 
@@ -2432,46 +2434,44 @@ std::vector<double> edf_t::fixedrate_signal( uint64_t start ,
     {
       if ( luna_re_debug_enabled() )
         std::cerr << "[LUNA_RE_DEBUG] fixedrate_signal(): empty after tail clamp"
-                  << " sig=" << header.label[ signal ]
+                  << " sig=" << edf.header.label[ signal ]
                   << " start=" << start
                   << " stop=" << stop
                   << " tail_tp1=" << tail_tp1
-                  << " continuous=" << header.continuous
+                  << " continuous=" << edf.header.continuous
                   << "\n";
-      return ret;
+      return false;
     }
-  
+
   //
   // First, determine which records are being requested
   //
-  
-  const uint64_t n_samples_per_record = header.n_samples[signal];
-   
-  int start_record, stop_record;
-  int start_sample, stop_sample;
 
-  bool okay = timeline.interval2records( interval_t( start , stop ) , 
-					 n_samples_per_record , 
-					 &start_record, &start_sample , 
+  const uint64_t n_samples_per_record = edf.header.n_samples[signal];
+
+
+  bool okay = edf.timeline.interval2records( interval_t( start , stop ) ,
+					 n_samples_per_record ,
+					 &start_record, &start_sample ,
 					 &stop_record, &stop_sample );
 
-  // std::cout << " PULL " << start << " " << stop << "\n"; 
+  // std::cout << " PULL " << start << " " << stop << "\n";
   // std::cout << " okay = start " << okay << " " << start_record << " " << start_sample << "\n";
   // std::cout << " okay = stop  " << okay << " " << stop_record << " " << stop_sample << "\n";
-  
+
   //
   // If the interval is too small (or is applied to a signal with a low sampling rate)
   // we might not find any sample-points in this region.   Not an error per se, but flag
   // (we have to check that all downstream functons will play nicely with an empty set being returned)
   //
-  
+
   if ( ! okay )
     {
       if ( ! globals::api_mode )
 	{
 	  // give a more specific hint for sub-1 Hz signals: the epoch must span at least one sample
-	  const double sr = header.record_duration_tp > 0
-	    ? (double)n_samples_per_record * globals::tp_1sec / (double)header.record_duration_tp
+	  const double sr = edf.header.record_duration_tp > 0
+	    ? (double)n_samples_per_record * globals::tp_1sec / (double)edf.header.record_duration_tp
 	    : 0.0;
 	  if ( sr > 0 && sr < 1.0 )
 	    {
@@ -2486,10 +2486,66 @@ std::vector<double> edf_t::fixedrate_signal( uint64_t start ,
 	  else
 	    logger << " ** warning ... empty intervals returned (check intervals/sampling rates)\n";
 	}
-      return ret; // i.e. empty
+      return false; // i.e. empty
     }
 
-  
+
+  return true;
+}
+
+std::vector<double> edf_t::fixedrate_signal( uint64_t start ,
+					     uint64_t stop ,
+					     const int signal ,
+					     const int downsample ,
+					     std::vector<uint64_t> * tp ,
+					     std::vector<int> * rec ,
+					     std::vector<int> * smp ,
+					     std::vector<int16_t> * ddata )
+{
+
+  std::vector<double> ret;
+
+  if ( tp != NULL )
+    tp->clear();
+
+  if ( rec != NULL )
+    rec->clear();
+
+  if ( smp != NULL )
+    smp->clear();
+
+  if ( ddata != NULL )
+    ddata->clear();
+
+  int start_record, stop_record, start_sample, stop_sample;
+  if ( ! resolve_sample_interval( *this , signal , start , stop ,
+                                  start_record , start_sample , stop_record , stop_sample ) )
+    return ret;
+  const uint64_t n_samples_per_record = header.n_samples[signal];
+
+  if ( dense_samples )
+    {
+      if ( downsample != 1 || ddata || globals::read_digital_values ||
+           header.is_annotation_channel( signal ) )
+        Helper::halt( "sample-store=dense does not support this slice request" );
+      size_t count = 0;
+      const double * values = dense_samples->slice( signal , start_record , start_sample , stop_record , stop_sample , ret , count );
+      if ( count && values != ret.data() ) ret.assign( values , values + count );
+      if ( tp || rec || smp )
+        for ( int r = start_record; r != -1 && r <= stop_record; r = timeline.next_record( r ) )
+          {
+            const int first = r == start_record ? start_sample : 0;
+            const int last = r == stop_record ? stop_sample : n_samples_per_record - 1;
+            for ( int i = first; i <= last; ++i )
+              {
+                if ( tp ) tp->push_back( timeline.timepoint( r , i , n_samples_per_record ) );
+                if ( rec ) rec->push_back( r );
+                if ( smp ) smp->push_back( r * n_samples_per_record + i );
+              }
+          }
+      return ret;
+    }
+
   //
   // Ensure that these records are loaded into memory
   // (if they are already, they will not be re-read)
@@ -3240,6 +3296,8 @@ void edf_t::drop_signal( const int s )
     if ( header.is_data_channel(l) ) 
       header.label2header[ Helper::toupper( header.label[l] ) ] = l;      
   
+  if ( dense_samples ) dense_samples->drop( s );
+
   // records
   int r = timeline.first_record();
   while ( r != -1 )
@@ -3333,6 +3391,17 @@ bool edf_t::init_signal( const std::string & label, const double Fs, int samples
 }
 
 
+static void quantize_physical_values( std::vector<double> & values , double pmin , double pmax ,
+                                      double scale , double offset )
+{
+  for ( double & value : values )
+    {
+      if ( value < pmin ) value = pmin;
+      if ( value > pmax ) value = pmax;
+      value = edf_record_t::dig2phys( edf_record_t::phys2dig( value , scale , offset ), scale , offset );
+    }
+}
+
 void edf_t::add_signal( const std::string & label ,
 			const double Fs ,
 			const std::vector<double> & data ,
@@ -3416,25 +3485,23 @@ void edf_t::add_signal( const std::string & label ,
   double bv = ( pmax - pmin ) / (double)( dmax - dmin );
   double os = ( pmax / bv ) - dmax;
 
-  // store (after converting to digital form)
-  
-  int c = 0;
-  int r = timeline.first_record();
-  
-  while ( r != -1 ) 
+  if ( dense_samples )
     {
-      
-      ensure_loaded( r );
-      
-      std::vector<int16_t> t(n_samples);
-      
-      for (int i=0;i<n_samples;i++) 
-	t[i] = edf_record_t::phys2dig( data[c++] , bv , os );
-
-      records.find(r)->second.add_data(t);
-
-      r = timeline.next_record(r);
-
+      std::vector<double> values = data;
+      if ( dense_quantize_updates ) quantize_physical_values( values , pmin , pmax , bv , os );
+      dense_samples->append( std::move( values ) );
+    }
+  else
+    {
+      int c = 0;
+      for ( int r = timeline.first_record(); r != -1; r = timeline.next_record( r ) )
+        {
+          ensure_loaded( r );
+          std::vector<int16_t> digital( n_samples );
+          for ( int i = 0; i < n_samples; ++i )
+            digital[i] = edf_record_t::phys2dig( data[c++] , bv , os );
+          records.find(r)->second.add_data( digital );
+        }
     }
 
   // add to header
@@ -4950,7 +5017,7 @@ bool edf_t::restructure( const bool force , const bool verbose , const bool pres
   for (int r = 0 ; r < header.nr_all; r++)
     {
       // do we need to load this record in from disk?
-      bool found     = records.find(r) != records.end();
+      bool found     = dense_samples || records.find(r) != records.end();
 
       // was this record dropped from a prior RE?
       bool retained  = timeline.retained(r);
@@ -5019,29 +5086,20 @@ bool edf_t::restructure( const bool force , const bool verbose , const bool pres
   // Remove records based on epoch-mask
   //
 
-  std::map<int,edf_record_t> copy = records;
-  records.clear();
-  
-  //
-  // Copy back, but now use iterator instead
-  //
-
-  std::set<int>::const_iterator ii = include.begin();
-  while ( ii != include.end() )
+  int n_before = header.nr;
+  int n_after = include.size();
+  if ( ! dense_samples )
     {
-      records.insert( std::map<int,edf_record_t>::value_type( *ii , copy.find( *ii )->second ) );
-      ++ii;
+      std::map<int,edf_record_t> copy = records;
+      records.clear();
+      for ( int r : include )
+        records.insert( std::map<int,edf_record_t>::value_type( r , copy.find(r)->second ) );
+      n_before = copy.size();
+      n_after = records.size();
     }
 
-       
-  // set warning flags, if not enough data left
-  
-  if ( records.size() == 0 ) globals::empty = true;
-    
+  if ( n_after == 0 ) globals::empty = true;
 
-  const int n_before = copy.size();
-  const int n_after  = records.size();
-  
   const double s_before = header.record_duration * n_before  ;
   const double s_after = header.record_duration * n_after ;
 
@@ -5076,11 +5134,12 @@ bool edf_t::restructure( const bool force , const bool verbose , const bool pres
   // nb. header.nr_all stays the same, reflecting the 
   // original file which has not changed
 
-  header.nr = records.size();
+  header.nr = n_after;
 
   // adjust timeline (now will be a discontinuous track)
   
   timeline.restructure( include , preserve_cache );
+  if ( dense_samples ) dense_samples->refresh_layout();
 
   return true;
 
@@ -5421,6 +5480,15 @@ void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmi
 
   header.bitvalue[s] = bv;
   header.offset[s] = os;
+
+  if ( dense_samples )
+    {
+      std::vector<double> values = *d;
+      if ( dense_quantize_updates ) quantize_physical_values( values , pmin , pmax , bv , os );
+      dense_samples->replace( s , std::move( values ) );
+      return;
+    }
+
   
   int cnt = 0;
 
@@ -5713,8 +5781,11 @@ int edf_t::add_time_track( const std::vector<uint64_t> * tps )
       header.signal_reserved.push_back( "" );  
       header.bitvalue.push_back( 1 ); // ignored
       header.offset.push_back( 0 );   // ignored
+      if ( dense_samples ) dense_samples->append( {} );
     }
   
+  if ( dense_samples ) return header.t_track;
+
   // create each 'TAL' timestamp, and add to record
   double dur_sec = header.record_duration;
   double onset = 0; // start at T=0 [ for EDF+C ], else uses tps[] below
@@ -5807,6 +5878,13 @@ uint64_t edf_t::timepoint_from_EDF( int r )
   
   if ( cached_EDF_timepoints.find( r ) != cached_EDF_timepoints.end() )
     return cached_EDF_timepoints[ r ];
+
+  if ( lsf_input )
+    {
+      const auto p = timeline.rec2tp.find(r);
+      if ( p != timeline.rec2tp.end() ) return p->second;
+      Helper::halt( "LSF record has no timing metadata" );
+    }
   
   
   //
@@ -6157,6 +6235,107 @@ void edf_t::minmax( signal_list_t & signals , const double * ppmin , const doubl
 }
 
 
+void edf_t::pack_samples( const std::vector<int> & signals )
+{
+  if ( dense_samples ) dense_samples->pack( signals );
+}
+
+const double * edf_t::sample_view( int signal , const interval_t & interval ,
+                                     std::vector<double> & scratch , size_t & count )
+{
+  count = 0;
+  if ( interval.empty() ) return nullptr;
+
+  if ( dense_samples )
+    {
+      int first_record, first_sample, last_record, last_sample;
+      if ( ! resolve_sample_interval( *this , signal , interval.start , interval.stop ,
+                                      first_record , first_sample , last_record , last_sample ) )
+        return nullptr;
+      return dense_samples->slice( signal , first_record , first_sample , last_record , last_sample ,
+                                   scratch , count );
+    }
+  scratch = fixedrate_signal( interval.start , interval.stop , signal , 1 ,
+                              nullptr , nullptr , nullptr , nullptr );
+  count = scratch.size();
+  return scratch.data();
+}
+
+namespace {
+
+struct sample_stats_t
+{
+  double mean = 0, sd = 0, rms = 0, skew = 0, kurt = 0, min = 0, max = 0;
+
+  sample_stats_t( const double * values , size_t n , bool minimal )
+  {
+    for ( size_t i = 0; i < n; ++i ) mean += values[i];
+    mean /= double(n);
+    if ( minimal ) return;
+
+    min = max = values[0];
+    double squares = 0, m2 = 0, m3 = 0, m4 = 0, kurt_m2 = 0;
+    for ( size_t i = 0; i < n; ++i )
+      {
+        const double x = values[i];
+        const double centered = x - mean;
+        squares += x * x;
+        m2 += centered * centered;
+        m3 += centered * centered * centered;
+        m4 += std::pow( centered , 4 );
+        kurt_m2 += std::pow( centered , 2 );
+        if ( x < min ) min = x;
+        if ( x > max ) max = x;
+      }
+    sd = std::sqrt( m2 / double(n - 1) );
+    rms = std::sqrt( squares / double(n) );
+    skew = m3 / ( n * sd * sd * sd );
+    const double variance = kurt_m2 / double(n);
+    kurt = ( m4 / double(n) ) / ( variance * variance ) - 3;
+  }
+};
+
+void select_sample_ranks( double * begin , double * end ,
+                          std::vector<size_t>::const_iterator first ,
+                          std::vector<size_t>::const_iterator last , double * origin )
+{
+  if ( first == last ) return;
+  const auto mid = first + ( last - first ) / 2;
+  double * nth = origin + *mid;
+  std::nth_element( begin , nth , end );
+  select_sample_ranks( begin , nth , first , mid , origin );
+  select_sample_ranks( nth + 1 , end , mid + 1 , last , origin );
+}
+
+std::map<int,double> sample_percentiles( const double * values , size_t n ,
+                                         bool percentiles , bool median )
+{
+  std::map<int,size_t> requested;
+  if ( percentiles )
+    {
+      requested = { {1, size_t(n * 0.01)}, {2, size_t(n * 0.02)}, {5, size_t(n * 0.05)},
+                    {95, size_t(n * 0.95)}, {98, size_t(n * 0.98)}, {99, size_t(n * 0.99)} };
+      for ( int i = 0; i < 9; ++i )
+        requested[10 + i * 10] = size_t(n * ( 0.1 + i * 0.1 ));
+    }
+  // Key 0 is the lower median. It is distinct from the P50 rank for even n.
+  if ( median ) requested[0] = ( n - 1 ) / 2;
+  if ( requested.empty() ) return {};
+
+  std::vector<size_t> ranks;
+  for ( const auto & item : requested ) ranks.push_back( item.second );
+  std::sort( ranks.begin(), ranks.end() );
+  ranks.erase( std::unique( ranks.begin(), ranks.end() ), ranks.end() );
+  std::vector<double> scratch( values , values + n );
+  select_sample_ranks( scratch.data(), scratch.data() + n, ranks.begin(), ranks.end(), scratch.data() );
+
+  std::map<int,double> result;
+  for ( const auto & item : requested ) result[item.first] = scratch[item.second];
+  return result;
+}
+
+}
+
 bool edf_t::basic_stats( param_t & param )
 {
   
@@ -6170,7 +6349,6 @@ bool edf_t::basic_stats( param_t & param )
 
   signal_list_t signals = header.signal_list( signal_label );
 
-  std::vector<double> Fs = header.sampling_freq( signals );
   
   bool by_epoch = param.has( "epoch" );
 
@@ -6178,7 +6356,6 @@ bool edf_t::basic_stats( param_t & param )
   
   const int ns = signals.size();
   
-  bool calc_median = true;
   
   int required_sr = param.has( "sr-under" ) ? param.requires_int( "sr-under" ) : 0 ; 
 
@@ -6196,6 +6373,16 @@ bool edf_t::basic_stats( param_t & param )
   if ( calc_dynamics )
     qd.init( *this , param );
   
+  if ( dense_samples )
+    {
+      std::vector<int> selected;
+      for ( int s = 0; s < ns; ++s )
+        if ( header.is_data_channel( signals(s) ) && header.sampling_freq( signals(s) ) > 0 &&
+             ( ! required_sr || header.sampling_freq( signals(s) ) <= required_sr ) )
+          selected.push_back( signals(s) );
+      dense_samples->pack( selected );
+    }
+
   logger << "  processing:";
     
   for (int s=0; s<ns; s++)
@@ -6258,63 +6445,34 @@ bool edf_t::basic_stats( param_t & param )
 	      // Get data 
 	      //
 
-	      slice_t slice( *this , signals(s) , interval );
+              std::vector<double> scratch;
+              size_t n = 0;
+              const double * d = sample_view( signals(s), interval, scratch, n );
+              if ( n < 2 ) continue;
 
-	      const std::vector<double> * d = slice.pdata();
+              const sample_stats_t stats( d, n, minimal );
+              auto pct = sample_percentiles( d, n, !minimal && run_pcts, true );
+              const double median = pct.at(0);
+              pct.erase(0);
+              const double mean = stats.mean;
+              const double sd = stats.sd;
+              const double rms = stats.rms;
+              const double skew = stats.skew;
+              const double kurt = stats.kurt + kurt_adj;
+              const double min = stats.min;
+              const double max = stats.max;
 
-	      const int n = d->size();
-
-	      if ( n < 2 ) { continue; } 
-	      
-	      
-	      //
-	      // Filter data
-	      //
-	      
-	      double mean   = MiscMath::mean( *d );
-	      double median = calc_median ? MiscMath::median( *d ) : 0;
-	      
-	      double sd     = minimal ? 0 : MiscMath::sdev( *d , mean );
-	      double rms    = minimal ? 0 : MiscMath::rms( *d );
-	      double skew   = minimal ? 0 : MiscMath::skewness( *d , mean , sd );
-	      double kurt   = minimal ? 0 : MiscMath::kurtosis( *d , mean ) + kurt_adj ;
-	      
-	      double min = (*d)[0];
-	      double max = (*d)[0];
-	      if ( ! minimal ) 
-		for (int i = 0 ; i < n ; i++ )
-		  {
-		    if ( (*d)[i] < min ) min = (*d)[i];
-		    if ( (*d)[i] > max ) max = (*d)[i];
-		  }
-	      
-	      std::map<int,double> pct;
-	      if ( run_pcts )
-		{
-		  //pct[ -1 ]  = MiscMath::percentile( *d , 0.001 );
-		  pct[ 1 ]  = MiscMath::percentile( *d , 0.01 );
-		  pct[ 2 ]  = MiscMath::percentile( *d , 0.02 );
-		  pct[ 5 ]  = MiscMath::percentile( *d , 0.05 );
-		  pct[ 95 ] = MiscMath::percentile( *d , 0.95 );
-		  pct[ 98 ] = MiscMath::percentile( *d , 0.98 );
-		  pct[ 99 ] = MiscMath::percentile( *d , 0.99 );
-		  //pct[ 999 ]  = MiscMath::percentile( *d , 0.999 );
-		  for (int pp=0;pp<9;pp++)
-		    pct[ 10 + pp * 10 ] = MiscMath::percentile( *d , 0.1 + pp*0.1 );
-		}
-	      
 	      //
 	      // Output
 	      //
 	      
 	      writer.epoch( timeline.display_epoch( epoch ) );
 
-	      writer.value( "N" , n );
+	      writer.value( "N" , static_cast<int>( n ) );
 	      
 	      writer.value( "MEAN" , mean );
 
-	      if ( calc_median ) 
-		writer.value( "MEDIAN" , median );	      
+	      writer.value( "MEDIAN" , median );
 
 	      if ( ! minimal )
 		{
@@ -6352,8 +6510,7 @@ bool edf_t::basic_stats( param_t & param )
 		{
 		  const int e = timeline.display_epoch( epoch ) - 1;
 		  qd.add( writer.faclvl_notime() , "MEAN" , e  , mean );
-		  if ( calc_median )
-		    qd.add( writer.faclvl_notime() , "MEDIAN" , e  , median );
+		  qd.add( writer.faclvl_notime() , "MEDIAN" , e  , median );
 		  if ( ! minimal )
 		    {
 		      qd.add( writer.faclvl_notime() , "SD" , e  , sd );
@@ -6369,8 +6526,7 @@ bool edf_t::basic_stats( param_t & param )
 	      
 	      e_mean.push_back( mean );
 
-	      if ( calc_median ) 
-		e_median.push_back( median );
+	      e_median.push_back( median );
 
 	      if ( ! minimal )
 		{
@@ -6408,49 +6564,24 @@ bool edf_t::basic_stats( param_t & param )
       
       interval_t interval = timeline.wholetrace();
       
-      slice_t slice( *this , signals(s) , interval );
-	  
-      const std::vector<double> * d = slice.pdata();
-      
-      const int n = d->size();
+      std::vector<double> scratch;
+      size_t n = 0;
+      const double * d = sample_view( signals(s), interval, scratch, n );
+      if ( ! n ) continue;
 
-      if ( n == 0 ) { continue; } 
- 
-      double mean = MiscMath::mean( *d );
-      //double median = calc_median ? MiscMath::median( *d ) : 0 ;
+      const sample_stats_t stats( d, n, minimal );
+      writer.value( "MEAN" , stats.mean );
 
-      writer.value( "MEAN" , mean );
-      
       if ( ! minimal )
-	{
-	  double rms  = MiscMath::rms( *d );
-	  double sd = MiscMath::sdev( *d );
-	  double skew = MiscMath::skewness( *d , mean , sd );
-	  double kurt = MiscMath::kurtosis( *d , mean ) + kurt_adj ;
-	  double min = (*d)[0];
-	  double max = (*d)[0];
+        {
+          const double rms = stats.rms;
+          const double sd = stats.sd;
+          const double skew = stats.skew;
+          const double kurt = stats.kurt + kurt_adj;
+          const double min = stats.min;
+          const double max = stats.max;
+          const auto pct = sample_percentiles( d, n, run_pcts, false );
 
-      
-	  for (int i = 0 ; i < n ; i++ )
-	    {
-	      if ( (*d)[i] < min ) min = (*d)[i];
-	      if ( (*d)[i] > max ) max = (*d)[i];
-	    }
-
-
-	  std::map<int,double> pct;
-	  if ( run_pcts )
-	    {	      
-	      pct[ 1 ]  = MiscMath::percentile( *d , 0.01 );
-	      pct[ 2 ]  = MiscMath::percentile( *d , 0.02 );
-	      pct[ 5 ]  = MiscMath::percentile( *d , 0.05 );
-	      pct[ 95 ] = MiscMath::percentile( *d , 0.95 );
-	      pct[ 98 ] = MiscMath::percentile( *d , 0.98 );
-	      pct[ 99 ] = MiscMath::percentile( *d , 0.99 );
-	      for (int pp=0;pp<9;pp++)
-		pct[ 10 + pp * 10 ] = MiscMath::percentile( *d , 0.1 + pp*0.1 );
-	    }
-	  
 	  //
 	  // Output
 	  //
@@ -6460,7 +6591,6 @@ bool edf_t::basic_stats( param_t & param )
 	  writer.value( "SKEW" , skew );
 	  writer.value( "KURT" , kurt );
 	  
-	  //if ( calc_median ) writer.value( "MEDIAN" , median );
 	  
 	  writer.value( "RMS"  , rms  );
 	  writer.value( "SD"  , sd  );
@@ -6487,10 +6617,9 @@ bool edf_t::basic_stats( param_t & param )
 
 	  // means
 	  double med_mean  = median_destroy( &e_mean[0] , ne );
-	  double med_median  = calc_median ? median_destroy( &e_median[0] , ne ) : 0 ;  
+	  double med_median = median_destroy( &e_median[0] , ne );
 	  writer.value( "MEAN_MD" , med_mean );
-	  if ( calc_median )
-	    writer.value( "MEDIAN_MD" , med_median );
+	  writer.value( "MEDIAN_MD" , med_median );
 
 	  writer.value( "NE" , timeline.num_total_epochs() );	  
 	  writer.value( "NE1" , ne );
@@ -6519,8 +6648,8 @@ bool edf_t::basic_stats( param_t & param )
 	{
 	  
 	  std::map<double,int> counts;
-	  for (int i = 0 ; i < n ; i++ )
-	    counts[ (*d)[i] ]++;
+	  for (size_t i = 0 ; i < n ; i++ )
+	    counts[ d[i] ]++;
 	  
 	  writer.value( "OBS_ENCODING" , (int)counts.size() );
 	  
@@ -6986,6 +7115,16 @@ void edf_t::update_edf_pointers( edf_t * p )
 
 void edf_t::preread( param_t & param )
 {
+  if ( dense_samples )
+    {
+      const signal_list_t signals = header.signal_list( param.requires( "sig" ) );
+      std::vector<int> selected;
+      for ( int s = 0; s < signals.size(); ++s )
+        if ( header.is_data_channel( signals(s) ) ) selected.push_back( signals(s) );
+      dense_samples->pack( selected );
+      return;
+    }
+
   logger << "  preloading all records...\n";
   read_records( 0 , header.nr_all - 1 );
 }

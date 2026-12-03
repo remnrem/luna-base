@@ -1,0 +1,29 @@
+# Local/CI native dependency builds and staged release archives.
+/.ci-deps/
+
+# SDK downloaded for local builds.
+/duckdb-sdk/
+/.duckdb-downloads/
+
+# Build outputs.
+*.o
+*.d
+/luna
+/luna-static
+/destrat
+/destrat-sqlite
+/destrat-duckdb
+/behead
+/fixrows
+/regional
+/tocol
+/cgi-mapper
+/dmerge
+/simassoc
+/libluna.a
+/libluna.dylib
+/libluna.so
+/tests/native-result-io-test
+lgbm/.link-mode-*
+online/.lsl-mode-*
+__pycache__/

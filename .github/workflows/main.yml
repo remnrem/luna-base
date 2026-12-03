@@ -2,10 +2,10 @@ name: lunabase CI
 
 on:
   push:
-    branches: master
+    branches: [master, luna-1.9-dev]
     tags: v*
   pull_request:
-    branches: master
+    branches: [master, luna-1.9-dev]
     tags: v*
   workflow_dispatch:
     inputs:
@@ -24,7 +24,11 @@ on:
         type: string
 
 env:
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: '1'
   FFTW_VERSION: 3.3.10
+  # SHA-256 of fftw-3.3.10.tar.gz (matches the MD5 published by fftw.org).
+  FFTW_SHA256: 56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467
   LIGHTGBM_REF: v4.6.0
   ORT_REF: v1.29.0
   NATIVE_DEPS_MODE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.native_deps_mode || 'luna' }}
@@ -75,23 +79,33 @@ jobs:
       - uses: actions/checkout@v5
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: zip mingw-w64-x86_64-cmake git mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-toolchain mingw-w64-x86_64-zlib mingw-w64-x86_64-fftw
+          install: zip mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-python git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-fftw
       - name: Verify Windows toolchain
+        id: windows-toolchain
         run: |
-          /mingw64/bin/cmake.exe --version
-          /mingw64/bin/mingw32-make.exe --version
-          /mingw64/bin/gcc.exe --version
-          /mingw64/bin/g++.exe --version
+          test "$MSYSTEM" = UCRT64
+          test "$MINGW_PREFIX" = /ucrt64
+          ${MINGW_PREFIX}/bin/cmake.exe --version
+          ${MINGW_PREFIX}/bin/mingw32-make.exe --version
+          ${MINGW_PREFIX}/bin/gcc.exe --version
+          ${MINGW_PREFIX}/bin/g++.exe --version
+          python3 - <<'PYTHON'
+          import hashlib, os, shutil, subprocess
+          identity = os.environ['MSYSTEM'].encode() + os.environ['MINGW_PREFIX'].encode()
+          identity += shutil.which('g++').encode()
+          identity += subprocess.check_output(['g++', '--version'])
+          identity += subprocess.check_output(['g++', '-dumpmachine'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('key=' + hashlib.sha256(identity).hexdigest()[:20] + '\n')
+          PYTHON
       - name: Cache native deps
         id: cache-native
         uses: actions/cache@v5
         with:
-          path: |
-            ~/LightGBM
-            ~/native-deps/windows-fftw
-          key: native-deps-${{ runner.os }}-${{ runner.arch }}-mingw-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}
+          path: .ci-deps/windows-native
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-ucrt64-v1-${{ steps.windows-toolchain.outputs.key }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}
       - name: Native deps cache status
         run: |
           echo "NATIVE_DEPS_MODE=${NATIVE_DEPS_MODE}"
@@ -99,40 +113,54 @@ jobs:
       - name: Prepare FFTW bundle
         if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ${HOME}/native-deps/windows-fftw/include
-          mkdir -p ${HOME}/native-deps/windows-fftw/lib
-          mkdir -p ${HOME}/native-deps/windows-fftw/bin
-          cp /mingw64/include/fftw3.h ${HOME}/native-deps/windows-fftw/include/
-          cp /mingw64/lib/libfftw3.dll.a ${HOME}/native-deps/windows-fftw/lib/libfftw3.a
-          cp /mingw64/bin/libfftw3-3.dll ${HOME}/native-deps/windows-fftw/bin/
+          mkdir -p .ci-deps/windows-native/fftw/include
+          mkdir -p .ci-deps/windows-native/fftw/lib
+          mkdir -p .ci-deps/windows-native/fftw/bin
+          cp ${MINGW_PREFIX}/include/fftw3.h .ci-deps/windows-native/fftw/include/
+          cp ${MINGW_PREFIX}/lib/libfftw3.dll.a .ci-deps/windows-native/fftw/lib/libfftw3.a
+          cp ${MINGW_PREFIX}/bin/libfftw3-3.dll .ci-deps/windows-native/fftw/bin/
       - name: Build LightGBM
         if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
         run: |
-          cd ${HOME}
+          mkdir -p .ci-deps/windows-native
+          cd .ci-deps/windows-native
           rm -rf LightGBM
           git clone --recursive --branch ${LIGHTGBM_REF} --depth 1 https://github.com/microsoft/LightGBM
           cd LightGBM
           mkdir build
           cd build
-          /mingw64/bin/cmake.exe -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release ..
+          ${MINGW_PREFIX}/bin/cmake.exe -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release ..
           mingw32-make.exe -j4
-      - uses: actions/checkout@v5
+      - name: Build pinned DuckDB
+        id: duckdb
+        uses: ./.github/actions/duckdb
+        with:
+          shell: msys2 {0}
+          rebuild: ${{ env.NATIVE_DEPS_MODE == 'all' }}
       - run: |
-          mingw32-make.exe -j${NUMBER_OF_PROCESSORS:-4} ARCH=WINDOWS LGBM=1 LGBM_PATH=${HOME}/LightGBM FFTW=${HOME}/native-deps/windows-fftw
-          if [[ "${{ needs.release-meta.outputs.enabled }}" == "true" ]]; then
-            v="${{ needs.release-meta.outputs.version }}"
-            mkdir luna-${v}
-            cp *.exe ${HOME}/native-deps/windows-fftw/bin/libfftw3-3.dll ${HOME}/LightGBM/lib_lightgbm.dll /mingw64/bin/libgcc_s_seh-1.dll /mingw64/bin/libgomp-1.dll /mingw64/bin/libwinpthread-1.dll luna-${v}/
-            zip -r win-luna.zip luna-${v}
-          fi
+          mingw32-make.exe -j${NUMBER_OF_PROCESSORS:-4} ARCH=WINDOWS DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb LGBM=1 LGBM_PATH=.ci-deps/windows-native/LightGBM FFTW=.ci-deps/windows-native/fftw
+          cp ".ci-deps/windows-native/fftw/bin/libfftw3-3.dll" .
+          cp ".ci-deps/windows-native/LightGBM/lib_lightgbm.dll" .
+          python3 scripts/ci/check_duckdb.py
+          v="${{ needs.release-meta.outputs.version }}"
+          v="${v:-dev}"
+          mkdir luna-${v}
+          cp luna.exe destrat.exe destrat-sqlite.exe behead.exe .ci-deps/windows-native/fftw/bin/libfftw3-3.dll .ci-deps/windows-native/LightGBM/lib_lightgbm.dll ${MINGW_PREFIX}/bin/libgcc_s_seh-1.dll ${MINGW_PREFIX}/bin/libstdc++-6.dll ${MINGW_PREFIX}/bin/libgomp-1.dll ${MINGW_PREFIX}/bin/libwinpthread-1.dll luna-${v}/
+          cp .ci-deps/duckdb/DUCKDB-LICENSE .ci-deps/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt .ci-deps/duckdb/manifest.json luna-${v}/
+          zip -r win-luna.zip luna-${v}
+          python3 scripts/ci/check_duckdb.py --archive win-luna.zip
       - uses: actions/upload-artifact@v6
-        if: needs.release-meta.outputs.enabled == 'true'
         with:
           name: win-luna.zip
           path: ./win-luna.zip
   macos-build:
     needs: release-meta
     runs-on: macos-15-intel
+    env:
+      # Oldest macOS the Intel binaries run on (matches the lunapi wheels).
+      # clang, FFTW's configure, CMake (LightGBM) and build_duckdb.py all
+      # read it, so every component is built for this minimum.
+      MACOSX_DEPLOYMENT_TARGET: "10.15"
     steps:
       - uses: actions/checkout@v5
       - name: Cache native deps
@@ -143,7 +171,7 @@ jobs:
             ~/LightGBM
             ~/fftw-${{ env.FFTW_VERSION }}
             ~/onnxruntime/dist/cpu-shared
-          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-omp-on
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-static-omp-off-v2-macos${{ env.MACOSX_DEPLOYMENT_TARGET }}
       - name: Native deps cache status
         run: |
           echo "NATIVE_DEPS_MODE=${NATIVE_DEPS_MODE}"
@@ -152,9 +180,6 @@ jobs:
         if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
         run: |
           command -v cmake >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
-      - name: Ensure LightGBM OpenMP runtime
-        run: |
-          brew list --versions libomp >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install libomp
       - name: Install LightGBM
         if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
         run: |
@@ -163,7 +188,7 @@ jobs:
           git clone --recursive --branch ${LIGHTGBM_REF} --depth 1 https://github.com/microsoft/LightGBM 
           cd LightGBM
           mkdir -p build && cd build
-          cmake -DCMAKE_BUILD_TYPE=Release ..
+          cmake -DBUILD_STATIC_LIB=ON -DUSE_OPENMP=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release ..
           make -j4
       - name: Install fftw
         if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
@@ -171,10 +196,11 @@ jobs:
           cd $HOME
           rm -rf fftw-${FFTW_VERSION}
           rm -rf fftw-${FFTW_VERSION}.tar.gz
-          curl -L -o fftw-${FFTW_VERSION}.tar.gz http://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          curl --fail --location --retry 3 -o fftw-${FFTW_VERSION}.tar.gz https://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          echo "${FFTW_SHA256}  fftw-${FFTW_VERSION}.tar.gz" | shasum -a 256 -c -
           tar -xzvf fftw-${FFTW_VERSION}.tar.gz
           cd fftw-${FFTW_VERSION}
-          ./configure --prefix=${HOME}/fftw-${FFTW_VERSION}/
+          ./configure --disable-shared --enable-static --with-pic --prefix=${HOME}/fftw-${FFTW_VERSION}/
           make -j$(sysctl -n hw.ncpu)
           make install
           cd ${GITHUB_WORKSPACE}
@@ -183,22 +209,33 @@ jobs:
       # - name: Build ONNX Runtime
       #   if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
       #   run: ...
+      - name: Build pinned DuckDB
+        id: duckdb
+        uses: ./.github/actions/duckdb
+        with:
+          rebuild: ${{ env.NATIVE_DEPS_MODE == 'all' }}
       - name: Make
         run: |
-          [[ -e ${HOME}/LightGBM/lib_lightgbm.so ]] && cp ${HOME}/LightGBM/lib_lightgbm.so .
-          [[ -e ${HOME}/LightGBM/lib_lightgbm.dylib ]] && cp ${HOME}/LightGBM/lib_lightgbm.dylib .
-          make -j$(sysctl -n hw.ncpu) ARCH=MAC FFTW=${HOME}/fftw-${FFTW_VERSION} LGBM=1 LGBM_PATH=${HOME}/LightGBM ORT=0
-          if [[ "${{ needs.release-meta.outputs.enabled }}" == "true" ]]; then
-            v="${{ needs.release-meta.outputs.version }}"
-            mkdir luna-${v}
-            cp luna destrat behead luna-${v}/
-            cd luna-${v}/
-            otool -l ./luna
-            cd ..
-            tar cvzf mac-luna.tar.gz luna-${v}/
-          fi
+          set -o pipefail
+          make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb FFTW=${HOME}/fftw-${FFTW_VERSION} LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM ORT=0 2>&1 | tee build.log
+          python3 scripts/ci/check_macos_minos.py luna destrat destrat-sqlite behead --log build.log
+          ./luna __LUNA_TESTS__ lgbm verbose
+          python3 scripts/ci/check_duckdb.py --static-lightgbm
+          v="${{ needs.release-meta.outputs.version }}"
+          v="${v:-dev}"
+          mkdir luna-${v}
+          cp luna destrat destrat-sqlite behead luna-${v}/
+          python3 scripts/ci/test_bundle_macos.py
+          python3 scripts/ci/bundle_macos.py "luna-${v}" --search-dir "${HOME}/LightGBM" --search-dir "${HOME}/LightGBM/lib"
+          cp "${HOME}/LightGBM/LICENSE" "luna-${v}/LIGHTGBM-LICENSE"
+          cp "${HOME}/fftw-${FFTW_VERSION}/COPYING" "luna-${v}/FFTW-LICENSE"
+          cd luna-${v}/
+          otool -l ./luna
+          cd ..
+          cp .ci-deps/duckdb/DUCKDB-LICENSE .ci-deps/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt .ci-deps/duckdb/manifest.json luna-${v}/
+          tar cvzf mac-luna.tar.gz luna-${v}/
+          python3 scripts/ci/check_duckdb.py --static-lightgbm --archive mac-luna.tar.gz
       - uses: actions/upload-artifact@v6
-        if: needs.release-meta.outputs.enabled == 'true'
         with:
           name: mac-luna.tar.gz
           path: mac-luna.tar.gz
@@ -206,6 +243,9 @@ jobs:
   macos-arm64-build:
       needs: release-meta
       runs-on: macos-15
+      env:
+        # Oldest macOS the Apple Silicon binaries run on (as the lunapi wheels).
+        MACOSX_DEPLOYMENT_TARGET: "11.0"
       steps:
       - uses: actions/checkout@v5
       - name: Cache native deps
@@ -216,7 +256,7 @@ jobs:
             ~/LightGBM
             ~/fftw-${{ env.FFTW_VERSION }}
             ~/onnxruntime/dist/cpu-shared
-          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-omp-off
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-ort-${{ env.ORT_REF }}-static-omp-off-v2-macos${{ env.MACOSX_DEPLOYMENT_TARGET }}
       - name: Native deps cache status
         run: |
           echo "NATIVE_DEPS_MODE=${NATIVE_DEPS_MODE}"
@@ -235,7 +275,7 @@ jobs:
           git clone --recursive --branch ${LIGHTGBM_REF} --depth 1 https://github.com/microsoft/LightGBM
           cd LightGBM
           mkdir -p build && cd build
-          cmake -DUSE_OPENMP=OFF -DBUILD_STATIC_LIB=ON -DCMAKE_BUILD_TYPE=Release ..
+          cmake -DBUILD_STATIC_LIB=ON -DUSE_OPENMP=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release ..
           make -j4
           
       - name: Build FFTW
@@ -244,76 +284,88 @@ jobs:
           cd ${HOME}
           rm -rf fftw-${FFTW_VERSION}
           rm -rf fftw-${FFTW_VERSION}.tar.gz
-          curl -L -o fftw-${FFTW_VERSION}.tar.gz http://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          curl --fail --location --retry 3 -o fftw-${FFTW_VERSION}.tar.gz https://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
+          echo "${FFTW_SHA256}  fftw-${FFTW_VERSION}.tar.gz" | shasum -a 256 -c -
           tar -xzvf fftw-${FFTW_VERSION}.tar.gz
           cd fftw-${FFTW_VERSION}
-          ./configure --prefix=$HOME/fftw-${FFTW_VERSION} CFLAGS="-arch arm64"
+          ./configure --disable-shared --enable-static --with-pic --prefix=$HOME/fftw-${FFTW_VERSION} CFLAGS="-arch arm64"
           make -j$(sysctl -n hw.ncpu)
           make install
       # ONNX Runtime source build is paused on macOS; see the Intel job above.
     
+      - name: Build pinned DuckDB
+        id: duckdb
+        uses: ./.github/actions/duckdb
+        with:
+          rebuild: ${{ env.NATIVE_DEPS_MODE == 'all' }}
       - name: Final Build
         run: |
-          make -j$(sysctl -n hw.ncpu) ARCH=MAC LGBM=1 LGBM_PATH=${HOME}/LightGBM/ FFTW=$HOME/fftw-${FFTW_VERSION} ORT=0
-          if [[ "${{ needs.release-meta.outputs.enabled }}" == "true" ]]; then
-            v="${{ needs.release-meta.outputs.version }}"
-            mkdir luna-${v}
-            cp luna destrat behead luna-${v}/
-            cd luna-${v}/
-            otool -L ./luna
-            cd ..
-            tar cvzf macos-arm64-luna.tar.gz luna-${v}/
-          fi
+          set -o pipefail
+          make -j$(sysctl -n hw.ncpu) ARCH=MAC DUCKDB=1 DUCKDB_PATH=.ci-deps/duckdb LGBM=1 LGBM_LINK=static LGBM_PATH=${HOME}/LightGBM/ FFTW=$HOME/fftw-${FFTW_VERSION} ORT=0 2>&1 | tee build.log
+          python3 scripts/ci/check_macos_minos.py luna destrat destrat-sqlite behead --log build.log
+          ./luna __LUNA_TESTS__ lgbm verbose
+          python3 scripts/ci/check_duckdb.py --static-lightgbm
+          v="${{ needs.release-meta.outputs.version }}"
+          v="${v:-dev}"
+          mkdir luna-${v}
+          cp luna destrat destrat-sqlite behead luna-${v}/
+          python3 scripts/ci/test_bundle_macos.py
+          python3 scripts/ci/bundle_macos.py "luna-${v}" --search-dir "${HOME}/LightGBM" --search-dir "${HOME}/LightGBM/lib"
+          cp "${HOME}/LightGBM/LICENSE" "luna-${v}/LIGHTGBM-LICENSE"
+          cp "${HOME}/fftw-${FFTW_VERSION}/COPYING" "luna-${v}/FFTW-LICENSE"
+          cd luna-${v}/
+          otool -L ./luna
+          cd ..
+          cp .ci-deps/duckdb/DUCKDB-LICENSE .ci-deps/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt .ci-deps/duckdb/manifest.json luna-${v}/
+          tar cvzf macos-arm64-luna.tar.gz luna-${v}/
+          python3 scripts/ci/check_duckdb.py --static-lightgbm --archive macos-arm64-luna.tar.gz
     
       - uses: actions/upload-artifact@v6
-        if: needs.release-meta.outputs.enabled == 'true'
         with:
           name: macos-arm64-luna.tar.gz
           path: macos-arm64-luna.tar.gz
           
   linux-build:
+    needs: release-meta
     runs-on: ubuntu-latest
+    env:
+      LINUX_BUILD_IMAGE: quay.io/pypa/manylinux_2_28_x86_64:latest
     steps:
       - uses: actions/checkout@v5
-      - name: Cache native deps
+      # Keep Node-based actions on the host; compile and test only in the old-glibc container.
+      - name: Resolve Linux build image
+        id: linux-image
+        run: |
+          docker pull "$LINUX_BUILD_IMAGE"
+          image=$(docker image inspect --format '{{index .RepoDigests 0}}' "$LINUX_BUILD_IMAGE")
+          identity=$(docker image inspect --format '{{.Id}}' "$LINUX_BUILD_IMAGE")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "key=${identity#sha256:}" >> "$GITHUB_OUTPUT"
+      - name: Cache baseline-compatible native dependencies
         id: cache-native
         uses: actions/cache@v5
         with:
-          path: |
-            ~/LightGBM
-            ~/fftw-${{ env.FFTW_VERSION }}
-          key: native-deps-${{ runner.os }}-${{ runner.arch }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}
-      - name: Native deps cache status
+          path: .ci-deps/linux-manylinux228
+          key: linux-manylinux228-v1-${{ runner.arch }}-${{ steps.linux-image.outputs.key }}-fftw-${{ env.FFTW_VERSION }}-lgbm-${{ env.LIGHTGBM_REF }}-${{ hashFiles('scripts/ci/build_linux_portable.sh', 'scripts/ci/build_duckdb.py') }}
+      - name: Build and test portable Linux binaries
+        env:
+          LINUX_BUILD_IMAGE: ${{ steps.linux-image.outputs.image }}
+          LUNA_PACKAGE_VERSION: ${{ needs.release-meta.outputs.version || 'dev' }}
         run: |
-          echo "NATIVE_DEPS_MODE=${NATIVE_DEPS_MODE}"
-          echo "cache-hit=${{ steps.cache-native.outputs.cache-hit }}"
-      - name: Install fftw
-        if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
-        run: |
-          cd ${HOME}
-          rm -rf fftw-${FFTW_VERSION}
-          rm -rf fftw-${FFTW_VERSION}.tar.gz
-          wget http://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz
-          tar -xzvf fftw-${FFTW_VERSION}.tar.gz
-          cd fftw-${FFTW_VERSION}
-          ./configure --enable-shared --prefix=${HOME}/fftw-${FFTW_VERSION}/
-          make -j$(nproc)
-          make install
-      - name: Install LightGBM
-        if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
-        run: |
-          cd ${HOME}
-          rm -rf LightGBM
-          git clone --recursive --branch ${LIGHTGBM_REF} --depth 1 https://github.com/microsoft/LightGBM
-          cd LightGBM
-          mkdir build
-          cd build
-          cmake -DCMAKE_BUILD_TYPE=Release ..
-          make -j$(nproc)
-          cd ${GITHUB_WORKSPACE}
-      - name: make
-        run: |
-          make -j$(nproc) FFTW=${HOME}/fftw-${FFTW_VERSION} LGBM=1 LGBM_PATH=${HOME}/LightGBM
+          echo "Native deps cache hit: ${{ steps.cache-native.outputs.cache-hit }}"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
+            --env HOME=/tmp/luna-build-home --env CCACHE_DISABLE=1 \
+            --env FFTW_VERSION --env FFTW_SHA256 --env LIGHTGBM_REF --env NATIVE_DEPS_MODE \
+            --env PYTHONIOENCODING --env PYTHONUTF8 \
+            --env LINUX_BUILD_IMAGE --env LUNA_PACKAGE_VERSION \
+            "$LINUX_BUILD_IMAGE" bash scripts/ci/build_linux_portable.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-luna.tar.gz
+          path: linux-luna.tar.gz
+          archive: false
+          if-no-files-found: error
   release:
     runs-on: ubuntu-latest
     needs: [release-meta, linux-build, macos-build, windows-build, macos-arm64-build]
@@ -327,6 +379,7 @@ jobs:
       - run: |
           echo ${{steps.download.outputs.download-path}}
           cd ${{steps.download.outputs.download-path}}
+          mv linux-luna.tar.gz/linux-luna.tar.gz linux_luna.tar.gz
           mv mac-luna.tar.gz/mac-luna.tar.gz mac_luna.tar.gz
           mv win-luna.zip/win-luna.zip win_luna.zip
           mv macos-arm64-luna.tar.gz/macos-arm64-luna.tar.gz macos_arm64_luna.tar.gz
@@ -338,7 +391,7 @@ jobs:
           tag: ${{ needs.release-meta.outputs.tag }}
           commit: ${{ github.sha }}
           name: ${{ needs.release-meta.outputs.title }}
-          artifacts: "mac_luna.tar.gz,macos_arm64_luna.tar.gz,win_luna.zip"
+          artifacts: "linux_luna.tar.gz,mac_luna.tar.gz,macos_arm64_luna.tar.gz,win_luna.zip"
           token: ${{ secrets.GITHUB_TOKEN }}
           draft: "false"
           prerelease: "false"

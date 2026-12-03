@@ -20,6 +20,7 @@
 //    --------------------------------------------------------------------
 
 #include "fir.h"
+#include "dsp/filter-signal.h"
 
 #include "helper/helper.h"
 #include "helper/logger.h"
@@ -725,7 +726,8 @@ std::vector<double> dsptools::apply_fir( const std::vector<double> & x ,
 void dsptools::apply_fir( edf_t & edf , param_t & param )
 {
 
-  const bool silent = param.has( "silent" ) ;
+  const bool silent = param.has( "silent" );
+  const bool timing = param.has( "timing" );
   
   //
   // reading filter coefficients from an external file?
@@ -877,7 +879,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
 
       if ( ngaus )
 	{
-	  apply_ngaus( edf, signals(s) , ngaus_f, ngaus_fwhm );
+	  apply_ngaus( edf, signals(s) , ngaus_f, ngaus_fwhm , timing );
 	  continue;
 	}
       
@@ -905,7 +907,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
 		 ripple, tw ,
 		 af1 , af2 ,
 		 order , window , 
-		 use_fft , fir_file );
+		 use_fft , fir_file , timing );
       
     }
 
@@ -914,69 +916,25 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
 }
 
 
-void dsptools::apply_ngaus( edf_t & edf , int s , const double ngaus_f , const double ngaus_fwhm )
+void dsptools::apply_ngaus( edf_t & edf , int s , const double ngaus_f ,
+                            const double ngaus_fwhm , bool timing )
 {
-
-  
-  interval_t interval = edf.timeline.wholetrace();
-
-  //  std::cout <<" int " << interval.start << " " << interval.stop << "\n";
-    
-  slice_t slice( edf , s , interval );
-
-  //  std::cout << " got a slice\n";
-  
-  const std::vector<double> * d = slice.pdata();
-  
-  int fs = edf.header.sampling_freq( s );
-
-  //  std::cout << " F1\n";
-  std::vector<double> filtered = narrow_gaussian_t::filter( *d , fs, ngaus_f , ngaus_fwhm ) ;
-  //  std::cout << " F2\n";  
-  edf.update_signal( s , &filtered );
-  //  std::cout << " F3\n";    
+  filter_signal( edf , s , timing , [&]( const std::vector<double> & data ) {
+    const int fs = edf.header.sampling_freq( s );
+    return narrow_gaussian_t::filter( data , fs , ngaus_f , ngaus_fwhm );
+  } );
 }
 
-
 void dsptools::apply_fir( edf_t & edf , int s , fir_t::filterType ftype ,
-			  int mode ,
-			  const std::vector<double> & ripple , const std::vector<double> & tw ,
-			  double f1, double f2 ,
-			  int order , fir_t::windowType window , 
-			  const bool use_fft , const std::string & fir_file )
+                         int mode , const std::vector<double> & ripple , const std::vector<double> & tw ,
+                         double f1 , double f2 , int order , fir_t::windowType window ,
+                         const bool use_fft , const std::string & fir_file , bool timing )
 {
-      
-  
-  interval_t interval = edf.timeline.wholetrace();
-  
-  //
-  // Pull entire signals out
-  //
-  
-  slice_t slice( edf , s , interval );
-  
-  const std::vector<double> * d = slice.pdata();
-      
-  int fs = edf.header.sampling_freq( s );
-      
-  //
-  // Design/apply FIR
-  // 
-  
-  std::vector<double> filtered = apply_fir( *d , fs , ftype ,
-					    mode , 
-					    ripple, tw ,
-					    f1 , f2 ,
-					    order , window , 
-					    use_fft ,
-					    fir_file );  
-    
-  //
-  // Place back
-  //
-  
-  edf.update_signal( s , &filtered );
-  
+  filter_signal( edf , s , timing , [&]( const std::vector<double> & data ) {
+    const int fs = edf.header.sampling_freq( s );
+    return apply_fir( data , fs , ftype , mode , ripple , tw , f1 , f2 ,
+                      order , window , use_fft , fir_file );
+  } );
 }
 
 

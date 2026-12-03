@@ -40,6 +40,8 @@ sedf_t::sedf_t( edf_t & edf , param_t & param )
   // strip existing extension
   if ( Helper::file_extension( filename, "edf" ) )
     filename = filename.substr(0 , filename.size() - 4 );
+  else if ( edf_t::has_lsf() && Helper::file_extension( filename, "lsf" ) )
+    filename = filename.substr(0 , filename.size() - 4 );
   else if ( Helper::file_extension( filename, "edfz" ) )       
     filename = filename.substr(0 , filename.size() - 5 );
 

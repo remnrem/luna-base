@@ -73,6 +73,32 @@ Runtime reports the linked runtime's version. Build support does not establish
 that the model files required by a workflow are installed: obtain those files
 and configure their paths separately. `luna -v` does not check model availability.
 
+## Building from source
+
+```bash
+python3 scripts/download_duckdb.py     # optional: pinned DuckDB SDK into ./duckdb-sdk
+make -j8                               # macOS with Homebrew FFTW: make -j8 FFTW=/opt/homebrew
+make install                           # to /usr/local/bin; or make install PREFIX=$HOME/.local
+```
+
+Add `LGBM=1 LGBM_PATH=...` to `make` for LightGBM support (e.g. POPS). The
+platform (`ARCH=LINUX`, `MAC` or `WINDOWS`) is detected; pass `ARCH=...` to override.
+
+**DuckDB.** If `./duckdb-sdk` exists, `make` builds with DuckDB automatically:
+Luna can write typed result databases (`-d results.duckdb`), `destrat` reads
+both DuckDB and SQLite result files, and the original SQLite-only reader is
+also built as `destrat-sqlite`. Without an SDK, Luna builds without DuckDB
+output and `destrat` is the original SQLite-only reader. `destrat -v` reports
+which one you have. To use an SDK elsewhere, pass `DUCKDB=1 DUCKDB_PATH=/path`.
+
+The SDK installer needs Python 3 and a C/C++ compiler. On x86-64 it uses
+Git, CMake and Make to build the pinned DuckDB source with baseline CPU
+flags. On ARM64 it uses curl to fetch the SHA-256-pinned upstream archives.
+Both paths check that the SDK links and runs before installing it.
+On compatible x86-64 machines, `--upstream-prebuilt` downloads the pinned
+upstream archive. The Linux x86-64 archive requires x86-64-v3.
+See [duckdb/README.md](duckdb/README.md) for details.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, feature requests, and pull request guidance specific to this C++ codebase.

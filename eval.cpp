@@ -34,6 +34,7 @@
 
 // defined in timeline/ralign.cpp
 void proc_review_alignment( edf_t & edf , param_t & param );
+void proc_write_lsf( edf_t & edf , param_t & param );
 
 extern logger_t logger;
 
@@ -792,8 +793,16 @@ bool cmd_t::read( const std::string * str , bool silent )
 // Evaluate commands
 //
 
+namespace {
+bool use_dense_sample_store = false;
+bool quantize_dense_updates = false;
+}
+
 bool cmd_t::eval( edf_t & edf ) 
 {
+  if ( use_dense_sample_store )
+    edf.enable_dense_sample_store( quantize_dense_updates );
+
   
   //
   // Conditional evaluation
@@ -860,6 +869,13 @@ bool cmd_t::eval( edf_t & edf )
 	}
 
 
+      if ( edf.uses_dense_sample_store() &&
+           ! ( is( c, "READ" ) || is( c, "STATS" ) || is( c, "PSD" ) || is( c, "EPOCH" ) ||
+               is( c, "MASK" ) || is( c, "RE" ) || is( c, "RESTRUCTURE" ) ||
+               is( c, "COPY" ) || is( c, "SIGNALS" ) || is( c, "REVERSE" ) ||
+               is( c, "FLIP" ) || is( c, "FILTER" ) ) )
+        Helper::halt( "sample-store=dense does not support command " + cmd(c) );
+
       //
       // Is the current mask empty? if so, skip unless this is a THAW
       //
@@ -912,6 +928,7 @@ bool cmd_t::eval( edf_t & edf )
       bool fnd = false;
       
       if ( (!fnd) && is( c, "WRITE" ) )        { fnd = true; proc_write( edf, param(c) ); }
+      if ( (!fnd) && edf_t::has_lsf() && is( c, "WRITE-LSF" ) )    { fnd = true; proc_write_lsf( edf, param(c) ); }
       if ( (!fnd) && is( c, "EDF-" ) )         { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "EDF-MINUS" ) )    { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "SET-TIMESTAMPS")) { fnd = true; proc_set_timestamps( edf , param(c) ); }
@@ -990,7 +1007,7 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "ORDER" ) )        { fnd = true; proc_order_signals( edf , param(c) ); }
       if ( (!fnd) && is( c, "REQUIRES" ) )     { fnd = true; proc_requires( edf , param(c) ); } 
       if ( (!fnd) && is( c, "CONTAINS" ) )     { fnd = true; proc_has_signals( edf , param(c) ); }
-      if ( (!fnd) && ( is( c, "RMS" ) || is( c, "SIGSTATS" ) ) ) { fnd = true; proc_rms( edf, param(c) ); }
+      if ( (!fnd) && is( c, "SIGSTATS" ) )    { fnd = true; proc_rms( edf, param(c) ); }
       if ( (!fnd) && is( c, "MSE" ) )          { fnd = true; proc_mse( edf, param(c) ); }
       if ( (!fnd) && is( c, "LZW" ) )          { fnd = true; proc_lzw( edf, param(c) ); }
       if ( (!fnd) && is( c, "ZR" ) )           { fnd = true; proc_zratio( edf , param(c) ); }
@@ -1347,7 +1364,8 @@ void proc_report( edf_t & edf , param_t & param )
 		 << " for " << cmd << ( fac != "" ? ": " + fac : "" ) << "\n";
 	  
 	  globals::cmddefs().ensure_table( cmd , fac );
-	  globals::cmddefs().add_var( cmd , fac , vars[v] , "." );
+	  // keep any existing logical type (VT_UNDEFINED if not previously defined)
+	  globals::cmddefs().add_var( cmd , fac , vars[v] , "." , globals::cmddefs().fetch_type_var( cmd , fac , vars[v] ) );
 	}
       return;
     }
@@ -1456,7 +1474,7 @@ void proc_stats( edf_t & edf , param_t & param )
   edf.basic_stats( param );
 }
 
-// RMS/SIGSTATS : calculate root-mean square for signals 
+// SIGSTATS : calculate root-mean square for signals 
 void proc_rms( edf_t & edf , param_t & param )
 {    
   rms_per_epoch( edf , param );
@@ -3378,11 +3396,23 @@ void proc_force_edf( edf_t & edf , param_t & param )
 void proc_write( edf_t & edf , param_t & param )
 {
   
-  // write a self-contained .edfz
-  const bool edfz = param.yesno( "edfz" );
+  // edfz is either a legacy boolean flag or an explicit EDFZ output root.
+  const std::string edfz_arg = param.has("edfz") && !param.empty("edfz")
+    ? param.value("edfz") : "";
+  const std::set<std::string> boolean_values = { "", "0", "1", "T", "F", "TRUE", "FALSE", "Y", "N", "YES", "NO" };
+  const bool named_edfz = param.has("edfz") && !param.empty("edfz")
+    && boolean_values.find(Helper::toupper(edfz_arg)) == boolean_values.end();
+  if ( named_edfz && param.has("edf") )
+    Helper::halt("specify an output root with either edf= or edfz=, not both; use edf=<root> edfz for EDFZ");
+  const bool edfz = named_edfz || param.yesno("edfz");
+  const bool explicit_name = named_edfz || param.has("edf");
+  const std::string extension = edfz ? ".edfz" : ".edf";
   
   // add 'tag' to new EDF
   std::string filename = edf.filename;
+
+  if ( Helper::file_extension( filename, "lsf" ) )
+    filename = filename.substr(0, filename.size()-4);
 
   if ( Helper::file_extension( filename, "edf" ) || 
        Helper::file_extension( filename, "EDF" ) ) 
@@ -3397,21 +3427,26 @@ void proc_write( edf_t & edf , param_t & param )
     filename = filename.substr(0 , filename.size() - 7 );
 
   // make edf-tag optional
-  if ( param.has( "edf" ) )
-    filename = param.requires( "edf" ) + ".edf" ;
+  if ( explicit_name )
+    {
+      filename = named_edfz ? edfz_arg : param.requires("edf");
+      if ( edfz )
+        {
+          if ( Helper::file_extension(filename,"edfz") ) filename.resize(filename.size()-5);
+          if ( Helper::file_extension(filename,"edf") ) filename.resize(filename.size()-4);
+        }
+      filename += extension;
+    }
   else if ( param.has( "edf-tag" ) ) 
-    filename += "-" + param.requires( "edf-tag" ) + ".edf";
+    filename += "-" + param.requires( "edf-tag" ) + extension;
   else
     {
       // but here, must specify a folder explicitly in that case...
       if ( ! param.has( "edf-dir" ) )
 	Helper::halt( "if not adding edf-tag, must explicitly specify edf-dir" );
       
-      filename += ".edf";
+      filename += extension;
     }
-
-  // The Luna indexed container uses .edfz; .edf.gz remains the gzip format.
-  if ( edfz ) filename += ".edfz";
   
   //
   // optionally, allow directory change
@@ -3421,13 +3456,14 @@ void proc_write( edf_t & edf , param_t & param )
     {
       
       std::string outdir = param.value("edf-dir");
+      if ( outdir.empty() ) Helper::halt("edf-dir must not be empty");
       
       if ( outdir[ outdir.size() - 1 ] != globals::folder_delimiter ) 
 	outdir += globals::folder_delimiter;
 
       //Helper::halt("edf-dir value must end in '" + std::string(1,globals::folder_delimiter) + "' to specify a folder" );
 
-      if ( param.has("edf") )
+      if ( explicit_name )
 	{
 	  // explicit output filename: strip path and prepend outdir
 	  int p=filename.size()-1;
@@ -5626,7 +5662,8 @@ void proc_reference( edf_t & edf , param_t & param )
   // from one or more channels that share it, without changing those inputs.
   if ( param.has( "make" ) )
     {
-      if ( param.has( "sig" ) )
+      // eval() adds a hidden sig=* when none is given; only an explicit sig= conflicts
+      if ( param.has( "sig" ) && ! param.is_hidden( "sig" ) )
 	Helper::halt( "cannot specify both sig and make with REFERENCE" );
       if ( param.has( "new" ) || param.has( "pairwise" ) || param.has( "sr" ) )
 	Helper::halt( "new, pairwise and sr cannot be used with make in REFERENCE" );
@@ -5912,6 +5949,20 @@ void proc_reverse( edf_t & edf , param_t & param  )
 	      
 void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 )
 {
+  if ( Helper::iequals( tok0 , "sample-store" ) )
+    {
+      if ( Helper::iequals( tok1 , "dense" ) ) use_dense_sample_store = true;
+      else if ( Helper::iequals( tok1 , "record" ) ) use_dense_sample_store = false;
+      else Helper::halt( "sample-store expects dense or record" );
+      return;
+    }
+  if ( Helper::iequals( tok0 , "dense-quantize-updates" ) )
+    {
+      quantize_dense_updates = Helper::yesno( tok1 );
+      return;
+    }
+
+
 
   // always record as a standard variable also (i.e. for lookup in
   // lunapi, etc) n.b. previously, we'd skip this and only add

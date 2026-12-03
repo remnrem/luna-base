@@ -22,6 +22,7 @@
 #include "edf/freezer.h"
 #include "edf/edf.h"
 #include "helper/logger.h"
+#include "helper/helper.h"
 #include "eval.h"
 #include "db/db.h"
 
@@ -31,6 +32,9 @@ extern writer_t writer;
 
 void freezer_t::edf2edf( const edf_t & from , edf_t & to , bool preserve_cache )
 {
+  if ( from.uses_dense_sample_store() || to.uses_dense_sample_store() )
+    Helper::halt( "FREEZE and THAW are unavailable with sample-store=dense" );
+
 
   caches_t cache;
   std::string c_num, c_int, c_str;

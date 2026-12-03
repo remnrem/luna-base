@@ -39,7 +39,7 @@ int fn_luna_slbuilder( const std::string & filename );
 
 int fn_luna_slbuilder_ftw(const char * fpath, const struct stat *ptr, int type )
 {
-  if (type == FTW_F) 
+  if (type == FTW_F || (type == FTW_D && edf_t::has_lsf() && Helper::file_extension(fpath,"lsf")))
     {
       std::string filename( fpath );
       return fn_luna_slbuilder( filename );
@@ -90,6 +90,9 @@ void fn_luna_slbuilder_win( const std::string & fpath )
 	  
 	  if ( FindFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 	    {	      
+	  if ( edf_t::has_lsf() && Helper::file_extension(fname,"lsf") )
+	    fn_luna_slbuilder( fpath + "\\" + fname );
+	  else
 	      //std::cout << "folder... [" <<  fname << "]\n";
 	      fn_luna_slbuilder_win( fpath + "\\" + fname );
 	    }
@@ -144,11 +147,12 @@ int fn_luna_slbuilder( const std::string & filename )
   const bool has_edf_ext = Helper::file_extension( filename , "edf" ) ; // 4 chars
   const bool has_edfz_ext = Helper::file_extension( filename , "edfz" ) ; // 5 
   const bool has_edfgz_ext = Helper::file_extension( filename , "edf.gz" ) ; // 7  
+  const bool has_lsf_ext = edf_t::has_lsf() && Helper::file_extension( filename , "lsf" );
   
-  if ( ( has_edf_ext || has_edfz_ext || has_edfgz_ext ) && ! globals::sl_seed_annots )
+  if ( ( has_edf_ext || has_edfz_ext || has_edfgz_ext || has_lsf_ext ) && ! globals::sl_seed_annots )
     {
       
-      const int xchar = has_edf_ext ? 4 : ( has_edfz_ext ? 5 : 7 ) ;
+      const int xchar = (has_edf_ext || has_lsf_ext) ? 4 : ( has_edfz_ext ? 5 : 7 ) ;
 
       std::string id;
       
