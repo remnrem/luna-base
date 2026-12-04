@@ -7064,19 +7064,21 @@ static void test_hdstats_ultradian( lunapi_t * eng,
     record(R,"hdstats/fixed-onset-invariance",false,e.what(),V);
   }
 
-  // Island boundaries are official SPT boundaries, even if wide flanks
-  // contain other sleep. Fixed durations may cap, but never extend, the SPT.
+  // Sustained SPT detection trims brief sleep at either end of the island,
+  // preserves its intervening wake, and keeps flanks and fixed cores inside it.
   try {
     const int n = 3600;
     std::vector<double> w(n,1.0), n2(n,0.0), r(n,0.0), zero(n,0.0);
     for ( int i = 200; i < 400; ++i ) w[i] = 0.0, n2[i] = 1.0;
+    for ( int i = 760; i < 780; ++i ) w[i] = 0.0, n2[i] = 1.0;
     for ( int i = 1000; i < 2200; ++i ) w[i] = 0.0, n2[i] = 1.0;
     for ( int i = 1400; i < 1450; ++i ) w[i] = 1.0, n2[i] = 0.0;
     for ( int i = 1600; i < 2200; ++i ) n2[i] = 0.0, r[i] = 1.0;
-    for ( int i = 2600; i < 2800; ++i ) w[i] = 0.0, n2[i] = 1.0;
+    for ( int i = 2400; i < 2420; ++i ) w[i] = 0.0, n2[i] = 1.0;
+    for ( int i = 2800; i < 3000; ++i ) w[i] = 0.0, n2[i] = 1.0;
     bool pass = true;
     std::ostringstream m;
-    for ( int j = 0; j < 4; ++j ) {
+    for ( int j = 0; j < 5; ++j ) {
       const std::string id = "T_hdstats_island_bounds_" + std::to_string(j);
       auto p = eng->inst(id);
       p->empty_edf(id, n, 1, "01.01.85", "22.00.00");
@@ -7084,35 +7086,48 @@ static void test_hdstats_ultradian( lunapi_t * eng,
       p->insert_signal("PP_N2",n2,1); p->insert_signal("PP_N3",zero,1);
       p->insert_signal("PP_R",r,1);
       const std::string flank = j == 0 ? " core-flank=0" : " core-flank=1000";
-      const std::string fixed = j == 2 ? " fixed=0.1" : (j == 3 ? " fixed=0.5" : "");
-      p->eval("HDSTATS core-mode=primary-island core-island-min=300 core-gap=60 hd-smooth=0 hd-onset-win=0.1 hd-offset-win=0.1 longrange=F ultradian=F" + flank + fixed);
+      const std::string fixed = j == 2 ? " fixed=0.1" : (j == 3 ? " fixed=0.4" : (j == 4 ? " fixed=0.5" : ""));
+      p->eval("HDSTATS core-mode=primary-island core-island-min=300 core-gap=220 hd-smooth=0 hd-onset-win=2 hd-offset-win=2 longrange=F ultradian=F qc=T" + flank + fixed);
       const auto starts = p->fetch_annots({"hd_sleep_onset"});
       const auto stops = p->fetch_annots({"hd_final_wake"});
       const auto spans = p->fetch_annots({"hd_spt"});
+      if ( j == 4 ) {
+        const double fixed_ok = get_val(p,"HDSTATS","HD_FIXED_OK");
+        pass = pass && spans.empty() && fixed_ok == 0;
+        m << "oversize fixed=" << fixed_ok << " SPT annotations=" << spans.size();
+        continue;
+      }
       if ( starts.size() != 1 || stops.size() != 1 || spans.size() != 1 ) {
         pass = false;
         continue;
       }
-      const double stop = j == 2 ? 1360.0 : 2200.0;
-      const double waso = j == 2 ? 0.0 : 50.0/60.0;
+      const double onset = 952.0;
+      const double stop = j == 2 ? 1312.0 : 2248.0;
+      const double expected_analysis_stop = j == 0 ? stop : ( j == 2 ? stop + 1000.0 : 2420.0 );
+      const double waso = ( j == 2 ? 48.0 : 146.0 ) / 60.0;
+      const double analysis_start = get_val_s(p,"HDSTATS","QC","HD_ANALYSIS_START_SEC");
+      const double analysis_stop = get_val_s(p,"HDSTATS","QC","HD_ANALYSIS_STOP_SEC");
       // EDF signal quantization leaves tiny posterior row-sum errors.
-      pass = pass && approx_equal(std::get<1>(starts[0]),1000.0,1e-6)
+      const bool boundaries_ok = approx_equal(std::get<1>(starts[0]),onset,1e-6)
         && approx_equal(std::get<1>(stops[0]),stop,1e-6)
-        && approx_equal(std::get<1>(spans[0]),1000.0,1e-6)
+        && approx_equal(std::get<1>(spans[0]),onset,1e-6)
         && approx_equal(std::get<2>(spans[0]),stop,1e-6)
-        && approx_equal(get_val(p,"HDSTATS","HD_SPT"),(stop-1000.0)/60.0,1e-6)
+        && approx_equal(get_val(p,"HDSTATS","HD_SPT"),(stop-onset)/60.0,1e-6)
         && approx_equal(get_val(p,"HDSTATS","HD_WASO"),waso,1e-6)
-        && approx_equal(get_val(p,"HDSTATS","HD_SME"),100.0*(1.0-waso*60.0/(stop-1000.0)),0.005)
+        && approx_equal(get_val(p,"HDSTATS","HD_SME"),100.0*(1.0-waso*60.0/(stop-onset)),0.005)
         && get_val(p,"HDSTATS","HD_SME") >= 0.0 && get_val(p,"HDSTATS","HD_SME") <= 100.0
-        && (j != 2 || get_val(p,"HDSTATS","HD_SME") == 100.0)
-        && approx_equal(get_val(p,"HDSTATS","HD_SOL")*60.0,j == 0 ? 0.0 : 1000.0,1e-6)
+        && approx_equal(get_val(p,"HDSTATS","HD_SOL")*60.0,j == 0 ? 0.0 : onset-760.0,1e-6)
+        && approx_equal(analysis_start,j == 0 ? onset : 760.0,1e-6)
+        && approx_equal(analysis_stop,expected_analysis_stop,1e-6)
         && get_val(p,"HDSTATS","HD_TRT") >= get_val(p,"HDSTATS","HD_WIN")
         && get_val(p,"HDSTATS","HD_WIN") >= get_val(p,"HDSTATS","HD_SPT");
       const double rem = get_val(p,"HDSTATS","HD_REM_LAT");
-      pass = pass && (j == 2 ? !Helper::realnum(rem) : approx_equal(rem,596.0/60.0,1e-6));
+      const bool case_pass = boundaries_ok && (j == 2 ? !Helper::realnum(rem) : approx_equal(rem,(1516.0-onset)/60.0,1e-6));
+      pass = pass && case_pass;
       m << "case " << j << " onset/offset=" << std::get<1>(starts[0]) << "/" << std::get<1>(stops[0])
+        << " analysis=" << analysis_start << "/" << analysis_stop
         << " WASO=" << get_val(p,"HDSTATS","HD_WASO") << " SME=" << get_val(p,"HDSTATS","HD_SME")
-        << " REM=" << rem << " SOL=" << get_val(p,"HDSTATS","HD_SOL") << "; ";
+        << " REM=" << rem << " SOL=" << get_val(p,"HDSTATS","HD_SOL") << " pass=" << case_pass << "; ";
     }
     record(R,"hdstats/primary-island-spt-boundaries",pass,m.str(),V);
   } catch (std::exception & e) {

@@ -1688,25 +1688,26 @@ struct hd_boundary_evidence_t
   int offset_idx = -1;
 
   double total_min = 0.0;
-  double dt_min = 0.0;
-  // Recording-wide boundary evidence, reused after selecting/truncating a
-  // window so neither smoothing nor integration changes at its edges.
+  int first = 0;
+  int last = -1;
+  // Evidence spans the full input to the SPT detector, including samples
+  // outside any subsequent flank or fixed-duration cutoff.
   std::vector<double> a_sleep, a_rem, b_sleep;
 
-  void compute( const hd_data_t &dat, const hd_params_t &par )
+  void compute( const hd_data_t &dat, const hd_params_t &par,
+                const int lo, const int hi )
   {
-    const int N = dat.N;
-    if ( N == 0 )
-      return;
-
-    dt_min = 1.0 / dat.Fs / 60.0;
-    total_min = N * dt_min;
+    first = lo;
+    last = hi;
+    const int N = hi - lo + 1;
+    total_min = dat.N * ( 1.0 / dat.Fs / 60.0 );
 
     std::vector<double> pR( N, 0.0 ), pS( N, 0.0 );
     for ( int i = 0; i < N; ++i )
     {
-      pR[i] = dat.p[4][i];
-      pS[i] = dat.p[1][i] + dat.p[2][i] + dat.p[3][i] + pR[i];
+      const int sample = first + i;
+      pR[i] = dat.p[4][sample];
+      pS[i] = dat.p[1][sample] + dat.p[2][sample] + dat.p[3][sample] + pR[i];
     }
 
     const int smooth_smp = std::max( 1, (int)std::round( par.hd_smooth_sec * dat.Fs ) );
@@ -1722,7 +1723,7 @@ struct hd_boundary_evidence_t
     for ( int i = 0; i < N; i++ )
       if ( a_sleep[i] >= par.hd_sleep_mass_th )
       {
-        onset_idx = i;
+        onset_idx = first + i;
         valid_onset = true;
         break;
       }
@@ -1730,10 +1731,10 @@ struct hd_boundary_evidence_t
     if ( !valid_onset )
       return;
 
-    for ( int i = N - 1; i >= onset_idx; i-- )
+    for ( int i = N - 1; i >= onset_idx - first; i-- )
       if ( b_sleep[i] >= par.hd_offset_mass_th )
       {
-        offset_idx = i;
+        offset_idx = first + i;
         valid_offset = true;
         break;
       }
@@ -1877,16 +1878,6 @@ static hd_core_qc_t hd_primary_island( const hd_data_t & dat,
   return out;
 }
 
-static void hd_apply_primary_island( hd_boundary_evidence_t *hm, const hd_core_qc_t &selection )
-{
-  if ( !selection.primary_valid )
-    return;
-  hm->onset_idx = selection.lo;
-  hm->offset_idx = selection.hi;
-  hm->valid_onset = hm->valid_offset = true;
-  hm->valid_window = selection.hi >= selection.lo;
-}
-
 static void hd_write_core_qc( const hd_core_qc_t & selection,
                              const hd_data_t & dat,
                              const hd_params_t & par,
@@ -1947,7 +1938,7 @@ static void hd_write_core_qc( const hd_core_qc_t & selection,
 struct hd_analysis_t
 {
   std::string mode = "recording";
-  bool fallback_to_recording = false;
+  bool fallback = false;
   bool fixed_ok = true;
   bool core_defined = true;     // fixed mode: a core start could be located
   double fixed_available_sec = std::numeric_limits<double>::quiet_NaN();
@@ -2000,7 +1991,8 @@ static hd_analysis_t hd_make_analysis( edf_t & edf,
                                         const hd_params_t & par )
 {
   hd_analysis_t out;
-  out.hi = dat.N - 1;
+  out.lo = hm.first;
+  out.hi = hm.last;
   if ( par.core_mode == "annot" )
     {
       const std::pair<int,int> core = hd_annotation_core( edf, dat );
@@ -2012,9 +2004,8 @@ static hd_analysis_t hd_make_analysis( edf_t & edf,
     }
   else if ( par.fixed )
     {
-      // The fixed core starts at the selected core's sleep onset (spt or
-      // primary-island; hm already reflects the chosen core), or at the
-      // recording start in core-mode=recording.
+      // The fixed core starts at sustained sleep onset, or at the recording
+      // start in core-mode=recording.
       out.mode = "fixed";
       const bool from_recording_start = par.core_mode == "recording";
       out.core_defined = from_recording_start || hm.valid_onset;
@@ -2025,21 +2016,20 @@ static hd_analysis_t hd_make_analysis( edf_t & edf,
           const int duration = std::max( 1, (int)std::round( par.fixed_duration_sec * dat.Fs ) );
           const int core_lo = from_recording_start ? 0 : hm.onset_idx;
           const int core_hi = core_lo + duration - 1;
-          out.fixed_available_sec = ( dat.N - core_lo ) / dat.Fs;
-          if ( core_hi >= dat.N )
+          out.fixed_available_sec = ( hm.last - core_lo + 1 ) / dat.Fs;
+          if ( core_hi > hm.last )
             {
               out.fixed_ok = false;
               // Keep the interval valid for any optional QC calculation; it
               // represents what is available, never a shortened analysis.
-              out.lo = std::max( 0, core_lo - (int)std::round( par.analysis_flank_pre_sec * dat.Fs ) );
-              out.hi = dat.N - 1;
+              out.lo = std::max( hm.first, core_lo - (int)std::round( par.analysis_flank_pre_sec * dat.Fs ) );
             }
           else
             {
               const int pre = std::max( 0, (int)std::round( par.analysis_flank_pre_sec * dat.Fs ) );
               const int post = std::max( 0, (int)std::round( par.analysis_flank_post_sec * dat.Fs ) );
-              out.lo = std::max( 0, core_lo - pre );
-              out.hi = std::min( dat.N - 1, core_hi + post );
+              out.lo = std::max( hm.first, core_lo - pre );
+              out.hi = std::min( hm.last, core_hi + post );
               out.spt_hi = core_hi;
             }
         }
@@ -2051,14 +2041,16 @@ static hd_analysis_t hd_make_analysis( edf_t & edf,
           const int pre = std::max( 0, (int)std::round( par.analysis_flank_pre_sec * dat.Fs ) );
           const int post = std::max( 0, (int)std::round( par.analysis_flank_post_sec * dat.Fs ) );
           out.mode = "spt";
-          out.lo = std::max( 0, hm.onset_idx - pre );
-          out.hi = std::min( dat.N - 1, hm.offset_idx + post );
+          out.lo = std::max( hm.first, hm.onset_idx - pre );
+          out.hi = std::min( hm.last, hm.offset_idx + post );
         }
       else
         {
-          out.fallback_to_recording = true;
+          out.fallback = true;
+          if ( hm.first > 0 || hm.last < dat.N - 1 ) out.mode = "primary-island";
           logger << "  warning: core-mode=" << par.core_mode
-                 << " could not define a sustained sleep interval; using recording\n";
+                 << " could not define a sustained sleep interval; using "
+                 << ( out.mode == "recording" ? "recording" : "selected island" ) << "\n";
         }
     }
   if ( out.spt_hi < 0 ) out.spt_hi = out.hi;
@@ -2074,18 +2066,10 @@ static hd_analysis_t hd_make_analysis( edf_t & edf,
   return out;
 }
 
-// For sustained-sleep detection, SPT boundaries are searched inside the
-// active window, rather than copied from the
-// whole-recording onset_idx/offset_idx (which seed the analysis window
-// for core-mode=spt). This scans the recording-wide
-// smoothed/integrated evidence already computed by hd_boundary_evidence_t,
-// bounded to [lo,hi] instead of the whole recording (hi = analysis.spt_hi:
-// the window edge, or the fixed core's end in fixed mode). If no sustained-
-// wake crossing is found before hi, SPT's end falls back to hi (e.g. the
-// fixed= cutoff, or the recording's physical end in core-mode=recording) rather than
-// being left undefined. SPT spans samples onset..offset inclusive, so its
-// duration, WASO/sleep mass and the _spt annotation all agree. REM latency is
-// measured from this SPT onset, to the first sustained REM within the SPT.
+// Search the precomputed evidence within the analysis window, ending at the
+// fixed cutoff when fixed= is set. If no final-sleep boundary qualifies, use
+// the search endpoint. Both endpoints count toward duration and WASO, and REM
+// latency is measured from the detected onset to the first sustained REM.
 struct hd_window_spt_t
 {
   bool valid_onset = false;
@@ -2127,7 +2111,7 @@ static hd_window_spt_t hd_spt_from_bounds( const hd_data_t & dat,
         if ( !out.valid_rem )
           {
             out.rem_lat2 += sleep * dt_min;
-            if ( evidence.a_rem[i] >= par.hd_rem_mass_th )
+            if ( evidence.a_rem[i - evidence.first] >= par.hd_rem_mass_th )
               {
                 out.valid_rem = true;
                 out.rem_idx = i;
@@ -2145,18 +2129,18 @@ static hd_window_spt_t hd_detect_spt_within( const hd_data_t & dat,
                                               const int lo, const int hi )
 {
   hd_window_spt_t out;
-  if ( lo < 0 || hi < lo || hi >= dat.N ) return out;
+  if ( lo < evidence.first || hi < lo || hi > evidence.last ) return out;
 
   // Restrict the boundary search, not the evidence used to evaluate it.
   // In particular, fixed= must never change sustained-onset detection.
   int onset = -1;
   for ( int i = lo; i <= hi; ++i )
-    if ( evidence.a_sleep[i] >= par.hd_sleep_mass_th ) { onset = i; break; }
+    if ( evidence.a_sleep[i - evidence.first] >= par.hd_sleep_mass_th ) { onset = i; break; }
   if ( onset < 0 ) return out;
 
   int offset = -1;
   for ( int i = hi; i >= onset; --i )
-    if ( evidence.b_sleep[i] >= par.hd_offset_mass_th ) { offset = i; break; }
+    if ( evidence.b_sleep[i - evidence.first] >= par.hd_offset_mass_th ) { offset = i; break; }
   const bool fallback = offset < 0;
   if ( fallback ) offset = hi;
   out = hd_spt_from_bounds( dat, par, evidence, onset, offset );
@@ -3231,10 +3215,7 @@ static void compute_hd_hypno_metrics( hd_results_t & writer, const hd_boundary_e
   const double dt_min = 1.0 / dat.Fs / 60.0;
   const double analysis_min = analysis.duration_min;
 
-  // The true SPT -- sleep onset to sleep offset/final-wake -- is measured
-  // from the selected primary island, or detected inside the analysis
-  // window using recording-wide evidence. HD_WASO/HD_SME follow
-  // that same window-bounded SPT.
+  // SPT, WASO and SME use the same detected sleep onset and final wake.
   const double na = std::numeric_limits<double>::quiet_NaN();
   writer.value( "HD_SPT", spt.valid_window ? spt.spt_min : na );
   writer.value( "HD_WASO", spt.valid_window ? spt.waso_min : na );
@@ -4759,44 +4740,29 @@ void proc_hdstats( edf_t & edf, param_t & param )
 
   // The sleep-period selector relies on the existing robust hypnodensity
   // onset/final-sleep logic even when the optional HD timing table is off.
-  hd_boundary_evidence_t hm;
-  hm.compute( dat, par );
-  const hd_boundary_evidence_t legacy_hm = hm;
+  hd_boundary_evidence_t recording_hm, island_hm;
+  recording_hm.compute( dat, par, 0, dat.N - 1 );
   const hd_core_qc_t core_selection = hd_primary_island( dat, par );
-  bool core_fallback_to_legacy = false;
+  const bool use_island = par.core_mode == "primary-island" && core_selection.primary_valid;
   if ( par.core_mode == "primary-island" )
     {
-      if ( core_selection.primary_valid )
+      if ( use_island )
         {
-          hd_apply_primary_island( &hm, core_selection );
+          island_hm.compute( dat, par, core_selection.lo, core_selection.hi );
           logger << "  SPT selector: primary island " << core_selection.primary_index
                  << "/" << core_selection.n_islands << " ("
                  << Helper::dbl2str( core_selection.primary_sleep_min )
                  << " soft sleep minutes)\n";
         }
       else
-        {
-          core_fallback_to_legacy = true;
-          logger << "  warning: primary-island core selector found no qualifying island; using core-mode=spt\n";
-        }
+        logger << "  warning: primary-island core selector found no qualifying island; using core-mode=spt\n";
     }
+  const hd_boundary_evidence_t & hm = use_island ? island_hm : recording_hm;
   const hd_analysis_t analysis = hd_make_analysis( edf, dat, hm, par );
-  // A selected primary island directly defines the official SPT. Flanks
-  // affect analysis only; fixed= can shorten its end but never move onset.
-  // If island selection failed, retain the ordinary sustained-sleep scan.
-  hd_window_spt_t spt;
-  if ( par.core_mode == "primary-island" && core_selection.primary_valid )
-    {
-      const int stop = std::min( core_selection.hi, analysis.spt_hi );
-      spt = hd_spt_from_bounds( dat, par, legacy_hm, core_selection.lo, stop );
-      spt.offset_is_fallback = stop < core_selection.hi;
-      spt.valid_offset = !spt.offset_is_fallback;
-    }
-  else
-    spt = hd_detect_spt_within( dat, par, legacy_hm, analysis.lo, analysis.spt_hi );
+  hd_window_spt_t spt = hd_detect_spt_within( dat, par, hm, analysis.lo, analysis.spt_hi );
   if ( spt.valid_onset ) spt.sol_min = ( spt.onset_idx - analysis.lo ) / dat.Fs / 60.0;
   if ( par.core_qc || par.core_mode == "primary-island" )
-    hd_write_core_qc( core_selection, dat, par, core_fallback_to_legacy, legacy_hm );
+    hd_write_core_qc( core_selection, dat, par, par.core_mode == "primary-island" && !use_island, recording_hm );
   const bool make_pc_features = ! par.pc_out.empty() || ! par.pc_proj.empty();
   if ( par.fixed )
     {
@@ -4851,8 +4817,7 @@ void proc_hdstats( edf_t & edf, param_t & param )
         edf.annotations->clear( par.emit_spt_label + suffix );
 
       // "_sleep_onset"/"_final_wake"/"_spt" always come from the true,
-      // window-bounded SPT (never the whole-recording hm.onset_idx/
-      // offset_idx). "_lights_out"/"_lights_on" are the analysis window's
+      // window-bounded SPT. "_lights_out"/"_lights_on" are the analysis window's
       // own bounds (core + any flank) -- no separate flank arithmetic
       // needed, since analysis.lo/hi already include it.
       if ( spt.valid_window )
@@ -5184,7 +5149,7 @@ void proc_hdstats( edf_t & edf, param_t & param )
     writer.value( "HD_EXCLUDED_PRE_SEC", analysis.lo / dat.Fs );
     writer.value( "HD_EXCLUDED_POST_SEC", ( dat.N - analysis.hi - 1 ) / dat.Fs );
     writer.value( "HD_ANALYSIS_INVALID_SEC", analysis.n_invalid / dat.Fs );
-    writer.value( "HD_ANALYSIS_FALLBACK", analysis.fallback_to_recording ? 1 : 0 );
+    writer.value( "HD_ANALYSIS_FALLBACK", analysis.fallback ? 1 : 0 );
     writer.unlevel( "QC" );
   }
 
