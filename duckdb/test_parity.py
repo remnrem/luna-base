@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from contextlib import closing
 
 ROOT = Path(os.environ.get("LUNA_TEST_BIN_DIR", Path(__file__).resolve().parents[1])).resolve()
 COMMANDS = "HEADERS & STATS epoch & ANNOTS & HYPNO"
@@ -341,7 +342,8 @@ def test_workers(tmp):
     run(tmp, "luna", *args, "skip=mapped", "workers=10", "--sqlite",
         "-o", "one.db", "-s", "HEADERS")
     assert sorted(p.name for p in tmp.glob("one*.db")) == ["one-0001.db"]
-    with sqlite3.connect(tmp / "one-0001.db") as db:
+    # The SQLite transaction context leaves the connection open and locks the file on Windows.
+    with closing(sqlite3.connect(tmp / "one-0001.db")) as db:
         assert db.execute("SELECT indiv_name FROM individuals").fetchall() == [("last",)]
     run(tmp, "luna", *args, "id=absent", "workers=10", "-o", "empty.db", "-s", "HEADERS")
     assert not list(tmp.glob("empty*"))
