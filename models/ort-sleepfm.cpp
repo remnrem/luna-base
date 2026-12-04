@@ -21,6 +21,7 @@
 
 // SleepFM-specific ONNX Runtime execution for signal windows.
 
+#include "helper/worker_context.h"
 #include "edf/edf.h"
 #include "edf/slice.h"
 #include "param.h"
@@ -144,7 +145,8 @@ void proc_ort(edf_t &edf, param_t &param) {
 
   Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "luna-sleepfm");
   Ort::SessionOptions opts;
-  opts.SetIntraOpNumThreads(param.has("threads") ? param.requires_int("threads") : 1);
+  const int threads = param.has("threads") ? param.requires_int("threads") : 1;
+  opts.SetIntraOpNumThreads(luna_cli_worker_index ? 1 : threads);
   opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_BASIC);
   Ort::Session session(env, model.c_str(), opts);
   Ort::AllocatorWithDefaultOptions alloc;

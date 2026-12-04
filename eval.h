@@ -113,7 +113,8 @@ class cmd_t
 
   static void add_cmdline_cmd( const std::string & c ) ;
   
-  static void parse_special( const std::string & s , const std::string & delim );
+  static void parse_special( const std::string & s , const std::string & delim ,
+                             bool initialize_fail_list = true );
 
   static void attach_ivars( const std::string & file );
 

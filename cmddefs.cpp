@@ -5590,7 +5590,8 @@ void cmddefs_t::init()
             "rhythm." );
 
   add_param( "PCOUPL" , "sig" , "C3,C4" , "Signals" );
-  add_param( "PCOUPL" , "events" , "arousal" , "One or more annotation classes" );  
+  add_param( "PCOUPL" , "events" , "arousal" , "One or more annotation classes" );
+  add_param( "PCOUPL" , "meta" , "amp,dur" , "Numeric annotation metadata fields to summarize by phase; works with nreps=0" );
   add_param( "PCOUPL" , "lwr" , "3" , "Lower frequency for filter-Hilbert" );
   add_param( "PCOUPL" , "upr" , "8" , "Upper frequency for filter-Hilbert" );
   add_param( "PCOUPL" , "anchor" , "start" , "Optional anchor (start/middle/stop)" );
@@ -5615,6 +5616,13 @@ void cmddefs_t::init()
   add_var( "PCOUPL" , "ANNOT,CH,PHASE" , "OVERLAP_EXP", "Expected count based on permutations" , VT_REAL );
   add_var( "PCOUPL" , "ANNOT,CH,PHASE" , "OVERLAP_EMP", "Empirical p-value based on permutations" , VT_REAL );
   add_var( "PCOUPL" , "ANNOT,CH,PHASE" , "OVERLAP_Z", "Z-score based on permutations" , VT_REAL );
+
+  add_table( "PCOUPL" , "ANNOT,CH,META" , "Annotation metadata modulation by signal phase" );
+  add_var( "PCOUPL" , "ANNOT,CH,META" , "META_N" , "Number of events with usable metadata" , VT_INTEGER );
+  add_var( "PCOUPL" , "ANNOT,CH,META" , "META_R2" , "Descriptive R-squared of metadata regressed on sine and cosine of event phase" , VT_REAL );
+  add_table( "PCOUPL" , "ANNOT,CH,META,PHASE" , "Annotation metadata by signal phase bin" );
+  add_var( "PCOUPL" , "ANNOT,CH,META,PHASE" , "META_N" , "Number of events with usable metadata in the bin" , VT_INTEGER );
+  add_var( "PCOUPL" , "ANNOT,CH,META,PHASE" , "META_MEAN" , "Mean metadata value in the bin" , VT_REAL );
 
   //
   // ASYMM

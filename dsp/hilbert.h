@@ -114,6 +114,7 @@ struct hilbert_t
   static void unwrap(std::vector<double> * );
 
   static double angle_difference( const double , const double );
+  static int phase_bin( double phase , int width , int nbins );
   
 private:
   

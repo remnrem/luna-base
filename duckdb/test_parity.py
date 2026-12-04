@@ -23,11 +23,13 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 
 ROOT = Path(os.environ.get("LUNA_TEST_BIN_DIR", Path(__file__).resolve().parents[1])).resolve()
@@ -277,8 +279,180 @@ def test(tmp):
     print("catalog, cell parity, reader parity (SQLite and DuckDB), typed Parquet, append and option conflicts passed.")
 
 
+def test_workers(tmp):
+    make_edf(tmp / "a b.edf")
+    (tmp / "workers.lst").write_text(
+        'outside	missing.edf\nraw	"a b.edf"\n\n'
+        'skipped	missing.edf\nlast	"a b.edf"'
+    )
+    (tmp / "ids.txt").write_text("raw\tmapped\n")
+    (tmp / "include.txt").write_text("mapped\nlast\n")
+    (tmp / "workers.param").write_text("workers\t10\nanalysis_command\tSTATS\n")
+    (tmp / "worker-vars.txt").write_text("ID\trecord_channel\nmapped\tEEG\nlast\tEEG\n")
+    args = ("workers.lst", "2", "4", "ids=ids.txt", "include=include.txt",
+            "vars=worker-vars.txt", "analysis_resolution=epoch")
+    run(tmp, "luna", *args, "-o", "serial.db", "-s", "STATS epoch")
+    binary = ROOT / "luna.exe" if os.name == "nt" else "luna"
+    temp_input = tmp / "system temp"
+    temp_input.mkdir()
+    env = dict(os.environ, TMPDIR=str(temp_input), TMP=str(temp_input), TEMP=str(temp_input))
+    if os.name != "nt":
+        # Child PATH lookup must skip a candidate without trying to create the
+        # worker log again for that candidate.
+        env["PATH"] = os.pathsep.join((str(tmp / "missing-bin"), str(ROOT), env["PATH"]))
+    old_staging = tmp / ".parallel data.db.luna-workers"
+    old_staging.mkdir()
+    (old_staging / "keep").write_text("old run")
+    stdin_run = subprocess.run(
+        [binary, *args, "@workers.param", "srand=123", "-o", "parallel data.db"],
+        cwd=tmp,
+        input=b"% comment\n${analysis_command} sig=${record_channel} ${analysis_resolution}\n",
+        capture_output=True,
+        timeout=30, env=env,
+    )
+    assert stdin_run.returncode == 0, stdin_run.stderr.decode()
+    assert not list(temp_input.iterdir())
+    assert b"2 selected records with 2 workers" in stdin_run.stderr
+    assert b"Processing:" not in stdin_run.stderr
+    assert b"luna: progress 2/2 records (100%)" in stdin_run.stderr
+    shards = sorted(tmp.glob("parallel data-*.db"))
+    assert [p.name for p in shards] == ["parallel data-0001.db", "parallel data-0002.db"]
+    expected = run(tmp, "destrat", "serial.db", "+STATS", "-r", "E", "CH").stdout
+    assert expected == run(tmp, "destrat", *shards, "+STATS", "-r", "E", "CH").stdout
+    nested = tmp / "nested output"
+    nested.mkdir()
+    quiet = run(tmp, "luna", *args, "workers=8", "worker-progress=F",
+                "-o", nested / "parallel data", "-s", "STATS epoch")
+    assert b"luna: progress" not in quiet.stderr
+    assert b" completed: " in quiet.stderr
+    assert sorted(path.name for path in nested.iterdir()) == [
+        "parallel data-0001.db", "parallel data-0001.log", "parallel data-0002.db", "parallel data-0002.log"
+    ]
+    assert expected == run(tmp, "destrat", *sorted(nested.glob("*.db")), "+STATS",
+                           "-r", "E", "CH").stdout
+    seeds = set()
+    for index, subject in enumerate(("mapped", "last"), 1):
+        log = (tmp / f"parallel data-{index:04d}.log").read_text()
+        assert f"Processing: {subject}" in log
+        seeds.update(line for line in log.splitlines() if "setting RNG seed to" in line)
+    assert len(seeds) == 2, seeds
+    assert (old_staging / "keep").read_text() == "old run"
+
+    run(tmp, "luna", *args, "skip=mapped", "workers=10", "--sqlite",
+        "-o", "one.db", "-s", "HEADERS")
+    assert sorted(p.name for p in tmp.glob("one*.db")) == ["one-0001.db"]
+    with sqlite3.connect(tmp / "one-0001.db") as db:
+        assert db.execute("SELECT indiv_name FROM individuals").fetchall() == [("last",)]
+    run(tmp, "luna", *args, "id=absent", "workers=10", "-o", "empty.db", "-s", "HEADERS")
+    assert not list(tmp.glob("empty*"))
+
+    run(tmp, "luna", *args, "workers=2", "-t", "text tables", "-s", "STATS")
+    for index, subject in enumerate(("mapped", "last"), 1):
+        assert list((tmp / "text tables" / f"worker-{index:04d}" / subject).glob("STATS*.txt*"))
+        assert (tmp / "text tables" / f"worker-{index:04d}.log").exists()
+
+    (tmp / "broken.lst").write_text('bad\tmissing.edf\nlast\t"a b.edf"\n')
+    (tmp / "protected.fail").write_text("keep")
+    failed = run(tmp, "luna", "broken.lst", "workers=2", "fail-list=protected.fail",
+                 "-o", "broken.db", "-s", "HEADERS", ok=False)
+    assert failed.returncode == 1, failed.stderr
+    assert (tmp / "broken-0001.db").exists()
+    assert (tmp / "broken-0002.db").exists()
+    assert b"output may be incomplete" in failed.stderr and b"broken-0001.db" in failed.stderr
+    assert "missing.edf" in (tmp / "broken-0001.log").read_text()
+    assert (tmp / "protected.fail").read_text() == "keep"
+    assert len(list(tmp.glob("broken-*.fail-list.txt"))) == 2
+    assert not (tmp / ".broken.db.luna-workers").exists()
+
+    for value in ("", "0", "abc", "-2", "1=2"):
+        invalid = run(tmp, "luna", *args, f"workers={value}", "-o", "invalid.db",
+                      "-s", "HEADERS", ok=False)
+        assert invalid.returncode == 1 and b"positive integer" in invalid.stderr
+    assert not list(tmp.glob("invalid*"))
+
+    journal = tmp / "journal-0001.db.wal"
+    journal.write_text("keep")
+    collision = run(tmp, "luna", *args, "workers=2", "-o", "journal.db",
+                    "-s", "HEADERS", ok=False)
+    assert collision.returncode == 1 and journal.name.encode() in collision.stderr
+    assert journal.read_text() == "keep"
+    assert not list(tmp.glob("journal-*.db"))
+
+    extra = tmp / "parallel data-0003.db"
+    extra.write_text("an older shard")
+    run(tmp, "luna", *args, "workers=8", "-o", "parallel data", "-s", "HEADERS")
+    for shard in shards:
+        sql = "SELECT count(*) AS n FROM duckdb_tables() WHERE table_name LIKE 'STATS%'"
+        assert Duck(shard).rows(sql, tmp) == [{"n": 0}]
+        assert Duck(shard).rows("SELECT count(*) AS n FROM luna_individuals", tmp) == [{"n": 1}]
+    assert extra.read_text() == "an older shard"
+    log = tmp / "retry-0001.log"
+    log.write_text("stale log contents")
+    run(tmp, "luna", *args, "workers=2", "-o", "retry.db", "-s", "HEADERS")
+    assert (tmp / "retry-0001.db").exists()
+    assert "stale log contents" not in log.read_text()
+
+    blocked = tmp / "blocked-0001.log"
+    blocked.mkdir()
+    collision = run(tmp, "luna", *args, "workers=2", "-o", "blocked.db",
+                    "-s", "HEADERS", ok=False)
+    assert collision.returncode == 1, collision.stderr
+    assert "worker 1: opening worker log" in collision.stderr.decode()
+    assert blocked.name in collision.stderr.decode()
+
+    print("worker filters, piped commands, DuckDB / SQLite / text output, and failures passed.")
+
+    if os.name == "nt":
+        import ctypes
+        if not ctypes.windll.kernel32.GetConsoleCP():
+            print("Skipping Ctrl-C check because the test has no Windows console.")
+            return
+    test_worker_interrupt(tmp)
+
+
+def test_worker_interrupt(tmp):
+    # Keep the workers busy long enough to verify progress before Ctrl-C.
+    (tmp / "cancel.lst").write_text("".join(f'i{i}\t"a b.edf"\n' for i in range(20000)))
+    windows = os.name == "nt"
+    binary = ROOT / ("luna.exe" if windows else "luna")
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0
+    interrupt = signal.CTRL_BREAK_EVENT if windows else signal.SIGINT
+    console = tmp / "cancel-console.log"
+    with console.open("wb") as stderr, subprocess.Popen(
+        [binary, "cancel.lst", "workers=2", "-o", "cancel.db", "-s", "STATS epoch"],
+        cwd=tmp, stdout=subprocess.DEVNULL, stderr=stderr, creationflags=flags,
+    ) as proc:
+        try:
+            deadline = time.monotonic() + 15
+            logs = [tmp / f"cancel-{index:04d}.log" for index in (1, 2)]
+            outputs = [tmp / f"cancel-{index:04d}.db" for index in (1, 2)]
+            while (not all(path.exists() and path.stat().st_size for path in logs + outputs)
+                   or b"luna: progress" not in console.read_bytes()):
+                assert proc.poll() is None, console.read_bytes()
+                assert time.monotonic() < deadline, "no live progress from workers"
+                time.sleep(0.02)
+            proc.send_signal(interrupt)
+            proc.wait(timeout=10)
+            errors = console.read_bytes()
+            assert proc.returncode == 130, errors
+            assert b"interrupting workers" in errors
+            assert errors.count(b" interrupted (exit ") == 2, errors
+            assert all(path.exists() for path in outputs)
+            assert errors.count(b"output may be incomplete: ") == 2, errors
+            assert not (tmp / ".cancel.db.luna-workers").exists()
+        finally:
+            if proc.poll() is None:
+                if windows:
+                    proc.kill()
+                else:
+                    proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=5)
+    print("Ctrl-C stopped both workers and left their logs available.")
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         print("note: a DuckDB library argument is no longer needed; ignoring it", file=sys.stderr)
     with tempfile.TemporaryDirectory() as directory:
         test(Path(directory))
+        test_workers(Path(directory))

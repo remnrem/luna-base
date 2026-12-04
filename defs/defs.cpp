@@ -184,6 +184,7 @@ std::string globals::force_starttime;
 std::string globals::force_startdate;
 
 bool globals::write_naughty_list;
+bool globals::worker_progress;
 std::string globals::naughty_list;
 
 std::string globals::edf_timetrack_label;
@@ -603,6 +604,7 @@ void globals::init_defs()
   force_startdate = "";
   
   write_naughty_list = false;
+  worker_progress = true;
   naughty_list = "";
   
   assume_pm_starttime = false;

@@ -19,6 +19,7 @@
 //
 //    --------------------------------------------------------------------
 
+#include "helper/worker_context.h"
 #include "eval.h"
 #include "dsp/project.h"
 #include "param.h"
@@ -5947,7 +5948,8 @@ void proc_reverse( edf_t & edf , param_t & param  )
 // Parse special command-line arguments (e.g. path, silent, etc) 
 //
 	      
-void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 )
+void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
+                           bool initialize_fail_list )
 {
   if ( Helper::iequals( tok0 , "sample-store" ) )
     {
@@ -6040,6 +6042,12 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 )
     }
 
     
+  if (Helper::iequals(tok0, "worker-progress"))
+    {
+      globals::worker_progress = Helper::yesno(tok1);
+      return;
+    }
+
   // save console logging
   if ( Helper::iequals( tok0 , "log" ) )
     {
@@ -6072,6 +6080,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 )
       //long unsigned 
       if ( ! Helper::str2int64( tok1  , &rng_seed ) )
 	Helper::halt( "cannot set srand to " + tok1 );
+      if (luna_cli_worker_index) rng_seed = luna_worker_seed(rng_seed);
       logger << "  setting RNG seed to " << rng_seed << "\n";
       CRandom::srand( rng_seed );
       return;
@@ -6549,8 +6558,10 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 )
       globals::write_naughty_list = true;
       globals::naughty_list = tok1;
       // create an empty file (i.e. as we append things to this subsequently
-      std::ofstream P = LunaIO::open_ofstream( globals::naughty_list , std::ios::out );
-      P.close();
+      if ( initialize_fail_list )
+        {
+          std::ofstream P = LunaIO::open_ofstream( globals::naughty_list , std::ios::out );
+        }
       return;
     }
 
@@ -7384,6 +7395,7 @@ void cmd_t::register_specials()
   specials.insert( "silent" ) ;
   specials.insert( "id" );
   specials.insert( "verbose" ) ;
+  specials.insert( "worker-progress" );
   specials.insert( "devel" );
   specials.insert( "sec-dp" );
   specials.insert( "sig" ) ;

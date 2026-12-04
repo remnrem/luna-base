@@ -1,6 +1,7 @@
 #pragma once
 
 #include <duckdb.h>
+#include "helper/worker_context.h"
 #include <stdexcept>
 #include <string>
 #include <mutex>
@@ -44,6 +45,8 @@ public:
     check(duckdb_create_config(&cfg), "creating DuckDB configuration");
     char *message = nullptr;
     auto status = readonly ? duckdb_set_config(cfg, "access_mode", "READ_ONLY") : DuckDBSuccess;
+    if (status == DuckDBSuccess && luna_cli_worker_index)
+      status = duckdb_set_config(cfg, "threads", "1");
     if (status == DuckDBSuccess) status = duckdb_open_ext(path, &db, cfg, &message);
     duckdb_destroy_config(&cfg);
     std::string error = message ? message : "opening DuckDB database";

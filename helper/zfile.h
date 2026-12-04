@@ -23,6 +23,7 @@
 #define __LUNA_ZFILE_H__
 
 #include "helper/zfstream.h"
+#include "helper/luna_io.h"
 #include <fstream>
 #include "cmddefs.h"
 #include "defs/defs.h"
@@ -165,14 +166,8 @@ struct zfiles_t {
     // create this folder if it does not exist    
     folder = fileroot + globals::folder_delimiter + indiv + globals::folder_delimiter ; 
     
-    // create folder if it does not exist
-    std::string syscmd = globals::mkdir_command + " " + folder ; 
+    LunaIO::fs::create_directories( LunaIO::fs::u8path( folder ) );
 
-    //int dummy = system( syscmd.c_str() );
-    system( syscmd.c_str() );
-    
-    //std::cerr << "Writing to " << folder << "\n";
-    
     // by default, show ID col and header row
     mode(true,true);
 

@@ -25,9 +25,109 @@
 #include "edf/slice.h"
 #include "dsp/hilbert.h"
 #include "db/db.h"
+#include "miscmath/miscmath.h"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
 
 extern writer_t writer;
 extern logger_t logger;
+
+namespace {
+
+constexpr int phase_bin_width = 20;
+constexpr int phase_bin_count = 360 / phase_bin_width;
+
+bool numeric_metadata( const instance_t & event , const std::string & field , double & value )
+{
+  const avar_t * mark = event.find( field );
+  if ( mark == NULL || mark->is_missing() ) return false;
+
+  const globals::atype_t type = mark->atype();
+  if ( type == globals::A_DBL_T || type == globals::A_INT_T )
+    value = mark->double_value();
+  else if ( type == globals::A_TXT_T )
+    {
+      // Unspecified metadata types in .annot files may be loaded as text.
+      std::istringstream input( mark->text_value() );
+      if ( !( input >> value ) || !( input >> std::ws ).eof() ) return false;
+    }
+  else
+    return false;
+
+  return std::isfinite( value );
+}
+
+void write_meta_modulation( const std::vector<double> & values ,
+                            const std::vector<double> & sine ,
+                            const std::vector<double> & cosine )
+{
+  writer.value( "META_N" , (int)values.size() );
+  if ( values.size() >= 4 )
+    {
+      // R-squared of value ~ 1 + sin(phase) + cos(phase).
+      const double ss = MiscMath::covariance( sine , sine );
+      const double cc = MiscMath::covariance( cosine , cosine );
+      const double sc = MiscMath::covariance( sine , cosine );
+      const double yy = MiscMath::covariance( values , values );
+      const double det = ss * cc - sc * sc;
+      if ( yy > 0 && det > 1e-12 )
+        {
+          const double sy = MiscMath::covariance( sine , values );
+          const double cy = MiscMath::covariance( cosine , values );
+          const double r2 = ( cc*sy*sy + ss*cy*cy - 2*sc*sy*cy ) / ( det*yy );
+          if ( std::isfinite( r2 ) )
+            {
+              writer.value( "META_R2" , std::clamp( r2 , 0.0 , 1.0 ) );
+              return;
+            }
+        }
+    }
+  writer.missing_value( "META_R2" );
+}
+
+void write_metadata( const std::set<std::string> & fields ,
+                     const std::map<uint64_t,std::vector<const instance_t *>> & instances ,
+                     const std::vector<uint64_t> & anchor_times ,
+                     const itpc_t & itpc )
+{
+  for ( const std::string & field : fields )
+    {
+      std::vector<double> bins[phase_bin_count];
+      std::vector<double> values, sine, cosine;
+
+      for ( size_t i = 0; i < anchor_times.size(); ++i )
+        {
+          if ( ! itpc.event_included[i] || ! std::isfinite( itpc.phase[i] ) ) continue;
+          const double phase = itpc.phase[i];
+          const int bin = hilbert_t::phase_bin( phase , phase_bin_width , phase_bin_count );
+          for ( const instance_t * event : instances.at( anchor_times[i] ) )
+            {
+              double value;
+              if ( ! numeric_metadata( *event , field , value ) ) continue;
+              bins[bin].push_back( value );
+              values.push_back( value );
+              sine.push_back( std::sin( phase ) );
+              cosine.push_back( std::cos( phase ) );
+            }
+        }
+
+      writer.level( field , "META" );
+      write_meta_modulation( values , sine , cosine );
+      for ( int b = 0; b < phase_bin_count; ++b )
+        {
+          writer.level( b * phase_bin_width + phase_bin_width / 2 , "PHASE" );
+          writer.value( "META_N" , (int)bins[b].size() );
+          if ( bins[b].empty() ) writer.missing_value( "META_MEAN" );
+          else writer.value( "META_MEAN" , MiscMath::mean( bins[b] ) );
+        }
+      writer.unlevel( "PHASE" );
+    }
+  writer.unlevel( "META" );
+}
+
+} // namespace
 
 void dsptools::phase_coupling( edf_t & edf , param_t & param )
 {
@@ -42,6 +142,9 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
   if ( ! param.has( "events" ) ) Helper::halt( "requires events to point to one or more annotation classes" );
   std::set<std::string> evts = param.strset( "events" );
   if ( evts.size() == 0 ) return;
+  const std::set<std::string> meta_fields = param.strset( "meta" );
+  if ( param.has( "meta" ) && ( meta_fields.empty() || meta_fields.count( "" ) || param.value( "meta" ) == "" ) )
+    Helper::halt( "meta requires one or more annotation metadata fields" );
 
   // anchor : 0, 1, 2:  start(default) mid end
   int anchor = 0;
@@ -161,6 +264,9 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 	  // in a gap or off the grid, so ignore those.
 	  
 	  std::set<uint64_t> evt_tp;
+          // Counts retain their unique-anchor behavior. Metadata retains each
+          // annotation instance, including separate events at the same time.
+          std::map<uint64_t,std::vector<const instance_t *>> meta_instances;
 	  
 	  const annot_map_t & events = annot->interval_events;
 	  
@@ -174,6 +280,7 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 	      
 	      // add to sorted list
 	      evt_tp.insert( atp );
+              if ( ! meta_fields.empty() ) meta_instances[atp].push_back( aa->second );
 	      
 	      ++aa;
 	    }
@@ -188,6 +295,7 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 	  const uint64_t delta = globals::tp_1sec / Fs[s] ; 
 	  
 	  std::vector<int> evt_sp;
+          std::vector<uint64_t> meta_anchor_times;
 	  
 	  int idx = 0;
 	  int cnt = 0;
@@ -212,7 +320,8 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 		}
 	      	      
 	      // else implies a match
-	      evt_sp.push_back( idx );	      
+	      evt_sp.push_back( idx );
+              if ( ! meta_fields.empty() ) meta_anchor_times.push_back( *ii );
 	      ++cnt;
 
 	      // track
@@ -274,10 +383,9 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 	  
 	  if ( nreps )	       
 	    {
-	      const int nbins = 18;
-	      for (int b = 0 ; b < nbins ; b++ ) 
+	      for (int b = 0 ; b < phase_bin_count ; b++ )
 		{
-		  writer.level( b * 20 + 10 , "PHASE" );
+		  writer.level( b * phase_bin_width + phase_bin_width / 2 , "PHASE" );
 		  writer.value( "OVERLAP"      , itpc.phasebin[b].obs );
 		  writer.value( "OVERLAP_EXP"   , itpc.phasebin[b].mean );
 		  writer.value( "OVERLAP_EMP"    , itpc.phasebin[b].p );
@@ -291,6 +399,9 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 	      writer.unlevel( "PHASE" );
 	    }
 	  
+          if ( ! meta_fields.empty() )
+            write_metadata( meta_fields , meta_instances , meta_anchor_times , itpc );
+
 	  ++ee;
 	} // next annotation					  
       

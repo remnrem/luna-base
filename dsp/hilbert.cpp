@@ -208,17 +208,21 @@ std::vector<double> hilbert_t::instantaneous_frequency( double Fs ) const
 }
 
 
-void hilbert_t::bin( double p , int bs , std::vector<int> * acc ) const
+int hilbert_t::phase_bin( double p , int bs , int nbins )
 {
-  int a = floor( MiscMath::as_angle_0_pos2neg( p ) );
-  int b = a / bs;
-  
-  if( b < 0 || b >= acc->size() ) 
-    {      
-      std::cerr << "p, a,b " << p << " " << MiscMath::as_angle_0_pos2neg( p ) << " " << a << " " << b << " " << acc->size() << "\n";
+  const int a = floor( MiscMath::as_angle_0_pos2neg( p ) );
+  const int b = a / bs;
+  if ( b < 0 || b >= nbins )
+    {
+      std::cerr << "p, a,b " << p << " " << MiscMath::as_angle_0_pos2neg( p ) << " " << a << " " << b << " " << nbins << "\n";
       Helper::halt( "internal error in hilbert_t::bin() " );
     }
-  (*acc)[b]++;
+  return b;
+}
+
+void hilbert_t::bin( double p , int bs , std::vector<int> * acc ) const
+{
+  ++(*acc)[phase_bin( p , bs , acc->size() )];
 }
 
 

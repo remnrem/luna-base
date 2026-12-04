@@ -26,6 +26,7 @@
 
 #ifdef HAS_LGBM
 
+#include "helper/worker_context.h"
 #include "lgbm/lgbm.h"
 #include "param.h"
 #include "stats/eigen_ops.h"
@@ -36,6 +37,26 @@
 
 extern logger_t logger;
 extern writer_t writer;
+
+namespace {
+
+std::string worker_parameters(const std::string &parameters)
+{
+  if (!luna_cli_worker_index) return parameters;
+
+  std::istringstream input(parameters);
+  std::string limited = "num_threads=1";
+  std::string parameter;
+  while (input >> parameter) {
+    const auto key = parameter.substr(0, parameter.find('='));
+    if (key == "num_threads" || key == "num_thread" || key == "nthread"
+        || key == "nthreads" || key == "n_jobs") continue;
+    limited += " " + parameter;
+  }
+  return limited;
+}
+
+}
 
 void lgbm_cli_wrapper( param_t & param )
 {
@@ -289,7 +310,7 @@ bool lgbm_t::create_booster( const bool verbose )
 
       BoosterHandle loaded_booster = booster;
       BoosterHandle new_booster;
-      flag = LGBM_BoosterCreate( training , params.c_str() , &new_booster );
+      flag = LGBM_BoosterCreate( training , worker_parameters(params).c_str() , &new_booster );
       if ( flag ) Helper::halt( "problem creating booster for continued model" );
 
       // Merge only makes sense for compatible objectives/classes.  The
@@ -330,7 +351,7 @@ bool lgbm_t::create_booster( const bool verbose )
       if ( has_booster )
 	Helper::halt( "booster already exists; load a model and attach new training data to continue it" );
       flag = LGBM_BoosterCreate( training ,
-				 params.c_str() ,
+				 worker_parameters(params).c_str() ,
 				 &booster );
       if ( flag )
 	Helper::halt( "problem creating booster" );
@@ -498,7 +519,7 @@ bool lgbm_t::attach_training_matrix( const Eigen::MatrixXd & X )
 				       X.rows() ,
 				       X.cols() ,
 				       0 , // col-major
-				       params.c_str() ,
+				       worker_parameters(params).c_str() ,
 				       nullptr ,
 				       &training );
 
@@ -520,7 +541,7 @@ bool lgbm_t::attach_validation_matrix( const Eigen::MatrixXd & X )
 				       X.rows() ,
 				       X.cols() ,
 				       0 , // col-major
-				       params.c_str() ,
+				       worker_parameters(params).c_str() ,
 				       training ,
 				       &validation );
 
@@ -546,7 +567,7 @@ bool lgbm_t::load_training_data( const std::string & f )
   //  std::cout << "params [" << params << "]\n";
   
   int res = LGBM_DatasetCreateFromFile( filename.c_str() , 
- 					params.c_str() , 
+					worker_parameters(params).c_str() ,
 					nullptr , 
 					&training );
 
@@ -569,7 +590,7 @@ bool lgbm_t::load_validation_data( const std::string & f )
     Helper::halt( "could not open " + filename );  
   
   int res = LGBM_DatasetCreateFromFile( filename.c_str() , 
- 					params.c_str() , 
+					worker_parameters(params).c_str() ,
 					training , 
 					&validation );  
   if ( res ) Helper::halt( "problem loading validation data" );
@@ -811,7 +832,7 @@ Eigen::MatrixXd lgbm_t::predict( const Eigen::MatrixXd & X , const int final_ite
 					C_API_PREDICT_NORMAL , //
 					0 , // start_iteration
 					final_iter , // Number of iteration for prediction, <= 0 means no limit
-					params.c_str() ,
+					worker_parameters(params).c_str() ,
 					&out_len ,
 					out_result );
   
@@ -886,7 +907,7 @@ Eigen::MatrixXd lgbm_t::SHAP_values( const Eigen::MatrixXd & X , const int final
 				    C_API_PREDICT_CONTRIB , // SHAP values
 				    0 , // start_iteration
 				    final_iter , // Number of iteration for prediction, <= 0 means no limit
-				    params.c_str() ,
+				    worker_parameters(params).c_str() ,
 				    &out_len3 ,
 				    out_result );
 

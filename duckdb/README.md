@@ -206,6 +206,46 @@ the DuckDB-enabled `destrat` when given a DuckDB file.
 Formats are detected from the file header, not the extension, so `.db` suits
 both. Conflicting output options are rejected before any file is touched.
 
+## Parallel CLI runs
+
+Use `workers=N` for commands that process sample-list records independently.
+
+```sh
+luna study.lst workers=4 -o results.db -s 'STATS epoch'
+destrat results-*.db +STATS -r E CH
+```
+
+Luna applies the usual row and ID filters, then launches up to one process per
+selected record, capped by `N`. Each process handles a contiguous chunk. The
+example writes `results-0001.db` through `results-0004.db` and a corresponding
+`.log` file for each process. `-o results` uses the same shard names as
+`-o results.db`. `-d` and `-o --sqlite` also work. With
+`-t TABLES`, Luna writes text results under directories such as
+`TABLES/worker-0001/ID/` with logs such as `TABLES/worker-0001.log`. Specify `workers=1` to use the normal serial
+output layout.
+
+Workers write directly to their numbered outputs. Each worker replaces its
+database and log from a previous run. If you rerun with fewer workers, use a
+different prefix to keep older, higher-numbered shards out of your `destrat`
+glob. For `-t`, use a fresh output directory.
+Luna reports how many selected records have been processed and names any
+output that may be incomplete. Set `worker-progress=F` on the command line or
+`worker-progress<TAB>F` in an `@param-file` to hide the record counts.
+Workers read the original command-line variables, parameter files, and
+per-record `vars=` files. Ctrl-C stops the workers and exits
+with status `130`. A worker failure makes the run exit nonzero. Both leave
+output files and logs in place. After an unsuccessful run, check the worker
+statuses and logs before passing the output files to `destrat`.
+
+With `fail-list=`, each worker writes its own `*.fail-list.txt` next to its
+log. Commands read from stdin are replayed from a temporary file in the
+system temporary directory. Append mode and per-individual database templates
+are unavailable in parallel mode. Use individual-specific paths for files
+written by analysis commands.
+Each worker limits DuckDB, LightGBM, OpenMP, and SleepFM to one compute thread.
+If you set `srand`, Luna derives a different seed for each worker. Use the
+same worker count and selection to reproduce a randomized parallel run.
+
 ## Schema (version 1)
 
 One table per command and factor set, as in `-t` text tables: factors and

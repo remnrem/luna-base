@@ -21,12 +21,17 @@
 
 #include "luna.h"
 #include "main.h"
+#include "cli_workers.h"
+#include "helper/worker_context.h"
 #include "param.h"
 #include "tests/tests.h"
 #include "stats/dpp-fit.h"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <ctime>
+#include <memory>
 #include <cmath>
 #include <fftw3.h>
 
@@ -243,11 +248,207 @@ const start_override_t * find_start_override( const start_override_map_t & overr
   return NULL;
 }
 
+namespace fs = std::filesystem;
+
+struct worker_slice_t
+{
+  int first = 0;
+  int last = 0;
+  int seed = 0;
+};
+
+worker_slice_t worker_slice;
+
+int positive_integer(const std::string &value, const char *label)
+{
+  int number = 0;
+  const char *end = value.data() + value.size();
+  const auto parsed = std::from_chars(value.data(), end, number);
+  if (parsed.ec != std::errc() || parsed.ptr != end || number < 1)
+    throw std::runtime_error(std::string(label) + " must be a positive integer");
+  return number;
+}
+
+bool single_recording(const std::string &path)
+{
+  return path == "." || globals::param.has("-fs")
+    || Helper::file_extension(path, "edf") || Helper::file_extension(path, "rec")
+    || Helper::file_extension(path, "edfz") || Helper::file_extension(path, "edf.gz")
+    || Helper::file_extension(path, "sedf")
+    || (edf_t::has_lsf() && Helper::file_extension(path, "lsf"));
+}
+
+bool row_in_range(int row)
+{
+  return (globals::sample_list_min == -1 && globals::sample_list_max == -1)
+    || (row >= globals::sample_list_min && row <= globals::sample_list_max);
+}
+
+bool row_id_selected(const std::string &id)
+{
+  return (globals::sample_list_ids.empty() || globals::sample_list_ids.count(id))
+    && !globals::sample_list_ids_skips.count(id);
+}
+
+bool row_id_included(const std::string &id)
+{
+  return !globals::id_excludes.count(id)
+    && (globals::id_includes.empty() || globals::id_includes.count(id));
+}
+
+std::vector<std::string> sample_row(const std::string &line)
+{
+  auto fields = Helper::parse(line, "\t");
+  if (fields.size() < 2)
+    Helper::halt("requires (ID) | EDF file | (optional ANNOT files)");
+  return fields;
+}
+
+std::vector<int> selected_sample_rows()
+{
+  if (!fs::is_regular_file(fs::u8path(cmd_t::input)))
+    throw std::runtime_error("workers requires a sample-list file: " + cmd_t::input);
+  std::ifstream input = LunaIO::open_ifstream(cmd_t::input);
+  if (!input) throw std::runtime_error("could not open sample list " + cmd_t::input);
+  std::vector<int> rows;
+  std::string line;
+  int row = 0;
+  while (!input.eof() && !luna_cli::interrupted()) {
+    Helper::safe_getline(input, line);
+    if (input.bad() || (input.fail() && !input.eof()))
+      throw std::runtime_error("could not read sample list " + cmd_t::input);
+    if (line.empty()) continue;
+    if (!row_in_range(++row)) continue;
+    const auto id = cmd_t::remap_id(sample_row(line)[0]);
+    if (!row_id_selected(id) || !row_id_included(id)) continue;
+    if (cmd_t::plaintext_mode) {
+      for (const auto &component : fs::u8path(id))
+        if (component == "..")
+          throw std::runtime_error("worker text output requires IDs without parent path components: " + id);
+    }
+    rows.push_back(row);
+  }
+  return rows;
+}
+
+struct worker_paths_t
+{
+  const bool text = cmd_t::plaintext_mode;
+  const fs::path destination = fs::absolute(fs::u8path(Helper::expand(
+      text ? cmd_t::plaintext_root : cmd_t::stout_file))).lexically_normal();
+  const fs::path folder = text ? destination : destination.parent_path();
+  const std::string prefix = text ? "worker" : destination.stem().u8string();
+  const std::string extension = text ? ""
+    : (destination.has_extension() ? destination.extension().u8string() : ".db");
+  std::string name(size_t index) const
+  {
+    const auto number = std::to_string(index);
+    return prefix + "-" + (number.size() < 4 ? std::string(4 - number.size(), '0') : "")
+      + number;
+  }
+  fs::path output(size_t index) const { return folder / fs::u8path(name(index) + extension); }
+  fs::path log(size_t index) const
+  {
+    return folder / fs::u8path(name(index) + (Helper::iequals(extension, ".log") ? ".worker.log" : ".log"));
+  }
+  fs::path fail_list(size_t index) const
+  {
+    return folder / fs::u8path(name(index) + ".fail-list.txt");
+  }
+};
+
+bool output_exists(const fs::path &path)
+{
+  return fs::exists(fs::symlink_status(path));
+}
+
+void check_worker_journals(const fs::path &path)
+{
+  for (const char *suffix : {".wal", "-wal", "-shm", "-journal"}) {
+    auto file = path;
+    file += suffix;
+    if (output_exists(file))
+      throw std::runtime_error("worker database journal already exists: " + file.u8string());
+  }
+}
+
+int parallel_cli(int argc, char **argv, int requested)
+{
+  luna_cli::interrupt_handler signals;
+  if ((!cmd_t::plaintext_mode && cmd_t::stout_file.empty()) || cmd_t::append_stout_file
+      || cmd_t::stout_file == ":memory:"
+      || cmd_t::stout_file.find(globals::indiv_wildcard) != std::string::npos)
+    throw std::runtime_error("workers requires -o, -d or -t with a fixed output path");
+
+  const auto rows = selected_sample_rows();
+  if (luna_cli::interrupted()) return 130;
+  if (rows.empty()) {
+    std::cerr << "luna: no selected sample-list records\n";
+    return 0;
+  }
+
+  const bool has_script = !cmd_t::cmdline_cmds.empty();
+  std::string script;
+  if (!has_script) {
+    char c;
+    while (!luna_cli::interrupted() && std::cin.get(c)) script += c;
+    if (luna_cli::interrupted()) return 130;
+    if (std::cin.bad()) throw std::runtime_error("could not read command input");
+  }
+  const cmd_t commands = has_script ? cmd_t(true) : cmd_t(script, true);
+  if (commands.empty() || !commands.valid() || !commands.process_edfs())
+    throw std::runtime_error("workers requires sample-list commands");
+
+  const worker_paths_t paths;
+  if (paths.text) fs::create_directories(paths.folder);
+
+  const size_t count = std::min<size_t>(requested, rows.size());
+  std::vector<luna_cli::worker_job> jobs;
+  const auto seed = std::to_string(1 + std::time(nullptr) % (CRandom::IM - 1));
+  size_t start = 0;
+  for (size_t index = 1; index <= count; ++index) {
+    const size_t size = rows.size() / count + (index <= rows.size() % count);
+    const auto output = paths.output(index);
+    const auto log = paths.log(index);
+    if (!paths.text) check_worker_journals(output);
+    if (globals::write_naughty_list && output_exists(paths.fail_list(index)))
+      throw std::runtime_error("worker fail-list already exists: " + paths.fail_list(index).u8string());
+    std::vector<std::string> arguments{
+      argv[0], "--luna-worker", "0", std::to_string(rows[start]),
+      std::to_string(rows[start + size - 1]), std::to_string(index), seed
+    };
+    arguments.insert(arguments.end(), argv + 1, argv + argc);
+    jobs.push_back({std::move(arguments), log, output, size});
+    start += size;
+  }
+
+  std::cerr << "luna: processing " << rows.size() << " selected records with "
+            << count << " worker" << (count == 1 ? "" : "s") << '\n';
+  if (globals::write_log)
+    std::cerr << "luna: using separate worker logs instead of " << globals::log_file << '\n';
+
+  return luna_cli::run_workers(jobs, has_script ? nullptr : &script, globals::worker_progress);
+}
+
 }
 
 
 int main(int argc , char ** argv ) try
 {
+
+  std::unique_ptr<luna_cli::interrupt_handler> worker_signals;
+  if (argc > 1 && std::string(argv[1]) == "--luna-worker") {
+    if (argc < 8) throw std::runtime_error("invalid internal worker arguments");
+    luna_cli::set_worker_progress(argv[luna_cli::worker_progress_arg]);
+    worker_slice.first = positive_integer(argv[3], "worker first row");
+    worker_slice.last = positive_integer(argv[4], "worker last row");
+    luna_cli_worker_index = positive_integer(argv[5], "worker index");
+    worker_slice.seed = positive_integer(argv[6], "worker seed");
+    argv[6] = argv[0];
+    argv += 6;
+    argc -= 6;
+    worker_signals = std::make_unique<luna_cli::interrupt_handler>();
+  }
 
   // keep glibc malloc arenas within a ulimit -v cap (see duckdb/malloc_arena.h)
   luna_limit_malloc_arenas();
@@ -273,7 +474,10 @@ int main(int argc , char ** argv ) try
   std::set_new_handler(NoMem);
 
   global.init_defs();
-
+  if (worker_signals) {
+    CRandom::srand(luna_worker_seed(worker_slice.seed));
+    globals::bail_function = [](const std::string &message) { throw std::runtime_error(message); };
+  }
 
   //
   // display version info?
@@ -327,7 +531,7 @@ int main(int argc , char ** argv ) try
   std::string usage_msg = luna_base_version() +
     "\n"
     "primary usage: luna [sample-list|EDF" + std::string( edf_t::has_lsf() ? "|LSF" : "" ) + "] [n1] [n2] [id=ID] [@param-file] \n"
-    "                    [sig=s1,s2] [var1=val1] [-o out.db"
+    "                    [sig=s1,s2] [workers=N] [var1=val1] [-o out.db"
 #ifdef HAS_DUCKDB
     " [--sqlite]"
 #endif
@@ -565,6 +769,42 @@ int main(int argc , char ** argv ) try
     }
 #endif
 
+  const auto workers = cmd_t::vars.find("workers");
+  if (worker_signals) {
+    if (cmdline != NOPROC || worker_slice.first > worker_slice.last)
+      throw std::runtime_error("invalid worker slice");
+    globals::sample_list_min = worker_slice.first;
+    globals::sample_list_max = worker_slice.last;
+    globals::write_log = false;
+    const worker_paths_t paths;
+    const auto output = paths.output(luna_cli_worker_index);
+    if (cmd_t::plaintext_mode) {
+      if (!fs::create_directory(output))
+        throw std::runtime_error("worker text output already exists: " + output.u8string());
+      cmd_t::plaintext_root = output.u8string();
+    } else {
+      cmd_t::stout_file = output.u8string();
+    }
+    if (globals::write_naughty_list) {
+      const auto fail_list = paths.fail_list(luna_cli_worker_index);
+      if (output_exists(fail_list))
+        throw std::runtime_error("worker fail-list already exists: " + fail_list.u8string());
+      globals::naughty_list = fail_list.u8string();
+    }
+  } else if (workers != cmd_t::vars.end()) {
+    const int requested = positive_integer(workers->second, "workers");
+    if (cmdline != NOPROC || single_recording(cmd_t::input))
+      throw std::runtime_error("workers requires a sample-list analysis");
+    if (requested > 1) return parallel_cli(argc, argv, requested);
+    if (!cmd_t::plaintext_mode && cmd_t::stout_file.empty())
+      throw std::runtime_error("workers requires file output");
+  }
+
+  if (globals::write_naughty_list) {
+    auto file = LunaIO::open_ofstream(globals::naughty_list);
+    if (!file) throw std::runtime_error("could not initialize fail-list " + globals::naughty_list);
+  }
+
   //
   // mirror log to file?
   //
@@ -618,9 +858,15 @@ int main(int argc , char ** argv ) try
       // if using indiv-specific output databases, postpone this...
       if ( ! cmd_t::has_indiv_wildcard ) 
 	{
-	  // if not append-mode, first wipe it
-	  if ( ! cmd_t::append_stout_file ) 
-	    Helper::deleteFile( cmd_t::stout_file );
+	  if (worker_signals) {
+	    const auto output = fs::u8path(cmd_t::stout_file);
+	    check_worker_journals(output);
+	    if (fs::is_directory(fs::symlink_status(output)))
+	      throw std::runtime_error("worker database path is a directory: " + output.u8string());
+	    fs::remove(output);
+	  } else if (!cmd_t::append_stout_file) {
+	    Helper::deleteFile(cmd_t::stout_file);
+	  }
 	  
 	  attach_output( cmd_t::stout_file );
 	}
@@ -651,11 +897,11 @@ int main(int argc , char ** argv ) try
   int processed = 0, failed = 0;
   int actually_processed = 0;
   
-  while ( ! std::cin.eof()  )
+  while ( ! std::cin.eof() && !luna_cli::interrupted() )
     {
       cmd_t cmd ; // scans STDIN for next command
 	    
-      if ( cmd.empty() ) break; 
+      if ( cmd.empty() ) break;
 
       ++processed;
 
@@ -701,6 +947,7 @@ int main(int argc , char ** argv ) try
   else logger << failed << " of which failed\n";
   
   writer.close();
+  if (luna_cli::interrupted()) return 130;
   return globals::retcode;
 }
 catch (const std::exception &e)
@@ -731,56 +978,9 @@ void process_edfs( cmd_t & cmd )
   // Open sample-list, or working with single EDF (or ASCII file)?
   //
 
-  std::string f = cmd.data();
-
-  // use .edf (or .EDF extension, or .rec or .edfz or .edf.gz ) to
-  // indicate 'single EDF' mode, '.rec'
-
-  f = f.substr( (int)f.size() - 4 >= 0 ? (int)f.size() - 4 : 0 );
-
-  bool single_edf = Helper::iequals( f , ".edf" ) || Helper::iequals( f , ".rec" )
-    || ( edf_t::has_lsf() && Helper::iequals( f , ".lsf" ) );
-
-  if ( ! single_edf ) 
-    {
-
-      // also test .edfz or .edf.gz
-      f = cmd.data();
-      f = f.substr( (int)f.size() - 5 >= 0 ? (int)f.size() - 5 : 0 );
-      
-      if ( Helper::iequals( f , ".edfz" ) ) 
-	single_edf = true;
-      else 
-	{
-	  f = cmd.data();
-	  f = f.substr( (int)f.size() - 7 >= 0 ? (int)f.size() - 7 : 0 );
-	  if ( Helper::iequals( f , ".edf.gz" ) ) 
-	    single_edf = true;	      
-	}      
-    }
-  
-
-  // also allow .sedf for Luna summary EDF
-
-  if ( ! single_edf )
-    {
-      std::string f2 = cmd.data();
-      f2 = f2.substr( (int)f2.size() - 5 >= 0 ? (int)f2.size() - 5 : 0 );
-      if ( Helper::iequals( f2 , ".sedf" ) ) single_edf = true;
-    }
-  
-
-  // use presence of --fs command-line option to indicate 'single ASCII file' mode
-
-  bool single_txt = globals::param.has( "-fs" );
-  if ( single_txt ) single_edf = true;
-  
-
-  // use presence of '.' name to indicate an empty EDF
-  // also (below) allow '.' from SLIST, i.e. incase we have annot-only datasets
-
-  bool empty_edf = f == "." ;
-  if ( empty_edf ) single_edf = true;
+  const bool single_edf = single_recording(cmd.data());
+  const bool single_txt = globals::param.has("-fs");
+  const bool empty_edf = cmd.data() == ".";
 
   // Read this once for the whole input, rather than once per EDF.  The
   // override is applied below after an EDF has been created/attached and
@@ -853,10 +1053,10 @@ void process_edfs( cmd_t & cmd )
   // Start iterating through it
   //
   
-  int processed = 0;
+  int row = 0;
   int actual = 0;
 
-  while ( single_edf || ! EDFLIST.eof() )
+  while ( (single_edf || ! EDFLIST.eof()) && !luna_cli::interrupted() )
     {
 
       // each line should contain (tab-delimited)  
@@ -881,22 +1081,11 @@ void process_edfs( cmd_t & cmd )
 	  // might skip here	  
 	  //
 	  
-	  if ( globals::sample_list_min != -1 || globals::sample_list_max != -1 )
-	    {
-	      int line_n = processed + 1;
-	      if ( line_n < globals::sample_list_min || 
-		   line_n > globals::sample_list_max ) 
-		{
-		  ++processed;
-		  continue;
-		}
-	    }
-	  
-	  // parse by tabs
-	  
-	  tok = Helper::parse( line , "\t" );      
-	  if ( tok.size() < 2 ) 
-	    Helper::halt( "requires (ID) | EDF file | (optional ANNOT files)" );
+	  ++row;
+	  if (worker_slice.last && row > worker_slice.last) break;
+	  if (!row_in_range(row)) continue;
+
+	  tok = sample_row(line);
 
 	  // allow '.' missing value for annots?
 
@@ -948,28 +1137,8 @@ void process_edfs( cmd_t & cmd )
 	  // swap in new ID?
 	  rootname = cmd_t::remap_id( rootname );
 	  
-	  // else, do we have an 'ID' check? (id=ID does not match so skip)
-	  if ( globals::sample_list_ids.size() )
-	    {	      
-	      if ( globals::sample_list_ids.find( rootname )
-		   == globals::sample_list_ids.end() )
-		{
-		  ++processed;
-		  continue;
-		}
-	    }
+		  if (!row_id_selected(rootname)) continue;
 
-	  // skip=ID matches
-	  if ( globals::sample_list_ids_skips.size() )
-	    {	      
-	      if ( globals::sample_list_ids_skips.find( rootname )
-		   != globals::sample_list_ids_skips.end() )
-		{
-		  ++processed;
-		  continue;
-		}
-	    }
-	  
 	}
       else 
 	{
@@ -996,16 +1165,7 @@ void process_edfs( cmd_t & cmd )
       // File in exclude list? (or not in an include list?)
       //
 
-      bool include = true;
-
-      if ( globals::id_excludes.find( rootname ) != globals::id_excludes.end() )
-	include = false;
-
-      if ( globals::id_includes.size() != 0
-	   && globals::id_includes.find( rootname ) == globals::id_includes.end() )
-	include = false;
-
-      if ( ! include )
+      if (!row_id_included(rootname))
 	{
 	  logger << "\n"
 		 << "___________________________________________________________________\n"
@@ -1014,7 +1174,6 @@ void process_edfs( cmd_t & cmd )
 		 << "  **********************************\n"
 		 << "\n";
 
-	  ++processed;
 	  continue; // to the next EDF in the list
 	}
       
@@ -1025,7 +1184,7 @@ void process_edfs( cmd_t & cmd )
       
       logger  << "\n___________________________________________________________________\n"
 	      << "Processing: " << rootname 
-	      << " [ #" << processed+1 << " ]" << "\n";
+	      << " [ #" << (single_edf ? 1 : row) << " ]" << "\n";
       
 
       //
@@ -1279,9 +1438,9 @@ void process_edfs( cmd_t & cmd )
       // Check status of attached data, whatever the source
       //
 
-      if ( ! okay ) 
+      if ( ! okay )
 	{
-	  
+	  if (worker_slice.last) globals::retcode = 1;
 	  globals::problem = true;
 
 	  logger << "**warning: problem loading " 
@@ -1296,7 +1455,8 @@ void process_edfs( cmd_t & cmd )
 	    }
 	 	  
 	  writer.commit();
-
+	  luna_cli::report_worker_record();
+	  if (single_edf) break;
 	  continue;
 	}
 
@@ -1524,14 +1684,14 @@ void process_edfs( cmd_t & cmd )
       // Evaluate all commands
       //
 
-      bool cmd_okay = cmd.eval( edf );
+      const bool cmd_okay = cmd.eval( edf );
+      if (worker_slice.last && !cmd_okay) globals::retcode = 1;
       
 
       //
       // done 
       //
       
-      ++processed;
       ++actual;
 
       //
@@ -1539,6 +1699,7 @@ void process_edfs( cmd_t & cmd )
       //
 
       writer.commit();
+      luna_cli::report_worker_record();
 
 
       //
@@ -1940,6 +2101,8 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
 	Helper::quoted_parse( argv[i] , "=" );
 	  
       const bool is_key_value = tok.size() == 2;
+      if (!is_key_value && Helper::iequals(std::string(argv[i]).substr(0, 8), "workers="))
+        throw std::runtime_error("workers must be a positive integer");
       
       // if so, parse to see if it is a special variale
       // and make any settings changes;  this also
@@ -1947,7 +2110,7 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
       
       if ( is_key_value )
 	{
-	  cmd_t::parse_special( tok[0] , tok[1] ); 	      
+	  cmd_t::parse_special( Helper::iequals(tok[0], "workers") ? "workers" : tok[0], tok[1], false );
 	  continue;
 	}
       
@@ -2237,7 +2400,7 @@ void include_param_file( const std::string & paramfile )
 			 + "\n - see param-spaces and param-equals option possibly, which are set to T by default" 
 			 );
 	  
-	  cmd_t::parse_special( tok[0] , tok[1] );
+	  cmd_t::parse_special( Helper::iequals(tok[0], "workers") ? "workers" : tok[0], tok[1], false );
 	  
 	}
       

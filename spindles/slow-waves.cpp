@@ -560,7 +560,7 @@ void slow_waves_t::display_slow_waves( bool verbose , edf_t * edf  )
 	  
 	  // meta-data
 	  instance->set( "frq" , 1.0 / (double) w.interval_tp.duration_sec() );
-	  //instance->set( "dur" , w.interval_tp.duration_sec() );
+	  instance->set( "dur" , w.interval_tp.duration_sec() );
 	  instance->set( "slope"   , w.slope_n2() );
 	  instance->set( "p2p" , w.amplitude() );
 	  instance->set( "amp" ,  w.down_amplitude );

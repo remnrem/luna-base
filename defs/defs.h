@@ -386,6 +386,7 @@ struct globals
   static std::string force_startdate;
   
   static bool write_naughty_list;
+  static bool worker_progress;
   static std::string naughty_list;
   
   // all this many epoch difference between .eannot and EDF
