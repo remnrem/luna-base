@@ -33,7 +33,9 @@ int fn_luna_slbuilder( const std::string & filename );
 // POSIX directory traversal function (called from ftw() below)
 //
 
-#ifndef WINDOWS
+#if defined(__EMSCRIPTEN__)
+#include <filesystem>
+#elif !defined(WINDOWS)
 
 #include <ftw.h>
 
@@ -345,7 +347,11 @@ void Helper::build_sample_list( const std::vector<std::string> & tok0 , slist_t 
   for (int t=0;t<tok.size();t++)
     {      
       
-#ifndef WINDOWS
+#if defined(__EMSCRIPTEN__)
+      for (const auto &entry : std::filesystem::recursive_directory_iterator(Helper::expand(tok[t])))
+        if (entry.is_regular_file())
+          fn_luna_slbuilder(entry.path().string());
+#elif !defined(WINDOWS)
       // expands any ~ home folder
       if ( ftw( Helper::expand( tok[t] ).c_str() , fn_luna_slbuilder_ftw, 10 ) != 0 ) 
 	Helper::halt( "problem traversing folder " + tok[t] );      

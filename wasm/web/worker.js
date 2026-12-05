@@ -4,8 +4,9 @@ function collectFiles(fs, directory, root = directory) {
   return fs.readdir(directory).filter(name => name !== '.' && name !== '..').sort()
     .flatMap(name => {
       const path = directory + '/' + name;
-      if (fs.isDir(fs.lstat(path).mode)) return collectFiles(fs, path, root);
-      if (!fs.isFile(fs.lstat(path).mode)) return [];
+      const { mode } = fs.lstat(path);
+      if (fs.isDir(mode)) return collectFiles(fs, path, root);
+      if (!fs.isFile(mode)) return [];
       return [{ name: path.slice(root.length + 1), bytes: fs.readFile(path) }];
     });
 }
@@ -50,7 +51,7 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], s
 
     // Keep the recording's basename for Luna's individual ID. WORKERFS uses
     // the File backing store and reads slices as the CLI requests records.
-    const name = recording.name.replace(/[\\\t\r\n]/g, '_');
+    const name = recording.name.replace(/[/\\\t\r\n]/g, '_');
     const annotationBlobs = annotations.map((file, index) => ({
       name: annotationName(file, index),
       data: file
@@ -80,6 +81,6 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], s
     }, files.map(file => file.bytes.buffer));
   } catch (error) {
     flushLog();
-    self.postMessage({ type: 'error', message: error.message ?? String(error) });
+    self.postMessage({ type: 'error', message: error.message ?? String(error), stack: error.stack });
   }
 }, { once: true });

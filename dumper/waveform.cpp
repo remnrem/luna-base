@@ -34,7 +34,9 @@
 #include <map>
 #include <set>
 #include <vector>
-#ifdef WINDOWS
+#if defined(__EMSCRIPTEN__)
+#include <filesystem>
+#elif defined(WINDOWS)
 #include <direct.h>
 #include <windows.h>
 #else
@@ -45,7 +47,9 @@
 
 namespace {
 
+#ifndef __EMSCRIPTEN__
 std::vector<std::string> * g_recursive_lwf_files = NULL;
+#endif
 
 const char * const LWF_MAGIC = "LWF1";
 const int LWF_VERSION = 3;
@@ -284,7 +288,7 @@ std::vector<std::string> list_lwf_files( const std::string & dir )
 }
 
 
-#ifndef WINDOWS
+#if !defined(WINDOWS) && !defined(__EMSCRIPTEN__)
 
 int fn_luna_lwf_ftw(const char * fpath, const struct stat *ptr, int type )
 {
@@ -297,7 +301,7 @@ int fn_luna_lwf_ftw(const char * fpath, const struct stat *ptr, int type )
   return 0;
 }
 
-#else
+#elif defined(WINDOWS)
 
 void fn_luna_lwf_win( const std::string & fpath )
 {
@@ -337,6 +341,11 @@ void fn_luna_lwf_win( const std::string & fpath )
 std::vector<std::string> list_lwf_files_recursive( const std::string & dir )
 {
   std::vector<std::string> files;
+#ifdef __EMSCRIPTEN__
+  for (const auto &entry : std::filesystem::recursive_directory_iterator(Helper::expand(dir)))
+    if (entry.is_regular_file() && Helper::file_extension(entry.path().string(), "lwf"))
+      files.push_back(entry.path().string());
+#else
   g_recursive_lwf_files = &files;
 
 #ifndef WINDOWS
@@ -350,6 +359,7 @@ std::vector<std::string> list_lwf_files_recursive( const std::string & dir )
 #endif
 
   g_recursive_lwf_files = NULL;
+#endif
   std::sort( files.begin() , files.end() );
   return files;
 }

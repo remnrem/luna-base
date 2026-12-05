@@ -8,6 +8,7 @@ const tables = get('tables');
 const preview = get('preview');
 const previewNote = get('preview-note');
 const decoder = new TextDecoder();
+const headerDecoder = new TextDecoder('iso-8859-1');
 const previewBytes = 512 * 1024;
 const previewRows = 200;
 
@@ -30,7 +31,7 @@ recording.addEventListener('change', async () => {
   metadata.textContent = '';
   if (!file) return;
   try {
-    const header = decoder.decode(await file.slice(0, 256).arrayBuffer());
+    const header = headerDecoder.decode(await file.slice(0, 256).arrayBuffer());
     if (recording.files[0] !== file) return;
     const field = (offset, width) => header.slice(offset, offset + width).trim();
     const channels = Number(field(252, 4));
