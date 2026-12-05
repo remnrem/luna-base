@@ -1,10 +1,10 @@
 # Luna Online
 
-Luna Online runs the existing Luna CLI in a browser. Select a local EDF, optionally attach Luna annotation files, and enter a command script. Each run uses a fresh Web Worker. The page shows stdout and stderr in the console and lets you browse and download Luna's text tables. The recording, its name, the command script, and the results stay in the browser. The static host serves the application files.
+Luna Online runs the existing Luna CLI in a browser. Drop a local EDF and optional annotation files together, or use the file pickers, then enter a command script. Each run uses a fresh Web Worker. The page shows stdout and stderr in the console and lets you browse and download Luna's text tables. DuckDB can query those tables locally. The recording, its name, the command script, and the results stay in the browser. The static host serves the application files.
 
 ## Build and serve
 
-Use a Git checkout, GNU Make, CMake, curl, and the Emscripten SDK version listed in `emscripten-version`. The build downloads and checks FFTW 3.3.10, then cross-compiles it as a static, single-threaded double-precision library. It compiles Luna with `-O3`, GNU C++17, and portable Eigen, and links at `-O1` with a 2 MiB stack. The larger stack accommodates Luna's command registration, and the link optimization level keeps build times practical. SQLite, zlib, and the signal-processing dependencies come from the source tree.
+Use a Git checkout, GNU Make, CMake, curl, Node.js and npm for bundling DuckDB, and the Emscripten SDK version listed in `emscripten-version`. The build downloads and checks FFTW 3.3.10, then cross-compiles it as a static, single-threaded double-precision library. It also builds LightGBM 4.6.0 without OpenMP and stages the locked DuckDB-Wasm 1.32.0 package. Luna uses `-O3`, GNU C++17, and portable Eigen, and links at `-O1` with a 2 MiB stack. The larger stack accommodates Luna's command registration, and the link optimization level keeps build times practical. SQLite, zlib, and the signal-processing dependencies come from the source tree.
 
 ```sh
 sdk=$(cat wasm/emscripten-version)
@@ -17,6 +17,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
 Open `http://127.0.0.1:8000/`. The default target stages `luna.js`, `luna.wasm`, and the static app in `dist/`. Build objects and dependencies live in `wasm/build/`. Set `FFTW_ARCHIVE` to an existing copy of the pinned archive for offline reuse. For the experimental SIMD variant, use `WASM_SIMD=1 DIST_DIR="$PWD/wasm/build/dist-simd" ./wasm/build.sh`. That enables compiler SIMD for Luna while both variants use the same scalar FFTW build.
+
+For a smaller distribution, use `WASM_LIGHTGBM=0 WASM_DUCKDB=0 DIST_DIR="$PWD/wasm/build/dist-lite" ./wasm/build.sh`. DuckDB loads its single-threaded WASM engine only when you load result tables. It uses WebAssembly exception handling in current browsers.
 
 Host the distribution as a directory on any static HTTPS server with `application/wasm` for the WASM binary and a JavaScript MIME type for the modules. The worker uses the same origin as the page. A site-level Content Security Policy must allow same-origin scripts, workers and fetches, and WebAssembly compilation via `'wasm-unsafe-eval'`. There is no cross-origin isolation requirement. Use a recent Chromium, Firefox, or Safari browser. Gzip previews require `DecompressionStream`. The raw download remains available if previewing fails.
 
@@ -32,7 +34,13 @@ PSD sig=C3
 
 Use a newline or `&` between commands. `HEADERS` lists channel labels and sampling rates. `DESC` prints a recording summary to the console. For PSD across the recording, enter `PSD sig=C3` by itself. The table selector includes the command and stratum in each filename. Previews show at most 200 rows, and downloads contain the complete individual result files.
 
-The input accepts one uncompressed EDF or EDF+ recording and multiple Luna-supported annotation files with suffixes such as `.annot`, `.eannot`, `.xml`, `.tsv`, or `.txt`. Embedded EDF+ annotations are handled by Luna. Relative files written by commands are collected with the tables. A run uses Luna's `-t` text output path. SQLite remains linked for CLI internals. DuckDB output, LSF, LightGBM-dependent functions such as POPS and CTYPES, and ONNX Runtime inference are unavailable. The browser app exposes a recording and its annotations as inputs, so commands requiring other model or configuration files have no picker for those files. Native subprocess workers and language bindings are outside this browser target.
+The input accepts one uncompressed EDF or EDF+ recording and multiple Luna-supported annotation files with suffixes such as `.annot`, `.eannot`, `.xml`, `.tsv`, or `.txt`. A drop replaces the annotation selection. A drop containing an EDF also selects that recording. Embedded EDF+ annotations are handled by Luna. Relative files written by commands are collected with the tables. A run uses Luna's `-t` text output path. SQLite remains linked for CLI internals.
+
+Select your POPS model and its companion files with the model picker. Luna sees their original basenames in the read-only `/models/` directory. For an `s2` model and an EEG channel named C3, use `RUN-POPS sig=C3 lib=s2 path=/models`. Keep the files from one model release together. The app supplies no model files. For CTYPES prediction tables, put `REPORT ensure cmd=CTYPES fac=CH,CTYPE vars=PP` before `CTYPES path=/models ...`.
+
+After an analysis, select **Load result tables** under **DuckDB**. The panel lists the SQL table names and accepts queries such as `SELECT CH, AVG(PSD) FROM "PSD_B_CH" GROUP BY CH`. You can download the first 200 query rows as CSV. DuckDB infers SQL column types from the text tables, keeps `ID` as text, and maps Luna's `NA` output to SQL `NULL`. Starting another analysis clears the database. The complete Luna text tables are available in **Results**.
+
+The browser CLI excludes the native DuckDB `-d` writer, LSF, ONNX Runtime, subprocess workers, and language bindings.
 
 WORKERFS mounts recordings read-only. A 256 KiB read-ahead buffer keeps sequential record reads from repeatedly opening small File slices. Decoded samples, working buffers and generated files still consume browser memory. For example, `RE` can load the entire recording when converting a plain EDF to EDF+. Cancel terminates the worker and clears the current run. Reloading the page clears local app state.
 

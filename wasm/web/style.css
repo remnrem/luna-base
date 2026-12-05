@@ -18,7 +18,12 @@ form, section {
   border-radius: .4rem;
 }
 label { font-weight: 600; }
-form > label { display: block; margin-top: .8rem; }
+form > label, #file-drop label { display: block; margin-top: .8rem; }
+#file-drop { border: 1px dashed #82939f; border-radius: .25rem; padding: .7rem; }
+#file-drop.dragging { border-color: #1d5268; background: #eef6f8; }
+#file-drop p, #model-path, #sql-tables { margin: .25rem 0; color: #435663; font-size: .9rem; }
+#file-message:empty, #sql-tables:empty { display: none; }
+#sql-form { margin-top: .6rem; }
 form > label:first-child, h2 { margin-top: 0; }
 input, textarea, select, button { font: inherit; }
 input, textarea { margin-top: .25rem; }
@@ -43,7 +48,7 @@ button {
 }
 #run { background: #1d5268; color: white; }
 button:disabled { opacity: .55; cursor: default; }
-#preview, #log { overflow: auto; max-height: 24rem; }
+#preview, #sql-preview, #log { overflow: auto; max-height: 24rem; }
 #log { background: #eef3f6; padding: .65rem; min-height: 2rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 table { border-collapse: collapse; width: 100%; margin-top: .75rem; font-size: .9rem; }
 th, td { padding: .25rem .5rem; border-bottom: 1px solid #dbe3e9; text-align: left; white-space: pre; }

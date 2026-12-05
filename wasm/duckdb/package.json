@@ -1,0 +1,8 @@
+{
+  "name": "luna-online-duckdb",
+  "private": true,
+  "dependencies": {
+    "@duckdb/duckdb-wasm": "1.32.0",
+    "esbuild": "0.25.12"
+  }
+}

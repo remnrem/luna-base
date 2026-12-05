@@ -10,6 +10,10 @@ OBJECTS = $(addprefix $(BUILD)/obj/,$(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o))
 
 COMMON = -O3 $(SIMD_FLAGS) -MMD -MP -I. -I"$(FFTW)/include"
 CXXFLAGS = $(COMMON) -std=gnu++17 -fexceptions -DEIGEN_DONT_VECTORIZE
+ifneq ($(LIGHTGBM),)
+CXXFLAGS += -I"$(LIGHTGBM)/include" -DHAS_LGBM -DLUNA_LGBM_VERSION='"$(LIGHTGBM_VERSION)"'
+LIGHTGBM_LIB = $(LIGHTGBM)/lib_lightgbm.a
+endif
 CFLAGS = $(COMMON) -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION
 # Keep -O3 on each translation unit. The whole-module -O3 pass is
 # substantially slower on the CLI's large command registration function.
@@ -22,8 +26,8 @@ LINK_FLAGS = -O1 $(SIMD_FLAGS) -fexceptions -sMODULARIZE=1 -sEXPORT_ES6=1 \
 .PHONY: all
 all: $(BUILD)/luna.js
 
-$(BUILD)/luna.js: $(OBJECTS) $(FFTW)/lib/libfftw3.a wasm/Makefile
-	$(CXX) $(LINK_FLAGS) -o "$@" $(OBJECTS) "$(FFTW)/lib/libfftw3.a"
+$(BUILD)/luna.js: $(OBJECTS) $(FFTW)/lib/libfftw3.a $(LIGHTGBM_LIB) wasm/Makefile
+	$(CXX) $(LINK_FLAGS) -o "$@" $(OBJECTS) "$(FFTW)/lib/libfftw3.a" $(LIGHTGBM_LIB)
 
 $(BUILD)/obj/%.o: %.cpp wasm/Makefile
 	@mkdir -p "$(@D)"

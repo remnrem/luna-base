@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { makeAnnotations, makeEdf } from './fixtures.mjs';
 
@@ -21,6 +22,8 @@ const malformed = join(work, 'bad.edf');
 const benchRuns = Number(process.env.BENCHMARK_RUNS || 0);
 const real = process.env.REAL_EDF && resolve(process.env.REAL_EDF);
 const realSig = process.env.REAL_SIG || 'EEG';
+const popsDir = process.env.POPS_MODEL_DIR && resolve(process.env.POPS_MODEL_DIR);
+const popsLib = process.env.POPS_LIB || 's2';
 const absTol = 1e-7;
 const relTol = 1e-5;
 const eventTimeTol = 1e-6;
@@ -41,8 +44,20 @@ const tests = [
 ];
 if (real) tests.push({ name: 'real EDF PSD', file: real, script: 'DESC\nHEADERS\nPSD sig=' + realSig,
   required: ['HEADERS_CH.txt', 'PSD_B_CH.txt'] });
+if (popsDir) {
+  assert.ok(real, 'POPS_MODEL_DIR requires REAL_EDF');
+  tests.push({ name: 'real EDF LightGBM inference', file: real,
+    models: readdirSync(popsDir, { withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.startsWith(popsLib + '.'))
+      .map(entry => join(popsDir, entry.name)),
+    script: 'RUN-POPS sig=' + realSig + ' lib=' + popsLib + ' path=/models edger=F',
+    required: ['RUN-POPS_E.txt'] });
+}
 
 const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'worker.js': 'text/javascript',
+  'inputs.js': 'text/javascript', 'sql.js': 'text/javascript',
+  'duckdb/duckdb.mjs': 'text/javascript', 'duckdb/duckdb-browser-eh.worker.js': 'text/javascript',
+  'duckdb/duckdb-eh.wasm': 'application/wasm',
   'luna.js': 'text/javascript', 'luna.wasm': 'application/wasm', 'style.css': 'text/css', 'version.txt': 'text/plain' };
 const server = createServer((req, res) => {
   const name = req.url === '/' ? 'index.html' : req.url.slice(1);
@@ -65,11 +80,11 @@ function scanFiles(directory) {
 }
 
 let nativeCount = 0;
-function nativeRun({ script, file = fixture, annots = false }, profile = false) {
+function nativeRun({ script, file = fixture, annots = false, models }, profile = false) {
   const output = join(work, 'native-' + ++nativeCount);
   const args = [basename(file), '-t', output];
   if (annots) args.push('annot-file=' + annotations.join(','));
-  args.push('-s', script + '\n');
+  args.push('-s', (models ? script.replace('path=/models', 'path="' + dirname(models[0]) + '"') : script) + '\n');
   const start = performance.now();
   const result = spawnSync(luna, args, {
     cwd: dirname(file), encoding: 'utf8',
@@ -147,9 +162,10 @@ function compare(expected, actual) {
   return report;
 }
 
-async function select(page, { file = fixture, annots = false, script }) {
+async function select(page, { file = fixture, annots = false, models = [], script }) {
   await page.locator('#recording').setInputFiles(file);
   await page.locator('#annotations').setInputFiles(annots ? annotations : []);
+  await page.locator('#models').setInputFiles(models);
   await page.locator('#script').fill(script);
 }
 
@@ -183,7 +199,8 @@ async function browserRun(page, test, profile = false) {
       }
     };
     task.postMessage({ recording: document.querySelector('#recording').files[0],
-      annotations: [...document.querySelector('#annotations').files], script, profile });
+      annotations: [...document.querySelector('#annotations').files],
+      models: [...document.querySelector('#models').files], script, profile });
   }), { script: test.script, profile });
   result.files = new Map(result.files.map(([name, bytes]) => [name, Buffer.from(bytes)]));
   result.openMs = openTime(result.log);
@@ -192,7 +209,7 @@ async function browserRun(page, test, profile = false) {
 
 async function appRun(page, { file = fixture, signal = 'C3', annots = false } = {}) {
   await select(page, { file, annots, script: 'HEADERS\nPSD sig=' + signal });
-  await page.getByRole('button', { name: 'Run' }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.locator('#status').filter({ hasText: /^Finished/ }).waitFor();
   await page.locator('#tables').selectOption({ label: basename(file).slice(0, -4) + '/PSD_B_CH.txt' });
   await page.locator('#preview th', { hasText: 'PSD' }).first().waitFor();
@@ -206,18 +223,64 @@ async function appRun(page, { file = fixture, signal = 'C3', annots = false } = 
 }
 
 async function appRegressions(page) {
+  await select(page, { annots: true, script: 'HEADERS\nPSD sig=C3\nANNOTS' });
+  await page.evaluate(() => {
+    const edf = document.querySelector('#recording');
+    const annots = document.querySelector('#annotations');
+    const transfer = new DataTransfer();
+    for (const file of [...edf.files, ...annots.files]) transfer.items.add(file);
+    edf.value = annots.value = '';
+    document.querySelector('#file-drop').dispatchEvent(new DragEvent('drop', {
+      dataTransfer: transfer, bubbles: true, cancelable: true
+    }));
+  });
+  assert.match(await page.locator('#file-message').textContent(), /external events\.annot.*extra events\.tsv/);
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('#status').filter({ hasText: /^Finished/ }).waitFor();
+  await page.locator('#tables').selectOption({ label: 'mixed rates/ANNOTS_ANNOT_INST_T.txt' });
+  await page.locator('#preview td', { hasText: 'SecondFile' }).waitFor();
+  if (await page.locator('#sql-section').isVisible()) {
+    await page.locator('#load-sql').click();
+    await page.waitForFunction(() => !document.querySelector('#sql-form').hidden ||
+      !document.querySelector('#load-sql').disabled);
+    assert.equal(await page.locator('#sql-form').isVisible(), true, await page.locator('#sql-status').textContent());
+    await page.locator('#query').fill('SELECT count(*) AS bands, max(PSD) AS peak FROM "PSD_B_CH" WHERE CH = \'C3\'');
+    await page.locator('#run-sql').click();
+    await page.locator('#sql-status').filter({ hasText: '1 row' }).waitFor();
+    assert.ok(Number(await page.locator('#sql-preview tbody td').first().textContent()) >= 5);
+    assert.ok(Number(await page.locator('#sql-preview tbody td').last().textContent()) > 0);
+    const download = page.waitForEvent('download');
+    await page.locator('#download-query').click();
+    const saved = await download;
+    assert.equal(saved.suggestedFilename(), 'luna-query.csv');
+    assert.match(readFileSync(await saved.path(), 'utf8'), /^bands,peak\r?\n\d+,\d/);
+    await page.locator('#query').fill("SELECT * FROM read_csv('unregistered.csv')");
+    await page.locator('#run-sql').click();
+    await page.locator('#sql-status').filter({ hasText: /disabled|not allowed|permission/i }).waitFor();
+  }
   const renderMs = await appRun(page, { annots: true });
   await select(page, { script: Array(80).fill('PSD sig=C3,C4 spectrum epoch').join('\n') });
-  await page.getByRole('button', { name: 'Run' }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.locator('#status').filter({ hasText: 'Analyzing' }).waitFor();
   await page.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await page.locator('#status').textContent(), 'Cancelled');
   assert.equal(await page.locator('#download').isDisabled(), true);
   await select(page, { file: malformed, script: 'HEADERS' });
-  await page.getByRole('button', { name: 'Run' }).click();
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.locator('#status').filter({ hasText: /Failed \(exit 1\)/ }).waitFor();
   await appRun(page);
   return renderMs;
+}
+
+async function lightgbmRegression(page) {
+  const models = ['mod', 'ftr', 'cls'].map(ext => fileURLToPath(new URL('./models/ct-smoke.' + ext, import.meta.url)));
+  await select(page, { models, script: 'REPORT ensure cmd=CTYPES fac=CH,CTYPE vars=PP\n' +
+    'CTYPES path=/models lib=ct-smoke sig=C3 ignore-staging=T num-epoch=2' });
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('#status').filter({ hasText: /^Finished/ }).waitFor();
+  await page.locator('#tables').selectOption({ label: 'mixed rates/CTYPES_CH_CTYPE.txt' });
+  await page.locator('#preview tr').filter({ hasText: 'LOW0.549834' }).waitFor();
+  await page.locator('#preview tr').filter({ hasText: 'HIGH0.450166' }).waitFor();
 }
 
 function benchmarkTests() {
@@ -334,7 +397,8 @@ try {
         const errors = [
           { script: 'NONEXISTENT-COMMAND', reason: /did not recognize command/i },
           { script: 'HEADERS', file: malformed, reason: /corrupt EDF/i },
-          { script: 'CTYPES', reason: /requires LightGBM/i },
+          { script: 'CTYPES', reason: /lightgbm/i.test(record.builds.version)
+            ? /ct1\.mod can not be opened/i : /requires LightGBM/i },
           { script: 'WRITE-LSF file=out.lsf', reason: /LSF support requires/i },
           { script: 'ORT', reason: /ORT support was not compiled/i }
         ];
@@ -345,8 +409,11 @@ try {
           assert.equal(result.files.size, 0);
         }
         const renderMs = await appRegressions(page);
+        if (/lightgbm/i.test(record.builds.version)) await lightgbmRegression(page);
         record.portability.push({ browser: name, version: browser.version(),
-          invalidInputs: errors.length, cancellation: true, repeatedRuns: true, download: true, renderMs });
+          invalidInputs: errors.length, cancellation: true, repeatedRuns: true, download: true,
+          dragAndDrop: true, duckdb: record.builds.version.includes('DuckDB-Wasm'),
+          lightgbm: /lightgbm/i.test(record.builds.version), renderMs });
       }
       if (name === engines[0] && benchRuns) record.benchmarks[name] = await benchmark(page, bench);
       assert.deepEqual(unexpected, [], 'unexpected browser network requests');

@@ -1,5 +1,7 @@
 # Luna Online validation and benchmarks
 
+The tests and timings below describe the initial build. The extended distribution has a separate validation section at the end of this report.
+
 ## Scientific validation
 
 Native Luna passed all 276 integrated checks with optional LightGBM, DuckDB, and ONNX Runtime support disabled. The native and browser builds used the same C++ revision on macOS 15.2 with an Apple M1 Max and 32 GiB of RAM. The native compiler was Apple Clang 16.0.0. The browser build used Emscripten 6.0.6. Both used FFTW 3.3.10.
@@ -62,3 +64,13 @@ The overnight PSG initially took 16.2 seconds with a separate synchronous Blob r
 An analysis can exhaust browser memory even when the input stays in WORKERFS. The 8-hour spindle run reached 1.60 GiB of linear memory for a 7.03 MiB recording. In a separate test, converting the 2.02 GiB plain EDF with `RE` exhausted the WASM heap because the EDF-to-EDF+ path loaded the recording before applying the mask. The masked PSD test exercised the same late records with bounded memory.
 
 Keep the scalar distribution as the default. Profile spindle working buffers and the EDF-to-EDF+ conversion path before expanding large-recording support. The GitHub Actions workflow is ready to build, validate and upload a versioned static artifact. Its first hosted run is pending.
+
+## LightGBM, DuckDB, and file drop
+
+The extended build links LightGBM 4.6.0 directly into the Luna WASM module. On a local 9-hour SHHS recording, `RUN-POPS sig=EEG lib=s2 edger=F` produced identical labels and timing for all 1,084 epochs in Chromium and native Luna using LightGBM 4.6.0. Of those epochs, 80 had at least one posterior difference above the original generic tolerance. The largest difference was 0.006 in N2 probability and in confidence. Aggregate `PRF` differed by up to 0.0038 in its reported units. Running the same comparison with native LightGBM 4.2.0 reproduced the differences. The strict native comparison continues to report these differences.
+
+To repeat that comparison, set `POPS_MODEL_DIR` to the directory containing the model files and `POPS_LIB` to the model basename (default `s2`). Set `REAL_EDF`, `REAL_SIG`, and `LUNA_NATIVE` to point to the recording, channel, and a LightGBM-enabled native build. The browser mounts the selected model files at `/models`. The optional strict comparison reports probabilities separately from categorical output and exits nonzero when values exceed tolerance.
+
+The default Chromium, Firefox, and WebKit suites each passed all 11 native comparisons, a mixed EDF and two-annotation drop, a DuckDB aggregation and CSV download, and the test that blocks SQL access to external files. Each browser also loaded a tiny synthetic LightGBM model through the file picker and returned the native CTYPES probabilities `0.549834` and `0.450166`. The fixture uses one feature and one iteration, trained on 32 values `i/32` with class labels `i >= 16`. It tests inference and model-file mounting.
+
+The extended Luna WASM module is 31,225,126 bytes or 7,331,069 bytes gzipped. The separate DuckDB-Wasm module is 34,242,586 bytes before compression and loads on demand. [DuckDB-Wasm query and export documentation](https://duckdb.org/docs/current/clients/wasm/query)

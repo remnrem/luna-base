@@ -53,7 +53,7 @@ jobs:
             https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf \
             -o SC4001E0-PSG.edf
           echo '2b40a18adf76af69a42d6db1f30f31d26b369f6d27ca0050ef30147ef892b131  SC4001E0-PSG.edf' | sha256sum --check
-      - name: Compare Chromium and Firefox with native Luna
+      - name: Compare native results and exercise browser features
         run: |
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/luna-browser/node_modules/playwright" \
           REAL_EDF="$RUNNER_TEMP/SC4001E0-PSG.edf" REAL_SIG=EEG_Fpz_Cz LARGE_SEEK=1 \
@@ -64,6 +64,8 @@ jobs:
           cat dist/version.txt >> "$GITHUB_STEP_SUMMARY"
           printf '\nWASM bytes: %s\n\nGzip bytes: %s\n' \
             "$(wc -c < dist/luna.wasm)" "$(gzip -n -c dist/luna.wasm | wc -c)" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nDuckDB-Wasm bytes: %s\n' \
+            "$(wc -c < dist/duckdb/duckdb-eh.wasm)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
         with:
           name: luna-online-${{ github.sha }}

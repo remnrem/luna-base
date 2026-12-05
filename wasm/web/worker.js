@@ -1,4 +1,5 @@
 import createLuna from './luna.js';
+import { annotationSuffix, edfSuffix } from './inputs.js';
 
 function collectFiles(fs, directory, root = directory) {
   return fs.readdir(directory).filter(name => name !== '.' && name !== '..').sort()
@@ -12,7 +13,7 @@ function collectFiles(fs, directory, root = directory) {
 }
 
 function annotationName(file, index) {
-  const suffix = file.name.match(/\.(?:eannot\.txt|annot|eannot|xml|tsv|txt|ameta|stages)$/i)?.[0];
+  const suffix = file.name.match(annotationSuffix)?.[0];
   if (!suffix) throw new Error('Unsupported annotation format: ' + file.name);
   return 'annotations-' + (index + 1) + suffix.toLowerCase();
 }
@@ -43,7 +44,7 @@ function bufferRecording(fs, path) {
   };
 }
 
-self.addEventListener('message', async ({ data: { recording, annotations = [], script, profile = false } }) => {
+self.addEventListener('message', async ({ data: { recording, annotations = [], models = [], script, profile = false } }) => {
   let lines = [];
   function flushLog() {
     if (lines.length) self.postMessage({ type: 'log', lines });
@@ -55,7 +56,7 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], s
   }
 
   try {
-    if (!recording || !/\.edf$/i.test(recording.name)) throw new Error('Select an .edf recording.');
+    if (!recording || !edfSuffix.test(recording.name)) throw new Error('Select an .edf recording.');
     if (!script?.trim() || script.includes('\0')) throw new Error('Enter a Luna command.');
 
     const start = performance.now();
@@ -71,6 +72,7 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], s
     const mountStart = performance.now();
     const { FS, WORKERFS } = luna;
     FS.mkdir('/input');
+    FS.mkdir('/models');
     FS.mkdir('/output');
     FS.mkdir('/output/tables');
     FS.mkdir('/output/files');
@@ -85,6 +87,15 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], s
     FS.mount(WORKERFS, {
       blobs: [{ name, data: recording }, ...annotationBlobs]
     }, '/input');
+    const modelNames = new Set();
+    const modelBlobs = models.map(file => {
+      if (!file.name || /^\.{1,2}$|[/\\\x00-\x1f]/.test(file.name) || modelNames.has(file.name)) {
+        throw new Error('Invalid or duplicate model filename: ' + file.name);
+      }
+      modelNames.add(file.name);
+      return { name: file.name, data: file };
+    });
+    if (modelBlobs.length) FS.mount(WORKERFS, { blobs: modelBlobs }, '/models');
     bufferRecording(FS, '/input/' + name);
     FS.chdir('/output/files');
     FS.symlink('/input/' + name, name);

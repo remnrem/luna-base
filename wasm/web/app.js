@@ -1,6 +1,10 @@
+import { annotationSuffix, edfSuffix } from './inputs.js';
+import { resultDatabase } from './sql.js';
+
 const get = id => document.getElementById(id);
 const recording = get('recording');
 const annotations = get('annotations');
+const models = get('models');
 const script = get('script');
 const status = get('status');
 const log = get('log');
@@ -21,9 +25,53 @@ fetch('./version.txt').then(response => {
   return response.text();
 }).then(version => {
   get('version').textContent = version;
+  get('sql-section').hidden = !version.includes('DuckDB-Wasm');
 }).catch(error => {
   get('version').textContent = error.message;
 });
+
+const dropZone = get('file-drop');
+const fileMessage = get('file-message');
+const hasFiles = event => event.dataTransfer?.types.includes('Files');
+
+for (const eventName of ['dragover', 'drop']) {
+  document.addEventListener(eventName, event => {
+    if (hasFiles(event)) event.preventDefault();
+  });
+}
+dropZone.addEventListener('dragover', event => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = worker ? 'none' : 'copy';
+  dropZone.classList.toggle('dragging', !worker);
+});
+dropZone.addEventListener('dragleave', event => {
+  if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove('dragging');
+});
+dropZone.addEventListener('drop', event => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dropZone.classList.remove('dragging');
+  if (worker) return;
+  const files = [...event.dataTransfer.files];
+  const edfs = files.filter(file => edfSuffix.test(file.name));
+  const annots = files.filter(file => annotationSuffix.test(file.name));
+  if (edfs.length > 1 || edfs.length + annots.length !== files.length || files.length === 0) {
+    fileMessage.textContent = 'Drop one EDF and supported annotation files.';
+    return;
+  }
+  const select = (input, chosen) => {
+    const transfer = new DataTransfer();
+    chosen.forEach(file => transfer.items.add(file));
+    input.files = transfer.files;
+  };
+  if (edfs.length) select(recording, edfs);
+  select(annotations, annots);
+  if (edfs.length) recording.dispatchEvent(new Event('change'));
+  fileMessage.textContent = annots.length ? annots.map(file => file.name).join(', ') : '';
+});
+
+annotations.addEventListener('change', () => { fileMessage.textContent = ''; });
 
 recording.addEventListener('change', async () => {
   const file = recording.files[0];
@@ -53,7 +101,7 @@ recording.addEventListener('change', async () => {
 });
 
 function setRunning(active) {
-  for (const input of [recording, annotations, script, get('run')]) input.disabled = active;
+  for (const input of [recording, annotations, models, script, get('run')]) input.disabled = active;
   get('cancel').disabled = !active;
 }
 
@@ -75,6 +123,7 @@ function displayFiles(files) {
   results = files;
   tables.replaceChildren(...files.map((file, index) => new Option(file.name.replace(/^tables\//, ''), index)));
   tables.disabled = get('download').disabled = files.length === 0;
+  resultDatabase.setFiles(files);
   showPreview();
 }
 
@@ -178,7 +227,9 @@ get('analysis').addEventListener('submit', event => {
     run.addEventListener('error', event => {
       if (worker === run) stop('Error: ' + (event.message || 'Could not start the Luna worker.'));
     });
-    run.postMessage({ recording: recording.files[0], annotations: [...annotations.files], script: script.value });
+    run.postMessage({
+      recording: recording.files[0], annotations: [...annotations.files], models: [...models.files], script: script.value
+    });
   } catch (error) {
     stop('Error: ' + error.message);
   }

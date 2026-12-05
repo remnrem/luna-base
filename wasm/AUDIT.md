@@ -1,5 +1,7 @@
 # Luna WASM compatibility audit
 
+This audit describes the initial build. The extended distribution links LightGBM 4.6.0 without OpenMP and loads DuckDB-Wasm in a separate browser worker on demand. The [build instructions](README.md) describe both features.
+
 The audit starts from Luna v1.9.0 at `4c3640d`. The native Makefile builds the CLI and library with GNU C++17, -O2, generated header dependencies, and platform-specific linkage. Commit `61ffc6a` experimented with Emscripten flags and a prebuilt FFTW, reused in-tree object paths, and allowed unresolved symbols. The remaining `WASM` condition in the native Makefile only changes the list of targets. The `online/` subtree contains experimental LSL replay.
 
 | Dependency | Browser build disposition |
