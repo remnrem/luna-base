@@ -1,0 +1,67 @@
+# Luna Online signal viewer
+
+## Open and explore
+
+Serve `dist/` using the same static build and HTTPS requirements in the [build guide](README.md). Open the default page and choose **Load example**, or drop a local EDF and its annotations on **Recording**. The file pickers also accept model and configuration files. Select them before opening the recording, then refer to their basenames under `/models/` in Luna commands.
+
+The overview follows elapsed recording time. Click it, use the time slider, or step through epochs with **Previous**, **Next**, or the arrow keys. Before Luna defines analytical epochs, the viewer uses a 30-second navigation grid. The window selector and zoom controls change the visible duration. Channel checkboxes and amplitude controls affect the display. Annotation classes can be turned on individually. **Annotations in view** shows intervals, point times, channels, instance identifiers, and available metadata.
+
+The built-in example contains 45 minutes of the Sleep Cassette PSG and its scored hypnogram, beginning at elapsed 08:25:00 of SC4001E0. Packaging copies the corresponding EDF records and translates and clips the original stage intervals to the excerpt's time axis. The scored data are from Kemp et al., Sleep-EDF Database Expanded v1.0.0, distributed under Open Data Commons Attribution 1.0. [PhysioNet dataset, provenance, and license](https://physionet.org/content/sleep-edfx/1.0.0/)
+
+## Analyze the working recording
+
+The command console executes ordinary Luna scripts on the current in-memory recording. For example, a `FILTER` changes subsequent waveform windows, and a `MASK` changes the analytical epoch state shown in the overview. The current command and previous commands remain visible and copyable.
+
+- **Recording summary** runs `HEADERS` and `STATS` and shows their tables and logs.
+- **Spectra** runs `PSD spectrum` for the checked channels and displays the power spectrum. The whole-recording option uses all working epochs. The visible-interval option selects the analysis epochs that overlap the displayed interval. A stage option selects epochs by the named stage annotation. The console shows the exact `MASK` and `PSD` script. The quick action restores the previous epoch mask afterward. Running that same script directly from the editor applies the commands to the working recording.
+- **Detect spindles** runs `SPINDLES` on the channel and target frequency you select. The result browser shows summaries and per-spindle rows, and the generated `Spindle` annotations appear on the recording.
+
+Result tables support pagination, a page filter, clipboard copies and complete TSV downloads. The newest ten successful runs remain in the current session. Use **DuckDB query** to load the selected run's tables into the local SQL worker. **CLI & DuckDB** opens the original processing page, including its file-output downloads. Its CLI jobs start from the selected EDF on each run.
+
+**Reset recording** restores the source EDF and annotations. **Cancel** terminates the analytical worker and reopens the source. Reset, close, and cancellation clear working changes and result tables while retaining command history and logs. A failed script can leave changes made by earlier commands in that script. Use Reset to restore the original recording.
+
+## Session implementation
+
+The desktop reference was Lunascope's synchronized channel and annotation viewer, its hypnogram, and its Python calls into lunapi. Lunascope's simple viewer retrieves `p.slice(p.s2i(...))`, and its rendered viewer also uses `segsrv_t` and cached data. Luna Online uses the same Luna record and slice infrastructure and extracts only the requested window at a channel's own sample rate. The browser waveform code draws Luna data with Canvas.
+
+The `RecordingSession` client provides asynchronous `open`, `signal`, `run`, and `table` operations and an explicit `close`. The worker mounts the original files read-only with WORKERFS and calls a small C++ bridge in the same Luna module as the CLI. Metadata, annotations, epoch intervals and table pages are structured responses. Signal windows use transferred Float64 arrays. Small windows return time/value pairs. Dense windows return time-bounded minima and maxima from Luna's calibrated samples. The browser caches six recently visited windows and ignores stale replies. EDF+D windows retain their real elapsed timestamps and show discontinuities as gaps.
+
+The browser samples rendered signal windows, runs analyses and queries results locally. Service workers, accounts, uploads and backend processing are outside the application. A static host serves the JavaScript, WASM and sample recording.
+
+## Validation
+
+```sh
+PLAYWRIGHT_MODULE="$test_tools/node_modules/playwright" \
+  BROWSERS=chromium,firefox,webkit \
+  OVERNIGHT_EDF=/absolute/path/to/overnight.edf OVERNIGHT_SIG=EEG \
+  SCREENSHOT_DIR="$PWD/wasm/build/screenshots" \
+  VIEWER_REPORT="$PWD/wasm/build/reports/viewer.json" \
+  node wasm/tests/viewer.mjs
+```
+
+Use the native and Playwright setup in the [build guide](README.md). `OVERNIGHT_EDF` is optional and adds performance measurements. The runner compares Luna's native `MATRIX` sample times and calibrated values at mixed sample rates, filtered data, PSD values, and spindle annotation counts and timings. It also checks the min/max values from native samples, embedded and external annotations, fractional windows, the hypnogram, a discontinuous EDF+ file, command history, working-state changes, reset, recovery after invalid input, and cancellation. The network check allows same-origin app assets and browser-local Blob reads and downloads. It reports unexpected requests while opening and analyzing local files.
+
+Chromium 143.0.7499.4, Firefox 144.0.2, and WebKit 26.0 passed the local suite. The native fixture's 128 Hz and 64 Hz signals matched the calibrated browser values exactly over a fractional-second window. Time comparisons allow 5.1 µs for native MATRIX text rounding. The FIR comparison used 1e-5 absolute plus 1e-5 relative tolerance, and PSD used 1e-7 absolute plus 1e-5 relative tolerance. The fixture's 24 spindle intervals matched the native annotation time-points within 0.1 µs. The UI and working-state checks ran through the same browser app. The preserved CLI passed its 11 native comparisons in each browser.
+
+### Overnight measurements
+
+The primary test used the 39.39 MiB, 9-hour SHHS PSG on an Apple M1 Max with 32 GiB, macOS 15.2, and headless Chromium 143. The page and assets were served over localhost. The application-shell time is from a reload, and the recording-open time includes a new WASM instance.
+
+| Measurement | Local result |
+| --- | ---: |
+| Application shell loaded | 11 ms |
+| WASM initialization and recording open | 222.3 ms |
+| First waveform retrieval and Canvas drawing | 3.4 ms + 1.4 ms |
+| Navigation retrieval and redraw | 6.9 ms + 1.0 ms |
+| Zoom retrieval and redraw | 7.2 ms + 0.5 ms |
+| Whole-recording PSD on one EEG channel | 437 ms |
+| WASM linear capacity after open and a signal window | 20.4 MiB |
+| WASM linear capacity after whole-recording PSD | 73.5 MiB |
+
+These are single-run observations. Linear memory measurements exclude JavaScript, browser file storage, and Canvas memory. Local screenshots and measurement JSON are produced under the configured output paths. The GitHub Actions workflow also captures them in its validation artifact.
+
+## Limits and next steps
+
+The viewer supports the original single-recording scope and uncompressed EDF/EDF+. Manual annotation editing, multirecording projects and session save and restore remain desktop workflows. CLI options and command-generated file export remain available through the original CLI page. The browser has the same LightGBM model inputs as the earlier build. The initial UI has no dedicated automated staging dialog.
+
+The browser requests at most five minutes per waveform window. A long analysis can still use substantial memory because Luna retains decoded and derived records in its working dataset. Optimizing the decoded-record cache and adding finer-grained command cancellation are useful next steps. A subsequent staging dialog can build on the existing command console and Luna annotations after checking the selected model and native predictions.

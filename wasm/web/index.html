@@ -5,67 +5,141 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Luna Online</title>
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="module" src="./viewer.js"></script>
 </head>
 <body>
+  <header class="topbar">
+    <h1>Luna Online</h1>
+    <span>Local sleep signal analysis</span>
+    <nav>
+      <a href="#console-title">Console</a>
+      <a href="./classic.html">CLI &amp; DuckDB</a>
+      <a href="https://zzz-luna.org/luna/ref/" target="_blank" rel="noreferrer">Command reference ↗</a>
+    </nav>
+  </header>
   <main>
-    <header>
-      <h1>Luna Online</h1>
-      <p>Analyze local EDF recordings in your browser.</p>
-      <p id="version"></p>
-    </header>
-    <form id="analysis">
-      <div id="file-drop">
-        <p>Drop one EDF and any annotation files here, or use the file pickers.</p>
-        <label for="recording">EDF recording</label>
-        <input id="recording" type="file" accept=".edf" required>
-        <p id="metadata" aria-live="polite"></p>
-        <label for="annotations">Annotation files (optional)</label>
-        <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple>
-        <p id="file-message" role="status"></p>
+    <section class="panel recording" aria-labelledby="recording-title">
+      <div class="heading">
+        <h2 id="recording-title">Recording</h2>
+        <div class="actions">
+          <button id="example" type="button">Load example</button>
+          <button id="reset" type="button" disabled>Reset recording</button>
+          <button id="close" type="button" disabled>Close</button>
+        </div>
       </div>
-      <label for="models">Model and configuration files (optional)</label>
-      <input id="models" type="file" multiple aria-describedby="model-path">
-      <p id="model-path">Luna can open selected files under <code>/models/</code>.</p>
-      <label for="script">Luna commands</label>
-      <textarea id="script" rows="5" spellcheck="false" required>HEADERS
-PSD</textarea>
-      <div class="actions">
-        <button id="run" type="submit">Run</button>
-        <button id="cancel" type="button" disabled>Cancel</button>
-        <output id="status" role="status">Ready</output>
-      </div>
-    </form>
-    <section aria-labelledby="results-heading">
-      <h2 id="results-heading">Results</h2>
-      <div class="actions">
-        <label for="tables">Result file</label>
-        <select id="tables" disabled></select>
-        <button id="download" type="button" disabled>Download result</button>
-      </div>
-      <p id="preview-note"></p>
-      <div id="preview" tabindex="0" aria-label="Result preview"></div>
-    </section>
-    <section id="sql-section" aria-labelledby="sql-heading" hidden>
-      <h2 id="sql-heading">DuckDB</h2>
-      <div class="actions">
-        <button id="load-sql" type="button" disabled>Load result tables</button>
-        <button id="download-query" type="button" disabled>Download preview CSV</button>
-        <output id="sql-status" role="status"></output>
-      </div>
-      <p id="sql-tables"></p>
-      <form id="sql-form" hidden>
-        <label for="query">SQL query</label>
-        <textarea id="query" rows="3" spellcheck="false" required></textarea>
-        <button id="run-sql" type="submit">Run SQL</button>
+      <form id="open-form" class="file-drop" aria-label="Open a local recording">
+        <label>EDF recording <input id="edf-file" type="file" accept=".edf" required></label>
+        <label>Annotations <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple></label>
+        <label>Model files <input id="models" type="file" multiple title="Selected files are mounted under /models when the recording opens"></label>
+        <button type="submit">Open recording</button>
+        <span>Drop an EDF and annotations here. Files are processed in this browser.</span>
       </form>
-      <div id="sql-preview" tabindex="0" aria-label="SQL results"></div>
+      <p id="recording-info" class="metadata" role="status">Open a recording or load the scored EEG example.</p>
+      <small id="example-credit" hidden>45-minute excerpt of SC4001E0 from Kemp et al., <a href="https://physionet.org/content/sleep-edfx/1.0.0/" target="_blank" rel="noreferrer">Sleep-EDF Database Expanded</a> (ODC-By 1.0).</small>
     </section>
-    <section aria-labelledby="log-heading">
-      <h2 id="log-heading">Luna console</h2>
-      <pre id="log" tabindex="0"></pre>
+
+    <section class="panel" aria-labelledby="viewer-title">
+      <div class="heading">
+        <h2 id="viewer-title">Signal viewer</h2>
+        <span id="selection-summary" class="metadata"></span>
+      </div>
+      <div class="overview">
+        <span id="overview-label" class="metadata">Recording timeline</span>
+        <canvas id="overview" aria-label="Whole recording overview. Click to navigate."></canvas>
+      </div>
+      <div class="viewer-grid">
+        <aside aria-label="Signal display controls">
+          <h3>Channels</h3>
+          <div id="channel-list"></div>
+          <details id="annotation-controls">
+            <summary>Annotation classes</summary>
+            <div id="annotation-list"></div>
+          </details>
+        </aside>
+        <div class="signal-area">
+          <canvas id="traces" tabindex="0" aria-label="Stacked signal traces. Use Left and Right Arrow to navigate."></canvas>
+          <p id="trace-status" role="status">Signal traces appear here.</p>
+        </div>
+      </div>
+      <div class="tools">
+        <button id="previous" type="button" title="Go back one epoch (Left Arrow)">Previous</button>
+        <label>Epoch <input id="epoch" type="number" min="1" value="1" step="1"></label>
+        <span id="epoch-total"></span>
+        <button id="next" type="button" title="Go forward one epoch (Right Arrow)">Next</button>
+        <label for="position">Elapsed time</label>
+        <input id="position" type="range" min="0" max="0" step="0.01" value="0">
+        <label>Window <select id="window"><option value="5">5 s</option><option value="10">10 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="300">5 min</option></select></label>
+        <button id="zoom-in" type="button" title="Shorter time window">Zoom in</button>
+        <button id="zoom-out" type="button" title="Longer time window">Zoom out</button>
+      </div>
+      <details class="events">
+        <summary id="events-title">Annotations in view</summary>
+        <ul id="events"></ul>
+      </details>
+    </section>
+
+    <section class="panel" aria-labelledby="console-title">
+      <div class="heading"><h2 id="console-title">Luna command console</h2><span id="command-status" role="status">Ready</span></div>
+      <form id="command-form">
+        <label class="sr-only" for="script">Luna commands</label>
+        <textarea id="script" rows="3" spellcheck="false">HEADERS
+STATS</textarea>
+        <div class="tools">
+          <button class="primary" id="run" type="submit" disabled>Run</button>
+          <button id="cancel" type="button" disabled title="Cancel and reopen the original recording">Cancel</button>
+          <label for="history">Command history</label>
+          <select id="history"></select>
+          <button id="recall" type="button" disabled>Recall</button>
+          <button id="copy-command" type="button">Copy command</button>
+        </div>
+      </form>
+      <div class="quick tools" aria-label="Quick analyses">
+        <button id="summary" type="button" disabled>Recording summary</button>
+        <label>Scope <select id="scope"><option value="whole">Whole recording</option><option value="window">Visible interval</option></select></label>
+        <button id="spectra" type="button" disabled>Spectra</button>
+        <label>Spindle channel <select id="event-channel"></select></label>
+        <label>Target Hz <input id="frequency" type="number" min="5" max="25" step="0.5" value="13.5"></label>
+        <button id="spindles" type="button" disabled>Detect spindles</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="results-title">
+      <div class="heading">
+        <h2 id="results-title">Results</h2>
+        <div class="actions">
+          <label>Run <select id="result-run" disabled></select></label>
+          <label>Table <select id="result-table" disabled></select></label>
+          <button id="copy-table" type="button" disabled>Copy page</button>
+          <button id="download-table" type="button" disabled>Download TSV</button>
+        </div>
+      </div>
+      <canvas id="spectrum" aria-label="Power spectrum" hidden></canvas>
+      <div class="tools">
+        <label>Filter this page <input id="row-filter" type="search" disabled></label>
+        <button id="page-prev" type="button" disabled>Previous page</button>
+        <button id="page-next" type="button" disabled>Next page</button>
+        <span id="page-count" role="status">Run a command to see tables.</span>
+      </div>
+      <div id="result-preview" tabindex="0" aria-label="Result table"></div>
+      <details id="sql-section" class="log" hidden>
+        <summary>DuckDB query</summary>
+        <div class="tools">
+          <button id="load-sql" type="button" disabled>Load result tables</button>
+          <button id="download-query" type="button" disabled>Download preview CSV</button>
+          <output id="sql-status" role="status"></output>
+        </div>
+        <p id="sql-tables"></p>
+        <form id="sql-form" hidden>
+          <label for="query">SQL query</label>
+          <textarea id="query" rows="2" spellcheck="false" required></textarea>
+          <button id="run-sql" type="submit">Run SQL</button>
+        </form>
+        <div id="sql-preview" tabindex="0" aria-label="SQL results"></div>
+      </details>
+      <details open class="log"><summary>Luna log</summary><pre id="log"></pre></details>
     </section>
   </main>
+  <footer id="version"></footer>
 </body>
 </html>

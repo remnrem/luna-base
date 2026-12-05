@@ -103,6 +103,9 @@ case ${WASM_DUCKDB:-1} in
     ;;
   *) echo 'WASM_DUCKDB must be 0 or 1.' >&2; exit 1 ;;
 esac
+if [[ \${WASM_EXAMPLE:-1} == 1 ]]; then
+  ./wasm/example.sh "$dist/examples"
+fi
 luna_version=$(sed -n 's/^  version = "\([^" ]*\).*";$/\1/p' defs/defs.cpp)
 printf 'Luna %s (%s) · Emscripten %s · %s%s%s\n' \
   "$luna_version" "$(git rev-parse --short HEAD)" "$emscripten_version" "$display_variant" "$lightgbm_label" "$duckdb_label" > "$dist/version.txt"

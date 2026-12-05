@@ -1,6 +1,8 @@
 # Luna Online
 
-Luna Online runs the existing Luna CLI in a browser. Drop a local EDF and optional annotation files together, or use the file pickers, then enter a command script. Each run uses a fresh Web Worker. The page shows stdout and stderr in the console and lets you browse and download Luna's text tables. DuckDB can query those tables locally. The recording, its name, the command script, and the results stay in the browser. The static host serves the application files.
+Luna Online runs the existing Luna engine in a browser. The default page combines the signal viewer with a persistent command console, a hypnogram, quick analyses, and a results browser. Click **Load example** to explore a scored EEG excerpt, or drop an EDF and optional annotations. Recording files, commands, and results stay in the browser. The static host serves the application assets.
+
+The **CLI & DuckDB** link opens the original interface, which starts a fresh worker per run and preserves CLI exports. See the [viewer guide](VIEWER.md) for the session behavior, examples, and tests.
 
 ## Build and serve
 
@@ -16,13 +18,13 @@ JOBS=4 ./wasm/build.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-Open `http://127.0.0.1:8000/`. The default target stages `luna.js`, `luna.wasm`, and the static app in `dist/`. Build objects and dependencies live in `wasm/build/`. Set `FFTW_ARCHIVE` to an existing copy of the pinned archive for offline reuse. For the experimental SIMD variant, use `WASM_SIMD=1 DIST_DIR="$PWD/wasm/build/dist-simd" ./wasm/build.sh`. That enables compiler SIMD for Luna while both variants use the same scalar FFTW build.
+Open `http://127.0.0.1:8000/`. The default target stages `luna.js`, `luna.wasm`, the static app, and the scored example in `dist/`. It downloads and checks the example inputs at build time. `WASM_EXAMPLE=0` skips those assets for builds that supply their own example. Build objects and dependencies live in `wasm/build/`. Set `FFTW_ARCHIVE` to an existing copy of the pinned archive for offline reuse. For the experimental SIMD variant, use `WASM_SIMD=1 DIST_DIR="$PWD/wasm/build/dist-simd" ./wasm/build.sh`. That enables compiler SIMD for Luna while both variants use the same scalar FFTW build.
 
 For a smaller distribution, use `WASM_LIGHTGBM=0 WASM_DUCKDB=0 DIST_DIR="$PWD/wasm/build/dist-lite" ./wasm/build.sh`. DuckDB loads its single-threaded WASM engine only when you load result tables. It uses WebAssembly exception handling in current browsers.
 
 Host the distribution as a directory on any static HTTPS server with `application/wasm` for the WASM binary and a JavaScript MIME type for the modules. The worker uses the same origin as the page. A site-level Content Security Policy must allow same-origin scripts, workers and fetches, and WebAssembly compilation via `'wasm-unsafe-eval'`. There is no cross-origin isolation requirement. Use a recent Chromium, Firefox, or Safari browser. Gzip previews require `DecompressionStream`. The raw download remains available if previewing fails.
 
-## Analyze a recording
+## Run an analysis in the original CLI interface
 
 For a recording with a channel named C3 and an attached N2 annotation, enter this Luna script.
 

@@ -46,19 +46,18 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/luna-browser" playwright@1.57.0
           "$RUNNER_TEMP/luna-browser/node_modules/.bin/playwright" install --with-deps chromium firefox
-      - name: Download the public Sleep-EDF validation recording
-        run: |
-          cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 \
-            https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf \
-            -o SC4001E0-PSG.edf
-          echo '2b40a18adf76af69a42d6db1f30f31d26b369f6d27ca0050ef30147ef892b131  SC4001E0-PSG.edf' | sha256sum --check
       - name: Compare native results and exercise browser features
         run: |
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/luna-browser/node_modules/playwright" \
-          REAL_EDF="$RUNNER_TEMP/SC4001E0-PSG.edf" REAL_SIG=EEG_Fpz_Cz LARGE_SEEK=1 \
+          REAL_EDF="$PWD/wasm/build/SC4001E0-PSG.edf" REAL_SIG=EEG_Fpz_Cz LARGE_SEEK=1 \
           VALIDATION_REPORT="$RUNNER_TEMP/luna-validation.json" \
           node wasm/tests/validate.mjs
+      - name: Validate the persistent signal viewer
+        run: |
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/luna-browser/node_modules/playwright" \
+          OVERNIGHT_EDF="$PWD/wasm/build/SC4001E0-PSG.edf" OVERNIGHT_SIG=EEG_Fpz_Cz \
+          SCREENSHOT_DIR="$RUNNER_TEMP/luna-screenshots" VIEWER_REPORT="$RUNNER_TEMP/luna-viewer.json" \
+          node wasm/tests/viewer.mjs
       - name: Record distribution metadata
         run: |
           cat dist/version.txt >> "$GITHUB_STEP_SUMMARY"
@@ -75,5 +74,8 @@ jobs:
         if: always()
         with:
           name: luna-online-validation-${{ github.sha }}
-          path: ${{ runner.temp }}/luna-validation.json
+          path: |
+            ${{ runner.temp }}/luna-validation.json
+            ${{ runner.temp }}/luna-viewer.json
+            ${{ runner.temp }}/luna-screenshots/
           if-no-files-found: ignore

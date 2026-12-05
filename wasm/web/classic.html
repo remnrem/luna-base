@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Luna Online</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Luna Online CLI</h1>
+      <a href="./">Open the signal viewer</a>
+      <p>Analyze local EDF recordings in your browser.</p>
+      <p id="version"></p>
+    </header>
+    <form id="analysis">
+      <div id="file-drop">
+        <p>Drop one EDF and any annotation files here, or use the file pickers.</p>
+        <label for="recording">EDF recording</label>
+        <input id="recording" type="file" accept=".edf" required>
+        <p id="metadata" aria-live="polite"></p>
+        <label for="annotations">Annotation files (optional)</label>
+        <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple>
+        <p id="file-message" role="status"></p>
+      </div>
+      <label for="models">Model and configuration files (optional)</label>
+      <input id="models" type="file" multiple aria-describedby="model-path">
+      <p id="model-path">Luna can open selected files under <code>/models/</code>.</p>
+      <label for="script">Luna commands</label>
+      <textarea id="script" rows="5" spellcheck="false" required>HEADERS
+PSD</textarea>
+      <div class="actions">
+        <button id="run" type="submit">Run</button>
+        <button id="cancel" type="button" disabled>Cancel</button>
+        <output id="status" role="status">Ready</output>
+      </div>
+    </form>
+    <section aria-labelledby="results-heading">
+      <h2 id="results-heading">Results</h2>
+      <div class="actions">
+        <label for="tables">Result file</label>
+        <select id="tables" disabled></select>
+        <button id="download" type="button" disabled>Download result</button>
+      </div>
+      <p id="preview-note"></p>
+      <div id="preview" tabindex="0" aria-label="Result preview"></div>
+    </section>
+    <section id="sql-section" aria-labelledby="sql-heading" hidden>
+      <h2 id="sql-heading">DuckDB</h2>
+      <div class="actions">
+        <button id="load-sql" type="button" disabled>Load result tables</button>
+        <button id="download-query" type="button" disabled>Download preview CSV</button>
+        <output id="sql-status" role="status"></output>
+      </div>
+      <p id="sql-tables"></p>
+      <form id="sql-form" hidden>
+        <label for="query">SQL query</label>
+        <textarea id="query" rows="3" spellcheck="false" required></textarea>
+        <button id="run-sql" type="submit">Run SQL</button>
+      </form>
+      <div id="sql-preview" tabindex="0" aria-label="SQL results"></div>
+    </section>
+    <section aria-labelledby="log-heading">
+      <h2 id="log-heading">Luna console</h2>
+      <pre id="log" tabindex="0"></pre>
+    </section>
+  </main>
+</body>
+</html>

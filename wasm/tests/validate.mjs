@@ -55,7 +55,7 @@ if (popsDir) {
 }
 
 const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'worker.js': 'text/javascript',
-  'inputs.js': 'text/javascript', 'sql.js': 'text/javascript',
+  'classic.html': 'text/html', 'files.js': 'text/javascript', 'inputs.js': 'text/javascript', 'sql.js': 'text/javascript',
   'duckdb/duckdb.mjs': 'text/javascript', 'duckdb/duckdb-browser-eh.worker.js': 'text/javascript',
   'duckdb/duckdb-eh.wasm': 'application/wasm',
   'luna.js': 'text/javascript', 'luna.wasm': 'application/wasm', 'style.css': 'text/css', 'version.txt': 'text/plain' };
@@ -376,7 +376,7 @@ try {
           unexpected.push(req.method() + ' ' + req.url());
         }
       });
-      await page.goto(url);
+      await page.goto(url + 'classic.html');
       record.reports[name] = [];
       for (const [index, test] of cases.entries()) {
         try {

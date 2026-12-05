@@ -45,17 +45,22 @@ function renderTable(result) {
   return csv.map(row => row.map(escaped).join(',')).join('\r\n') + '\r\n';
 }
 
+function setSource(files, read) {
+  const previous = session;
+  session = { files, read };
+  if (previous?.db) void previous.db.terminate();
+  load.disabled = files.length === 0;
+  download.disabled = true;
+  form.hidden = true;
+  run.disabled = false;
+  tableList.textContent = preview.textContent = status.textContent = '';
+}
+
 export const resultDatabase = {
   setFiles(files) {
-    const previous = session;
-    session = { files: files.filter(file => /^tables\/.+\.txt(?:\.gz)?$/.test(file.name)) };
-    if (previous?.db) void previous.db.terminate();
-    load.disabled = session.files.length === 0;
-    download.disabled = true;
-    form.hidden = true;
-    run.disabled = false;
-    tableList.textContent = preview.textContent = status.textContent = '';
-  }
+    setSource(files.filter(file => /^tables\/.+\.txt(?:\.gz)?$/.test(file.name)), tableBytes);
+  },
+  setTables: setSource
 };
 
 load.addEventListener('click', async () => {
@@ -82,10 +87,11 @@ load.addEventListener('click', async () => {
         name = stem + '_' + suffix;
       }
       const registered = 'result-' + names.length + '.tsv';
-      await db.registerFileBuffer(registered, await tableBytes(file));
+      await db.registerFileBuffer(registered, await active.read(file));
       await connection.query(
         "CREATE TABLE " + identifier(name) + " AS SELECT * FROM read_csv('" + registered +
-        "', header=true, delim='\t', quote='', escape='', nullstr='NA', sample_size=-1, types={'ID':'VARCHAR'})"
+        "', header=true, delim='\t', nullstr='NA', sample_size=-1, types={'ID':'VARCHAR'}" +
+        (file.quoted ? ')' : ", quote='', escape='')")
       );
       await db.dropFile(registered);
       names.push(name);
