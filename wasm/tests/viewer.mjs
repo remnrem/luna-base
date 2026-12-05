@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createReadStream, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
@@ -20,11 +20,16 @@ const engines = (process.env.BROWSERS || 'chromium,firefox').split(',');
 const screenshotDir = process.env.SCREENSHOT_DIR && resolve(process.env.SCREENSHOT_DIR);
 const report = {};
 const files = new Set(['index.html', 'viewer.js', 'viewer.css', 'plot.js', 'session-client.js',
-  'session-worker.js', 'files.js', 'inputs.js', 'luna.js', 'luna.wasm', 'version.txt',
+  'session-worker.js', 'files.js', 'inputs.js', 'models.js', 'luna.js', 'luna.wasm', 'version.txt',
   'examples/sleep-example.edf', 'examples/sleep-example.annot', 'sql.js', 'duckdb/duckdb.mjs',
   'duckdb/duckdb-browser-eh.worker.js', 'duckdb/duckdb-eh.wasm']);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript',
   css: 'text/css', wasm: 'application/wasm', txt: 'text/plain' };
+const bundled = process.env.VIEWER_BUNDLED_POPS === '1';
+if (bundled) {
+  for (const name of readdirSync(join(dist, 'models')).filter(name => /^s2a\.[a-zA-Z0-9._-]+$/.test(name)))
+    files.add('models/' + name);
+}
 
 const server = createServer((request, response) => {
   const name = request.url === '/' ? 'index.html' : request.url.slice(1);
@@ -100,7 +105,8 @@ async function probe(page, gap = false) {
         filtered: [...filtered.value[0].data],
         detections: detected.value.info.events.filter(event => event[0] === 'Spindle'),
         envelope: [...envelope.value[0].data], rows: rows.value, columns: spectrum.columns,
-        initMs: opened.initMs, openMs: opened.ms, signalMs: signal.ms, peak: analysis.memory };
+        initMs: opened.initMs, openMs: opened.ms, signalMs: signal.ms, peak: analysis.memory,
+        openHeap: opened.heap, analysisHeap: analysis.heap };
     } finally {
       probe.close();
     }
@@ -153,10 +159,12 @@ try {
   for (const name of engines) {
     const browser = await playwright[name].launch();
     try {
-      const page = await browser.newPage({ viewport: { width: 1440, height: 1050 } });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1050 }, colorScheme: 'light' });
       page.setDefaultTimeout(25_000);
       const unexpected = [];
+      const modelRequests = [];
       page.context().on('request', request => {
+        if (request.url().startsWith(url + 'models/')) modelRequests.push(request.url());
         if (request.method() === 'GET' && request.url().startsWith('blob:' + url)) return;
         if (request.method() !== 'GET' || !request.url().startsWith(url) ||
             !files.has(request.url().slice(url.length) || 'index.html'))
@@ -164,9 +172,25 @@ try {
       });
       page.on('pageerror', error => console.error(name + ' page error: ' + error.message));
       await page.goto(url);
+      await page.locator('html[data-theme="light"]').waitFor();
+      assert.match(await page.locator('#memory').textContent(), /No active recording/);
       await attach(page, edf, [annot], true);
       await ready(page);
+      const lightTrace = await page.locator('#traces').evaluate(canvas => canvas.toDataURL());
+      await page.getByRole('checkbox', { name: 'Dark theme' }).check();
+      await page.locator('html[data-theme="dark"]').waitFor();
+      assert.notEqual(await page.locator('#traces').evaluate(canvas => canvas.toDataURL()), lightTrace);
+      await page.getByRole('checkbox', { name: 'Dark theme' }).uncheck();
+      await page.locator('html[data-theme="light"]').waitFor();
+      assert.equal(await page.locator('#traces').evaluate(canvas => canvas.toDataURL()), lightTrace);
+      await page.getByRole('checkbox', { name: 'Dark theme' }).check();
+      await page.locator('#memory').filter({ hasText: /used \/ .* available · 4 GiB limit/ }).waitFor();
       const data = await probe(page);
+      for (const heap of [data.openHeap, data.analysisHeap]) {
+        assert.equal(heap.limit, 2 ** 32 - 65536);
+        assert.ok(heap.used > 0 && heap.used <= heap.capacity);
+        assert.ok(heap.available > 0 && heap.available <= heap.limit - heap.used);
+      }
       checkSignals(data, matrix);
       assert.equal(data.filtered.length, nativeFiltered.length * 2);
       assert.notEqual(data.filtered[11], data.values[0][11]);
@@ -251,9 +275,24 @@ try {
       assert.ok(gap.values.filter((_, i) => i % 2 === 0).every(time => time < 30 || time >= 60));
       assert.ok(gap.values.some((value, i) => i % 2 === 0 && value >= 60));
       await page.reload();
+      await page.locator('html[data-theme="dark"]').waitFor();
+      assert.equal(await page.getByRole('checkbox', { name: 'Dark theme' }).isChecked(), true);
       await page.locator('#example').click();
       await ready(page);
       await page.locator('#overview-label').filter({ hasText: 'Hypnogram' }).waitFor();
+      assert.equal(await page.locator('#script').inputValue(), 'HYPNO epoch');
+      await page.getByRole('button', { name: 'HYPNO', exact: true }).click();
+      await page.locator('#command-status').filter({ hasText: /^Finished/ }).waitFor();
+      assert.match(await page.locator('#result-table').textContent(), /HYPNO/);
+      assert.equal(modelRequests.length, 0);
+      if (bundled) {
+        assert.equal(await page.locator('#staging-channel').inputValue(), 'EEG_Fpz_Cz');
+        await page.getByRole('button', { name: 'RUN-POPS', exact: true }).click();
+        await page.locator('#command-status').filter({ hasText: /^Finished/ }).waitFor({ timeout: 90000 });
+        assert.equal(await page.locator('#script').inputValue(), 'RUN-POPS sig="EEG_Fpz_Cz" lib=s2a path=/models');
+        assert.match(await page.locator('#result-table').textContent(), /RUN_POPS/);
+        assert.ok(modelRequests.some(url => url.endsWith('/s2a.mod')));
+      }
       await page.locator('#position').fill('420');
       await page.waitForFunction(() => !document.querySelector('#trace-status').textContent);
       if (screenshotDir && name === engines[0])

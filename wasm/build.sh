@@ -11,9 +11,16 @@ fftw_archive=${FFTW_ARCHIVE:-"$PWD/wasm/build/fftw-$fftw_version.tar.gz"}
 lightgbm_version=4.6.0
 lightgbm_commit=d02a01ac6f51d36c9e62388243bcb75c3b1b1774
 
-for tool in emcc em++ emcmake cmake make; do
+for tool in emcc em++ emcmake; do
   if ! command -v "$tool" >/dev/null; then
-    echo "Missing $tool. Activate Emscripten $emscripten_version and install CMake and Make." >&2
+    printf 'Missing %s. Load Emscripten %s in this shell with source "/path/to/emsdk/emsdk_env.sh", then rerun ./wasm/build.sh.\n' \
+      "$tool" "$emscripten_version" >&2
+    exit 1
+  fi
+done
+for tool in cmake make; do
+  if ! command -v "$tool" >/dev/null; then
+    printf 'Missing %s. Install it and rerun ./wasm/build.sh.\n' "$tool" >&2
     exit 1
   fi
 done
@@ -103,8 +110,40 @@ case ${WASM_DUCKDB:-1} in
     ;;
   *) echo 'WASM_DUCKDB must be 0 or 1.' >&2; exit 1 ;;
 esac
-if [[ \${WASM_EXAMPLE:-1} == 1 ]]; then
+if [[ ${WASM_EXAMPLE:-1} == 1 ]]; then
   ./wasm/example.sh "$dist/examples"
+fi
+if [[ -n ${POPS_MODEL_DIR:-} ]]; then
+  if [[ -z "$lightgbm" ]]; then
+    echo 'POPS_MODEL_DIR requires a LightGBM-enabled build.' >&2
+    exit 1
+  fi
+  for suffix in conf ftr mod; do
+    if [[ ! -s "$POPS_MODEL_DIR/s2a.$suffix" ]]; then
+      printf 'Missing POPS model resource %s\n' "$POPS_MODEL_DIR/s2a.$suffix" >&2
+      exit 1
+    fi
+  done
+  mkdir -p "$dist/models"
+  for model in "$POPS_MODEL_DIR"/s2a.*; do
+    [[ -f "$model" ]] || continue
+    if [[ "$model" -ef "$dist/models/${model##*/}" ]]; then continue; fi
+    cp "$model" "$dist/models/"
+  done
+fi
+if [[ -n ${POPS_MODEL_DIR:-} || ! -s "$dist/models.js" || -z "$lightgbm" ]]; then
+  {
+    printf 'export const bundledModels = [\n'
+    if [[ -n "$lightgbm" ]]; then
+      for model in "${POPS_MODEL_DIR:-"$dist/models"}"/s2a.*; do
+        [[ -f "$model" ]] || continue
+        name=${model##*/}
+        [[ "$name" =~ ^s2a\.[a-zA-Z0-9._-]+$ ]] || continue
+        printf '  "%s",\n' "$name"
+      done
+    fi
+    printf '];\n'
+  } > "$dist/models.js"
 fi
 luna_version=$(sed -n 's/^  version = "\([^" ]*\).*";$/\1/p' defs/defs.cpp)
 printf 'Luna %s (%s) · Emscripten %s · %s%s%s\n' \

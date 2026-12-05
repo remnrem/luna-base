@@ -1,7 +1,7 @@
 import { RecordingSession } from './session-client.js';
 import { resultDatabase } from './sql.js';
 import { annotationSuffix, edfSuffix } from './inputs.js';
-import { channelColor, clock, drawOverview, drawSpectrum, drawTraces, overviewFraction } from './plot.js';
+import { channelColor, clock, drawOverview, drawSpectrum, drawTraces, overviewFraction, setPlotTheme } from './plot.js';
 
 const $ = id => document.getElementById(id);
 const commandStatus = $('command-status');
@@ -24,6 +24,23 @@ function writeLog(message) {
 
 function status(text) { commandStatus.textContent = text; }
 
+function formatMemory(bytes) {
+  const mib = bytes / 2 ** 20;
+  return mib < 1024 ? Math.round(mib) + ' MiB' : +(mib / 1024).toFixed(2) + ' GiB';
+}
+
+function updateMemory(heap, idle = 'No active recording') {
+  const output = $('memory');
+  const details = 'Estimated headroom in the analysis worker. Updated after opening a recording or running a command.';
+  output.textContent = 'WASM RAM · ' + (heap
+    ? formatMemory(heap.used) + ' used / ' + formatMemory(heap.available) + ' available · ' +
+      formatMemory(heap.limit) + ' limit'
+    : idle);
+  output.title = heap
+    ? formatMemory(heap.capacity) + ' current linear memory. ' + details
+    : details;
+}
+
 function controls() {
   const loaded = !!info;
   $('example').disabled = !!busy;
@@ -31,10 +48,10 @@ function controls() {
   $('close').disabled = !source || !!busy;
   $('cancel').disabled = busy !== 'command';
   for (const input of $('open-form').elements) input.disabled = !!busy;
-  for (const id of ['run', 'summary', 'spectra', 'spindles']) $(id).disabled = !loaded || !!busy;
+  for (const id of ['run', 'summary', 'spectra', 'hypno', 'run-pops', 'staging-channel']) $(id).disabled = !loaded || !!busy;
   const selected = selectedChannels();
   $('spectra').disabled ||= !selected.length;
-  $('spindles').disabled ||= !$('event-channel').value;
+  $('run-pops').disabled ||= !$('staging-channel').value;
   for (const id of ['previous', 'next', 'position', 'epoch', 'window', 'zoom-in', 'zoom-out'])
     $(id).disabled = !loaded;
 }
@@ -58,7 +75,10 @@ function assignInput(input, files) {
 
 async function openRecording(files, reset = false, openingStatus = 'Opening recording…') {
   session?.close();
-  const next = session = new RecordingSession(writeLog);
+  updateMemory(undefined, 'Initializing…');
+  const next = session = new RecordingSession(writeLog, heap => {
+    if (session === next) updateMemory(heap);
+  });
   source = files;
   info = undefined;
   requestVersion++;
@@ -90,6 +110,7 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
     next.close();
     session = undefined;
     source = undefined;
+    updateMemory();
     $('recording-info').textContent = error.message;
     $('trace-status').textContent = 'Open an EDF to display signals.';
     status('Could not open recording');
@@ -166,6 +187,7 @@ $('reset').addEventListener('click', () => { if (source && !busy) void openRecor
 $('close').addEventListener('click', () => {
   session?.close();
   session = source = info = undefined;
+  updateMemory();
   requestVersion++; tableVersion++;
   traces = []; cache.clear();
   for (const entry of history) entry.id = undefined;
@@ -216,10 +238,10 @@ function applyInfo(value) {
 function rebuildSidebar(categories = new Set()) {
   $('channel-list').replaceChildren();
   $('annotation-list').replaceChildren();
-  const eventChannel = $('event-channel'), oldEventChannel = eventChannel.value;
-  eventChannel.replaceChildren();
+  const stagingChannel = $('staging-channel'), previousStagingChannel = stagingChannel.value;
+  stagingChannel.replaceChildren();
   for (const channel of info?.channels || []) {
-    eventChannel.add(new Option(channel.label, channel.label));
+    stagingChannel.add(new Option(channel.label, channel.label));
     const state = selections.get(channel.label);
     const item = document.createElement('div');
     item.className = 'channel';
@@ -243,7 +265,11 @@ function rebuildSidebar(categories = new Set()) {
     item.append(label, gain, small);
     $('channel-list').append(item);
   }
-  if ([...eventChannel.options].some(option => option.value === oldEventChannel)) eventChannel.value = oldEventChannel;
+  const channels = [...stagingChannel.options].map(option => option.value);
+  const preferred = channels.includes(previousStagingChannel) ? previousStagingChannel
+    : channels.find(label => /^EEG(?:\b|_)/i.test(label)) ??
+      channels.find(label => /^C[34](?:$|[-_])/i.test(label)) ?? channels[0];
+  if (preferred) stagingChannel.value = preferred;
   for (const name of [...categories].sort()) {
     const label = document.createElement('label');
     const input = document.createElement('input');
@@ -595,12 +621,38 @@ $('spectra').onclick = () => {
   commands.push('PSD spectrum ' + signals(selectedChannels().map(channel => channel.label)));
   void execute(commands.join('\n'), true, 'Spectra');
 };
-$('spindles').onclick = () => {
-  const frequency = $('frequency');
-  if (!frequency.reportValidity()) return;
-  void execute('SPINDLES ' + signals([$('event-channel').value]) + ' fc=' + +frequency.value +
-    ' per-spindle annot=Spindle', false, 'Detect spindles');
+$('hypno').onclick = () => void execute('HYPNO epoch', false, 'HYPNO');
+$('run-pops').onclick = () => void execute(
+  'RUN-POPS ' + signals([$('staging-channel').value]) + ' lib=s2a path=/models', false, 'RUN-POPS');
+
+const themeControl = $('dark-theme');
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+let themePreference;
+try { themePreference = localStorage.getItem('luna-theme'); } catch {}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  themeControl.checked = theme === 'dark';
+  setPlotTheme(theme);
+  if (info) {
+    for (const [index, channel] of info.channels.entries())
+      selections.get(channel.label).color = channelColor(index);
+    rebuildSidebar(new Set(info.events.map(event => event[0])));
+  }
+  paint();
+  if (currentTable && spectrum.length) drawSpectrum($('spectrum'), currentTable.columns, spectrum);
+}
+
+const syncTheme = () => applyTheme(themePreference === 'light' || themePreference === 'dark'
+  ? themePreference : systemTheme.matches ? 'dark' : 'light');
+themeControl.onchange = () => {
+  themePreference = themeControl.checked ? 'dark' : 'light';
+  try { localStorage.setItem('luna-theme', themePreference); } catch {}
+  applyTheme(themePreference);
 };
+systemTheme.addEventListener('change', syncTheme);
+syncTheme();
+updateMemory();
 
 fetch('./version.txt').then(response => response.ok && response.text()).then(text => {
   if (text) {

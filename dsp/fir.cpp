@@ -646,7 +646,8 @@ std::vector<double> dsptools::apply_fir( const std::vector<double> & x ,
 					 const std::vector<double> & ripple , const std::vector<double> & tw , // if using Kaiser window approach
 					 double f1, double f2 ,             
 					 int order , fir_t::windowType window ,  // if using fixed # of taps
-					 const bool use_fft , const std::string & fir_file )
+					 const bool use_fft , const std::string & fir_file ,
+					 int fft_block )
 {
 
   //
@@ -718,7 +719,9 @@ std::vector<double> dsptools::apply_fir( const std::vector<double> & x ,
   
   fir_impl_t fir_impl ( fc );
 
-  return use_fft ? fir_impl.fft_filter( &x ) : fir_impl.filter( &x );
+  if ( ! use_fft ) return fir_impl.filter( &x );
+  return fft_block > 0 ? fir_impl.blocked_fft_filter( x , fft_block )
+                      : fir_impl.fft_filter( &x );
   
 }
 
@@ -807,6 +810,12 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   //
   
   const bool use_fft = param.has( "fft" ) ? param.yesno( "fft" ) : true;
+  const int fft_block = param.has( "fft-block" ) ? param.requires_int( "fft-block" ) : default_fir_fft_block;
+  if ( param.has( "fft-block" ) )
+    {
+      if ( fft_block < 0 ) Helper::halt( "fft-block must be zero or a positive number of samples" );
+      if ( ! use_fft || ngaus ) Helper::halt( "fft-block requires FFT-based FIR filtering" );
+    }
   
   if ( param.has( "bandpass" ) )
     {
@@ -907,7 +916,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
 		 ripple, tw ,
 		 af1 , af2 ,
 		 order , window , 
-		 use_fft , fir_file , timing );
+		 use_fft , fir_file , timing , fft_block );
       
     }
 
@@ -928,12 +937,13 @@ void dsptools::apply_ngaus( edf_t & edf , int s , const double ngaus_f ,
 void dsptools::apply_fir( edf_t & edf , int s , fir_t::filterType ftype ,
                          int mode , const std::vector<double> & ripple , const std::vector<double> & tw ,
                          double f1 , double f2 , int order , fir_t::windowType window ,
-                         const bool use_fft , const std::string & fir_file , bool timing )
+                         const bool use_fft , const std::string & fir_file , bool timing ,
+                         int fft_block )
 {
   filter_signal( edf , s , timing , [&]( const std::vector<double> & data ) {
     const int fs = edf.header.sampling_freq( s );
     return apply_fir( data , fs , ftype , mode , ripple , tw , f1 , f2 ,
-                      order , window , use_fft , fir_file );
+                      order , window , use_fft , fir_file , fft_block );
   } );
 }
 
@@ -1503,5 +1513,29 @@ std::vector<double> fir_impl_t::fft_filter( const std::vector<double> * px )
 
   return conv;
   
+}
+
+std::vector<double> fir_impl_t::blocked_fft_filter( const std::vector<double> & x ,
+                                                   std::size_t block_size )
+{
+  if ( block_size == 0 || block_size >= x.size() ) return fft_filter( &x );
+
+  // Keep the neighboring samples needed by the centered FIR. The same
+  // zero padding as the whole-recording FFT applies at the recording ends.
+  const std::size_t overlap = (length - 1) / 2;
+  std::vector<double> result;
+  result.reserve( x.size() );
+  for ( std::size_t start = 0; start < x.size(); )
+    {
+      const std::size_t stop = start + std::min( block_size, x.size() - start );
+      const std::size_t first = start - std::min( overlap, start );
+      const std::size_t last = stop + std::min( overlap, x.size() - stop );
+      const std::vector<double> block( x.begin() + first, x.begin() + last );
+      const auto filtered = fft_filter( &block );
+      result.insert( result.end(), filtered.begin() + (start - first),
+                     filtered.begin() + (stop - first) );
+      start = stop;
+    }
+  return result;
 }
  

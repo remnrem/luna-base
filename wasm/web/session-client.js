@@ -1,10 +1,11 @@
 export class RecordingSession {
-  constructor(onLog) {
+  constructor(onLog, onHeap) {
     this.worker = new Worker(new URL('./session-worker.js', import.meta.url), { type: 'module' });
     this.pending = new Map();
     this.serial = 0;
     this.worker.onmessage = ({ data }) => {
       if (data.log) onLog(data.log);
+      if (data.heap) onHeap?.(data.heap);
       const task = this.pending.get(data.requestId);
       if (!task) return;
       this.pending.delete(data.requestId);

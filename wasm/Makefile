@@ -19,6 +19,7 @@ CFLAGS = $(COMMON) -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION
 # substantially slower on the CLI's large command registration function.
 LINK_FLAGS = -O1 $(SIMD_FLAGS) -fexceptions -sMODULARIZE=1 -sEXPORT_ES6=1 \
              -sENVIRONMENT=worker -sALLOW_MEMORY_GROWTH=1 -sABORTING_MALLOC=0 \
+             -sMAXIMUM_MEMORY=4GB \
              -sSTACK_SIZE=2097152 -sSTACK_OVERFLOW_CHECK=1 \
              -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=1 -lworkerfs.js \
              -sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,callMain,ccall,HEAPU8,HEAPF64,ENV

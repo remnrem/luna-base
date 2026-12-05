@@ -55,7 +55,7 @@ if (popsDir) {
 }
 
 const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'worker.js': 'text/javascript',
-  'classic.html': 'text/html', 'files.js': 'text/javascript', 'inputs.js': 'text/javascript', 'sql.js': 'text/javascript',
+  'classic.html': 'text/html', 'files.js': 'text/javascript', 'inputs.js': 'text/javascript', 'models.js': 'text/javascript', 'sql.js': 'text/javascript',
   'duckdb/duckdb.mjs': 'text/javascript', 'duckdb/duckdb-browser-eh.worker.js': 'text/javascript',
   'duckdb/duckdb-eh.wasm': 'application/wasm',
   'luna.js': 'text/javascript', 'luna.wasm': 'application/wasm', 'style.css': 'text/css', 'version.txt': 'text/plain' };

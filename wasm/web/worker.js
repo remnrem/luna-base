@@ -40,6 +40,10 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], m
     const { FS } = luna;
     const mounted = mountRecording(luna, { recording, annotations, models });
     FS.symlink(mounted.path, mounted.name);
+    await mounted.prepareModels(script, () => {
+      log('stdout', 'Loading the bundled s2a model files…');
+      flushLog();
+    });
 
     const mountMs = performance.now() - mountStart;
     const args = [mounted.name, '-t', '/output/tables'];

@@ -3261,6 +3261,7 @@ void cmddefs_t::init()
   add_param( "FILTER" , "hann" , "" , "Use a Hann FIR window" );
   add_param( "FILTER" , "blackman" , "" , "Use a Blackman FIR window" );
   add_param( "FILTER" , "fft" , "T" , "Use FFT-based FIR convolution (default T)" );
+  add_param( "FILTER" , "fft-block" , "65536" , "Output samples per overlapping FFT block (default 65536). Set 0 for the whole-recording FFT." );
   add_param( "FILTER" , "fix-nyquist" , "0.5" , "Clamp upper transition frequencies below Nyquist by this amount (Hz)" );
   add_param( "FILTER" , "ngaus" , "13,2" , "Use a narrow-band Gaussian filter centered at freq with this FWHM" );
   add_param( "FILTER" , "butterworth" , "4" , "Use an IIR Butterworth filter of this order" );
@@ -4672,6 +4673,7 @@ void cmddefs_t::init()
   add_param( "RUN-POPS" , "lib" , "s2a" , "POPS library root (e.g. currently s2a or hyp1)" );
   add_param( "RUN-POPS" , "path" , "." , "Base path for POPS resources" );
   add_param( "RUN-POPS" , "filter" , "T" , "Band-pass filter copied signals before POPS (no effect for lib=hyp1)" );
+  add_param( "RUN-POPS" , "fft-block" , "0" , "Override the FFT block size for the preprocessing band-pass filter. Set 0 for the whole-recording FFT." );
   add_param( "RUN-POPS" , "edger" , "T" , "Run EDGER on the copied signals" );
   add_param( "RUN-POPS" , "resolution" , "30|5" , "Posterior stream resolution: 30-second epochs (default) or 5-second stride/native posterior rows" );
   add_param( "RUN-POPS" , "emit-pp" , "" , "Emit PP_* posterior channels/signals to the in-memory EDF using the active stream (stage-1 unless CODA rescoring is requested)" );

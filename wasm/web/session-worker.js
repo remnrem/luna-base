@@ -2,7 +2,17 @@ import createLuna from './luna.js';
 import { mountRecording } from './files.js';
 
 let luna;
+let recordingFiles;
 let queue = Promise.resolve();
+
+function heapStats(capacity) {
+  const pointer = luna.ccall('luna_session_heap_stats', 'number', [], []) >>> 0;
+  const stats = new DataView(luna.HEAPU8.buffer, pointer, 12);
+  const used = stats.getUint32(0, true);
+  const free = stats.getUint32(4, true);
+  const limit = stats.getUint32(8, true);
+  return { used, capacity, limit, available: Math.max(0, limit - capacity + free) };
+}
 
 self.addEventListener('message', ({ data: { requestId, ...request } }) => {
   queue = queue.then(async () => {
@@ -17,10 +27,13 @@ self.addEventListener('message', ({ data: { requestId, ...request } }) => {
           printErr: text => self.postMessage({ log: text })
         });
         initMs = performance.now() - started;
-        const mounted = mountRecording(luna, request);
+        const mounted = recordingFiles = mountRecording(luna, request);
         request = { op: 'open', id: mounted.name.slice(0, -4), path: mounted.path, annotations: mounted.annotations };
       }
       if (!luna) throw new Error('Open a recording first.');
+      if (request.op === 'run')
+        await recordingFiles.prepareModels(request.script,
+          () => self.postMessage({ log: 'Loading the bundled s2a model files…' }));
       const response = JSON.parse(luna.ccall('luna_session_request', 'string', ['string'], [JSON.stringify(request)]));
       const transfers = [];
       if (request.op === 'signal' && response.value) {
@@ -31,8 +44,10 @@ self.addEventListener('message', ({ data: { requestId, ...request } }) => {
           delete trace.length;
         }
       }
-      self.postMessage({ requestId, ...response, ms: performance.now() - started,
-        initMs, memory: luna.HEAPU8.buffer.byteLength }, transfers);
+      const ms = performance.now() - started;
+      const memory = luna.HEAPU8.buffer.byteLength;
+      const heap = request.op === 'open' || request.op === 'run' ? heapStats(memory) : undefined;
+      self.postMessage({ requestId, ...response, ms, initMs, memory, heap }, transfers);
     } catch (error) {
       self.postMessage({ requestId, error: error.message || String(error) });
     }

@@ -4,6 +4,10 @@
 
 Serve `dist/` using the same static build and HTTPS requirements in the [build guide](README.md). Open the default page and choose **Load example**, or drop a local EDF and its annotations on **Recording**. The file pickers also accept model and configuration files. Select them before opening the recording, then refer to their basenames under `/models/` in Luna commands.
 
+Use **Dark theme** in the header to switch the viewer and plots between light and dark. The viewer follows your system preference until you choose a theme, then saves your choice in the browser.
+
+The header reports memory used by Luna's WASM allocator, estimated available heap space, and the per-worker build limit. The 32-bit WASM heap grows on demand up to just under 4 GiB. Hover over the readout to see the current linear memory size. Readings update after opening a recording and after each command. Available heap space includes free space in the current heap and potential growth up to the build limit. Browser memory pressure and fragmentation can still cause allocation failures. The reading covers the Luna worker's WASM heap. Browser, operating system, and DuckDB memory are outside that measurement.
+
 The overview follows elapsed recording time. Click it, use the time slider, or step through epochs with **Previous**, **Next**, or the arrow keys. Before Luna defines analytical epochs, the viewer uses a 30-second navigation grid. The window selector and zoom controls change the visible duration. Channel checkboxes and amplitude controls affect the display. Annotation classes can be turned on individually. **Annotations in view** shows intervals, point times, channels, instance identifiers, and available metadata.
 
 The built-in example contains 45 minutes of the Sleep Cassette PSG and its scored hypnogram, beginning at elapsed 08:25:00 of SC4001E0. Packaging copies the corresponding EDF records and translates and clips the original stage intervals to the excerpt's time axis. The scored data are from Kemp et al., Sleep-EDF Database Expanded v1.0.0, distributed under Open Data Commons Attribution 1.0. [PhysioNet dataset, provenance, and license](https://physionet.org/content/sleep-edfx/1.0.0/)
@@ -14,7 +18,10 @@ The command console executes ordinary Luna scripts on the current in-memory reco
 
 - **Recording summary** runs `HEADERS` and `STATS` and shows their tables and logs.
 - **Spectra** runs `PSD spectrum` for the checked channels and displays the power spectrum. The whole-recording option uses all working epochs. The visible-interval option selects the analysis epochs that overlap the displayed interval. A stage option selects epochs by the named stage annotation. The console shows the exact `MASK` and `PSD` script. The quick action restores the previous epoch mask afterward. Running that same script directly from the editor applies the commands to the working recording.
-- **Detect spindles** runs `SPINDLES` on the channel and target frequency you select. The result browser shows summaries and per-spindle rows, and the generated `Spindle` annotations appear on the recording.
+- **HYPNO** runs `HYPNO epoch` to summarize existing sleep-stage annotations.
+- **RUN-POPS** estimates sleep stages with `s2a` on the selected staging channel. Use the [build guide](README.md#bundle-local-pops-model-files) to package your model, or select the model files before opening a recording.
+
+The console also accepts `SPINDLES`, including `annot=Spindle` to show detected events on the recording.
 
 Result tables support pagination, a page filter, clipboard copies and complete TSV downloads. The newest ten successful runs remain in the current session. Use **DuckDB query** to load the selected run's tables into the local SQL worker. **CLI & DuckDB** opens the original processing page, including its file-output downloads. Its CLI jobs start from the selected EDF on each run.
 

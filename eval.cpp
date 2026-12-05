@@ -1798,6 +1798,11 @@ void proc_runpops( edf_t & edf , param_t & param )
 
   // other options
   const bool do_filter = param.has( "filter" ) ? param.yesno( "filter" ) : true ;
+  if ( param.has( "fft-block" ) )
+    {
+      if ( is_hyp1 || ! do_filter ) Helper::halt( "fft-block requires RUN-POPS bandpass filtering" );
+      if ( param.requires_int( "fft-block" ) < 0 ) Helper::halt( "fft-block must be zero or a positive number of samples" );
+    }
 
   // EDGER defaults to on for both 30s and 5s POPS wrapper paths; callers can still override via edger=Y/N.
   const bool do_edger  = param.has( "edger" ) ? param.yesno( "edger" ) : true;
@@ -1877,6 +1882,7 @@ void proc_runpops( edf_t & edf , param_t & param )
 	  filter_param.add( "bandpass" , "0.3,35" );
 	  filter_param.add( "tw" , "0.2,5" );
 	  filter_param.add( "ripple" , "0.01,0.01" );
+	  if ( param.has( "fft-block" ) ) filter_param.add( "fft-block" , param.value( "fft-block" ) );
 	  proc_filter( edf , filter_param );
 	}
     }
@@ -2680,7 +2686,10 @@ void proc_filter( edf_t & edf , param_t & param )
 {
 
   if ( param.has( "butterworth" ) || param.has( "chebyshev" ) )
-    dsptools::apply_iir( edf , param );
+    {
+      if ( param.has( "fft-block" ) ) Helper::halt( "fft-block requires FFT-based FIR filtering" );
+      dsptools::apply_iir( edf , param );
+    }
   else
     dsptools::apply_fir( edf , param );
 }

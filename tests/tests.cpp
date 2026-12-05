@@ -38,6 +38,7 @@
 #include "miscmath/crandom.h"
 #include "miscmath/miscmath.h"
 #include "dsp/ipc.h"
+#include "dsp/fir.h"
 #include "dsp/ssa.h"
 #include "dsp/tsync.h"
 #include "stats/dpp-spec.h"
@@ -968,6 +969,24 @@ static void test_filter( lunapi_t * eng,
     bool pass = p->channels().size() == 1;
     record(R,"filter/preserves-channel", pass, "channel count = " + std::to_string(p->channels().size()), V);
   } catch(std::exception & e) { record(R,"filter/preserves-channel",false,e.what(),V); }
+
+  try {
+    const int block_size = dsptools::default_fir_fft_block;
+    auto x = make_two_sines(128, 1050, 8.0, 20.0, 30.0, 5.0);
+    for ( int i : { 0, block_size - 1, block_size, 2 * block_size - 1,
+                    2 * block_size, static_cast<int>(x.size()) - 1 } )
+      x[i] += 100;
+    fir_impl_t fir(dsptools::design_bandpass_fir(0.01, 0.01, 0.2, 5, 128, 0.3, 35));
+    const auto full = fir.fft_filter(&x);
+    const auto blocked = fir.blocked_fft_filter(x, block_size);
+    const auto defaults = dsptools::apply_fir(x, 128, fir_t::BAND_PASS, 1,
+                                             {0.01, 0.01}, {0.2, 5}, 0.3, 35,
+                                             0, fir_t::HAMMING, true);
+    const bool matches = std::equal(full.begin(), full.end(), blocked.begin(), blocked.end(),
+                                   [](double a, double b) { return std::abs(a - b) < 1e-10; });
+    record(R, "filter/blocked-fft-samples", matches && defaults == blocked,
+           "Default matches explicit blocking. Includes impulses at joins and recording ends", V);
+  } catch (std::exception & e) { record(R, "filter/blocked-fft-samples", false, e.what(), V); }
 }
 
 // ============================================================

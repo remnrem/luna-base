@@ -23,6 +23,7 @@
 #define __LUNA_DSP_FIR_H__
 
 #include <vector>
+#include <cstddef>
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
@@ -46,6 +47,7 @@ struct fir_impl_t {
   std::vector<double> filter( const std::vector<double> * x );
 
   std::vector<double> fft_filter( const std::vector<double> * x );
+  std::vector<double> blocked_fft_filter( const std::vector<double> & x , std::size_t block_size );
   
   double getOutputSample(double inputSample) 
   {
@@ -152,6 +154,8 @@ namespace dsptools
   // apply FIR
   //
   
+  inline constexpr int default_fir_fft_block = 65536;
+
   void apply_fir( edf_t & edf , param_t & param );
 
   // narrow band via freq domain gaussian - handle separately
@@ -165,7 +169,8 @@ namespace dsptools
 		  double f1, double f2 ,
 		  int order = 0 , fir_t::windowType = fir_t::HAMMING ,
 		  const bool use_fft = false ,
-		  const std::string & fir_file = "" , bool timing = false );
+		  const std::string & fir_file = "" , bool timing = false ,
+		  int fft_block = default_fir_fft_block );
 
   // do the actual filtering, given data
   std::vector<double> apply_fir( const std::vector<double> & , int fs , fir_t::filterType ftype ,
@@ -175,7 +180,7 @@ namespace dsptools
 				 double f1, double f2 ,
 				 int order = 0 , fir_t::windowType = fir_t::HAMMING ,
 				 const bool use_fft = false ,
-				 const std::string & fir_file = "" );
+				 const std::string & fir_file = "" , int fft_block = default_fir_fft_block );
   
 }
 

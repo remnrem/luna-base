@@ -11,12 +11,14 @@
 <body>
   <header class="topbar">
     <h1>Luna Online</h1>
-    <span>Local sleep signal analysis</span>
+    <span class="subtitle">Local sleep signal analysis</span>
+    <output id="memory" class="memory" aria-label="Luna WebAssembly memory">WASM RAM · No active recording</output>
     <nav>
       <a href="#console-title">Console</a>
       <a href="./classic.html">CLI &amp; DuckDB</a>
       <a href="https://zzz-luna.org/luna/ref/" target="_blank" rel="noreferrer">Command reference ↗</a>
     </nav>
+    <label class="theme-switch"><input id="dark-theme" type="checkbox"> Dark theme</label>
   </header>
   <main>
     <section class="panel recording" aria-labelledby="recording-title">
@@ -83,8 +85,7 @@
       <div class="heading"><h2 id="console-title">Luna command console</h2><span id="command-status" role="status">Ready</span></div>
       <form id="command-form">
         <label class="sr-only" for="script">Luna commands</label>
-        <textarea id="script" rows="3" spellcheck="false">HEADERS
-STATS</textarea>
+        <textarea id="script" rows="3" spellcheck="false">HYPNO epoch</textarea>
         <div class="tools">
           <button class="primary" id="run" type="submit" disabled>Run</button>
           <button id="cancel" type="button" disabled title="Cancel and reopen the original recording">Cancel</button>
@@ -98,9 +99,9 @@ STATS</textarea>
         <button id="summary" type="button" disabled>Recording summary</button>
         <label>Scope <select id="scope"><option value="whole">Whole recording</option><option value="window">Visible interval</option></select></label>
         <button id="spectra" type="button" disabled>Spectra</button>
-        <label>Spindle channel <select id="event-channel"></select></label>
-        <label>Target Hz <input id="frequency" type="number" min="5" max="25" step="0.5" value="13.5"></label>
-        <button id="spindles" type="button" disabled>Detect spindles</button>
+        <button id="hypno" type="button" disabled title="Summarize sleep-stage annotations in this recording">HYPNO</button>
+        <label>Staging channel <select id="staging-channel"></select></label>
+        <button id="run-pops" type="button" disabled title="Estimate sleep stages with the s2a model">RUN-POPS</button>
       </div>
     </section>
 

@@ -1,7 +1,23 @@
-const traceColors = ['#106477', '#8d3d56', '#355ca0', '#187451', '#854b16', '#653c85'];
-const stageColors = ['#9a6715', '#963a67', '#357b80', '#37699a', '#374682'];
+const palettes = {
+  light: {
+    traces: ['#106477', '#8d3d56', '#355ca0', '#187451', '#854b16', '#653c85'],
+    stages: ['#9a6715', '#963a67', '#357b80', '#37699a', '#374682'],
+    grid: '#dce5eb', label: '#4b6070', connector: '#b5c5d3', timeline: '#bccbd5',
+    event: '#126b74', eventLabel: '#78520a', eventFill: '#b78c3340',
+    mask: '#6b778a', selection: '#2d839832', selectionLine: '#106476'
+  },
+  dark: {
+    traces: ['#7cd5df', '#f2a1af', '#a2bdff', '#86d6ac', '#efbd82', '#d4a8f1'],
+    stages: ['#e5ba68', '#e692b7', '#7bc3bd', '#749fda', '#a49df0'],
+    grid: '#304354', label: '#aabfcf', connector: '#687e91', timeline: '#688296',
+    event: '#7cd5df', eventLabel: '#f1c77c', eventFill: '#e5ba6837',
+    mask: '#a3b1cc', selection: '#7cd5df26', selectionLine: '#83d6e1'
+  }
+};
+let colors = palettes.light;
 const stageNames = ['W', 'REM', 'N1', 'N2', 'N3'];
-export const channelColor = index => traceColors[index % traceColors.length];
+export function setPlotTheme(theme) { colors = palettes[theme]; }
+export const channelColor = index => colors.traces[index % colors.traces.length];
 
 export function clock(seconds, compact = false) {
   const value = Math.max(0, Math.floor(seconds));
@@ -29,8 +45,8 @@ function context(canvas, height) {
 }
 
 function grid(ctx, left, top, width, height, start, stop) {
-  ctx.strokeStyle = '#dce5eb';
-  ctx.fillStyle = '#4b6070';
+  ctx.strokeStyle = colors.grid;
+  ctx.fillStyle = colors.label;
   const steps = width < 395 ? 4 : 6;
   for (let i = 0; i <= steps; i++) {
     const x = left + width * i / steps;
@@ -61,7 +77,7 @@ export function drawOverview(canvas, info, start, stop) {
   const stages = info.events.filter(event => event[6] >= 0).sort((a, b) => a[1] - b[1]);
   if (stages.length) {
     const pitch = (bottom - 8) / 5;
-    ctx.fillStyle = '#4b6070';
+    ctx.fillStyle = colors.label;
     ctx.textAlign = 'left';
     stageNames.forEach((name, index) => ctx.fillText(name, 1, 5 + pitch * (index + .5)));
     let previous;
@@ -69,29 +85,29 @@ export function drawOverview(canvas, info, start, stop) {
       const lane = event[6];
       const y = 5 + pitch * (lane + .5);
       if (previous && Math.abs(previous[2] - event[1]) < .001) {
-        ctx.strokeStyle = '#b5c5d3';
+        ctx.strokeStyle = colors.connector;
         ctx.beginPath();
         ctx.moveTo(x(event[1]), 5 + pitch * (previous[6] + .5));
         ctx.lineTo(x(event[1]), y);
         ctx.stroke();
       }
-      ctx.fillStyle = stageColors[lane];
+      ctx.fillStyle = colors.stages[lane];
       ctx.fillRect(x(event[1]), y - 2, Math.max(1, x(event[2]) - x(event[1])), 4);
       previous = event;
     }
   } else {
-    ctx.fillStyle = '#bccbd5';
+    ctx.fillStyle = colors.timeline;
     if (info.continuous) ctx.fillRect(overviewLeft, bottom / 2, plotWidth, 2);
     else for (const [a, b] of info.segments) ctx.fillRect(x(a), bottom / 2, Math.max(1, x(b) - x(a)), 2);
-    ctx.fillStyle = '#126b74';
+    ctx.fillStyle = colors.event;
     for (const event of info.events) ctx.fillRect(x(event[1]), bottom / 2 - 5, Math.max(2, x(event[2]) - x(event[1])), 12);
   }
-  ctx.fillStyle = '#6b778a38';
+  ctx.fillStyle = colors.mask + '38';
   for (const [, a, b, masked] of info.epochs) {
     if (masked) ctx.fillRect(x(a), 5, Math.max(1, x(b) - x(a)), bottom - 5);
   }
-  ctx.fillStyle = '#2d839832';
-  ctx.strokeStyle = '#106476';
+  ctx.fillStyle = colors.selection;
+  ctx.strokeStyle = colors.selectionLine;
   ctx.fillRect(x(start), 5, Math.max(2, x(stop) - x(start)), bottom - 5);
   ctx.strokeRect(x(start), 5, Math.max(2, x(stop) - x(start)), bottom - 5);
 }
@@ -108,25 +124,25 @@ export function drawTraces(canvas, traces, channels, events, start, stop, epochs
   ctx.beginPath();
   ctx.rect(left, 0, plotWidth, bodyHeight);
   ctx.clip();
-  ctx.fillStyle = '#6b778a16';
+  ctx.fillStyle = colors.mask + '16';
   for (const [, a, b, masked] of epochs) {
     if (masked && a < stop && b > start) ctx.fillRect(x(a), 0, x(b) - x(a), bodyHeight);
   }
   for (const [name, a, b, , channel, , stage] of events) {
     const from = x(Math.max(a, start)), to = x(Math.min(b, stop));
-    ctx.fillStyle = stage >= 0 ? stageColors[stage] + '24' : '#b78c3340';
+    ctx.fillStyle = stage >= 0 ? colors.stages[stage] + '24' : colors.eventFill;
     for (const [index, item] of channels.entries()) {
       if (channel === '.' || channel === item.label)
         ctx.fillRect(from, lane * index, Math.max(2, to - from), lane);
     }
-    ctx.fillStyle = '#78520a';
+    ctx.fillStyle = colors.eventLabel;
     ctx.textAlign = 'left';
     ctx.fillText(name, from + 3, 8);
   }
   for (const [index, channel] of channels.entries()) {
     const top = index * lane;
     const middle = top + lane / 2;
-    ctx.strokeStyle = '#dce5eb';
+    ctx.strokeStyle = colors.grid;
     ctx.beginPath();
     ctx.moveTo(left, top + lane);
     ctx.lineTo(width, top + lane);
@@ -184,14 +200,14 @@ export function drawSpectrum(canvas, columns, rows) {
   const maxP = points.reduce((max, row) => Math.max(max, row[pi]), 0) || 1;
   const x = f => left + f / maxF * (right - left);
   const y = p => bottom - p / maxP * (bottom - top);
-  ctx.fillStyle = '#4b6070';
+  ctx.fillStyle = colors.label;
   ctx.fillText('PSD', 7, 12);
   ctx.fillText('Frequency (Hz)', (right + left) / 2 - 38, height - 8);
   for (let i = 0; i <= 4; i++) {
     const fraction = i / 4;
-    ctx.strokeStyle = '#dce5eb';
+    ctx.strokeStyle = colors.grid;
     ctx.beginPath(); ctx.moveTo(left, y(fraction * maxP)); ctx.lineTo(right, y(fraction * maxP)); ctx.stroke();
-    ctx.fillStyle = '#4b6070';
+    ctx.fillStyle = colors.label;
     ctx.fillText(Number((fraction * maxP).toPrecision(3)), 7, y(fraction * maxP));
     ctx.fillText((fraction * maxF).toFixed(1), x(fraction * maxF) - 8, bottom + 11);
   }

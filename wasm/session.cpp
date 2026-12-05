@@ -1,6 +1,8 @@
 #include "lunapi/lunapi.h"
 #include "edf/slice.h"
 #include <emscripten/emscripten.h>
+#include <emscripten/heap.h>
+#include <malloc.h>
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -239,4 +241,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char *luna_session_request(const char *inp
     response = json{{"error", error.what()}}.dump(-1, ' ', false, json::error_handler_t::replace);
   }
   return response.c_str();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE const uint32_t *luna_session_heap_stats() {
+  const auto heap = mallinfo();
+  static uint32_t stats[3];
+  stats[0] = heap.uordblks;
+  stats[1] = heap.fordblks;
+  stats[2] = emscripten_get_heap_max();
+  return stats;
 }
