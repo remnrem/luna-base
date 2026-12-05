@@ -339,6 +339,7 @@ public:
   friend lunapi_t;
 
   friend segsrv_t;
+  friend struct luna_web_session_t;
 
   //
   // attach data 

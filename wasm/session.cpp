@@ -1,0 +1,242 @@
+#include "lunapi/lunapi.h"
+#include "edf/slice.h"
+#include <emscripten/emscripten.h>
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <utility>
+
+extern logger_t logger;
+
+using json = nlohmann::json;
+
+struct luna_web_session_t {
+  struct run_t {
+    int id;
+    rtables_t tables;
+  };
+
+  lunapi_inst_ptr recording;
+  std::deque<run_t> runs;
+  int next_run = 0;
+  std::vector<std::vector<double>> buffers;
+
+  static json cell(const rtable_elem_t &value) {
+    return std::visit([](const auto &v) -> json {
+      using value_t = std::decay_t<decltype(v)>;
+      if constexpr (std::is_same_v<value_t, std::monostate>) return nullptr;
+      else if constexpr (std::is_same_v<value_t, int64_t>) {
+        if (v > 9007199254740991LL || v < -9007199254740991LL) return std::to_string(v);
+        return v;
+      } else return v;
+    }, value);
+  }
+
+  json info() {
+    auto &edf = recording->edf;
+    json channels = json::array(), epochs = json::array(), events = json::array(), segments = json::array();
+    for (int s = 0; s < edf.header.ns; ++s) {
+      if (edf.header.is_annotation_channel(s)) continue;
+      channels.push_back({{"label", edf.header.label[s]}, {"rate", edf.header.sampling_freq(s)},
+                          {"unit", edf.header.phys_dimension[s]}});
+    }
+    const auto &timeline = edf.timeline;
+    if (!edf.header.continuous) {
+      uint64_t first = 0, stop = 0;
+      const auto append = [&] {
+        if (stop > first) segments.push_back({first * globals::tp_duration, stop * globals::tp_duration});
+      };
+      for (int r = timeline.first_record(); r != -1; r = timeline.next_record(r)) {
+        const uint64_t start = timeline.timepoint(r);
+        if (!stop || start > stop + 10000) {
+          append();
+          first = start;
+        }
+        stop = start + edf.header.record_duration_tp;
+      }
+      append();
+    }
+    if (timeline.epoched()) {
+      for (int e = 0; e < timeline.num_total_epochs(); ++e) {
+        const auto interval = timeline.epoch(e);
+        epochs.push_back({timeline.display_epoch(e), interval.start * globals::tp_duration,
+                          interval.stop * globals::tp_duration, timeline.masked(e)});
+      }
+    }
+    for (const auto &[name, id, channel, meta, start, stop] :
+         recording->fetch_full_annots(recording->annots(), true)) {
+      const auto stage = globals::stage(name);
+      const int lane = stage == WAKE ? 0 : stage == REM ? 1 : stage == NREM1 ? 2 :
+                       stage == NREM2 ? 3 : stage == NREM3 || stage == NREM4 ? 4 : -1;
+      events.push_back({name, start, stop, id, channel, meta, lane});
+    }
+    return {{"id", recording->get_id()}, {"duration", recording->last_sec()},
+            {"startDate", edf.header.startdate}, {"startTime", edf.header.starttime},
+            {"continuous", edf.header.continuous}, {"channels", channels}, {"segments", segments},
+            {"sampleDuration", timeline.total_duration_tp * globals::tp_duration},
+            {"epochs", epochs}, {"events", events}};
+  }
+
+  json signal(const json &request) {
+    auto &edf = recording->edf;
+    const double start = request.at("start"), stop = request.at("stop");
+    if (!std::isfinite(start) || !std::isfinite(stop) || start < 0 || stop <= start ||
+        stop > recording->last_sec() + 1e-6 || stop - start > 300.001)
+      throw std::runtime_error("Signal window must be within the recording and at most five minutes.");
+    const interval_t interval(std::llround(start * globals::tp_1sec),
+                              std::llround(stop * globals::tp_1sec));
+    const int pixels = std::clamp(request.value("pixels", 1000), 100, 2000);
+    json result = json::array();
+    for (const auto &name : request.at("channels")) {
+      const int slot = edf.header.signal(name.get<std::string>());
+      if (slot < 0 || edf.header.is_annotation_channel(slot))
+        throw std::runtime_error("Signal is absent from the working recording.");
+      const double rate = edf.header.sampling_freq(slot);
+      if (!(rate > 0)) throw std::runtime_error("This channel has an invalid sampling rate.");
+      // The native slice API aligns intervals for fixed sample counts. Pad
+      // for display, then keep only timestamps in the requested half-open window.
+      const uint64_t padding = 2 * std::ceil(globals::tp_1sec / rate);
+      const interval_t padded(interval.start > padding ? interval.start - padding : 0,
+                              interval.stop + padding);
+      const slice_t slice(edf, slot, padded);
+      const auto &samples = *slice.pdata();
+      const auto &ticks = *slice.ptimepoints();
+      const size_t begin = std::lower_bound(ticks.begin(), ticks.end(), interval.start) - ticks.begin();
+      const size_t end = std::lower_bound(ticks.begin(), ticks.end(), interval.stop) - ticks.begin();
+      const bool envelope = end - begin > 4 * static_cast<size_t>(pixels);
+      auto &out = buffers.emplace_back();
+      if (!envelope) {
+        out.reserve((end - begin) * 2);
+        for (size_t i = begin; i < end; ++i) {
+          out.push_back(ticks[i] * globals::tp_duration);
+          out.push_back(samples[i]);
+        }
+      } else {
+        const double width = (stop - start) / pixels;
+        const double max_gap = 1.5 / rate;
+        for (size_t i = begin; i < end;) {
+          const double first = ticks[i] * globals::tp_duration;
+          const auto bin = std::floor((first - start) / width);
+          double lo = samples[i], hi = samples[i], last = first;
+          ++i;
+          for (; i < end; ++i) {
+            const double time = ticks[i] * globals::tp_duration;
+            if (std::floor((time - start) / width) != bin || time - last > max_gap) break;
+            lo = std::min(lo, samples[i]);
+            hi = std::max(hi, samples[i]);
+            last = time;
+          }
+          const double values[] = {first, last, lo, hi};
+          out.insert(out.end(), std::begin(values), std::end(values));
+        }
+      }
+      result.push_back({{"label", name}, {"rate", rate}, {"envelope", envelope},
+                        {"pointer", reinterpret_cast<uintptr_t>(out.data())}, {"length", out.size()}});
+    }
+    return result;
+  }
+
+  json run(const json &request) {
+    const auto script = request.at("script").get<std::string>();
+    if (script.find_first_not_of(" \n\r\t") == std::string::npos)
+      throw std::runtime_error("Enter a Luna command.");
+    lunapi_t::inaugurate()->reset();
+    auto &timeline = recording->edf.timeline;
+    // Only the Spectra control requests a scoped mask. The editor runs the
+    // visible command string normally, including any masks the user adds.
+    const bool scoped = request.value("scoped", false);
+    if (scoped) {
+      const cmd_t commands(script + "\n", true);
+      const int n = commands.num_cmds();
+      if (n < 2 || !commands.is(n - 1, "PSD"))
+        throw std::runtime_error("A temporary selection must end with PSD.");
+      for (int i = 0; i < n - 1; ++i)
+        if (!commands.is(i, "MASK")) throw std::runtime_error("A temporary selection can only use MASK before PSD.");
+    }
+    const bool had_epochs = timeline.epoched();
+    const bool had_mask = timeline.is_epoch_mask_set();
+    const int mode = timeline.epoch_mask_mode();
+    std::vector<bool> before;
+    if (scoped && had_mask && had_epochs) {
+      for (int i = 0; i < timeline.num_total_epochs(); ++i) before.push_back(timeline.masked(i));
+    }
+    const auto restore = [&] {
+      if (!scoped) return;
+      if (!had_epochs) timeline.unepoch();
+      else {
+        timeline.clear_epoch_mask(had_mask);
+        if (had_mask) {
+          timeline.set_epoch_mask_mode(2);
+          for (size_t i = 0; i < before.size(); ++i) timeline.set_epoch_mask(i, before[i]);
+        }
+      }
+      timeline.set_epoch_mask_mode(mode);
+      logger.flush_cache();
+    };
+
+    std::string log;
+    try { log = recording->eval(script + "\n"); }
+    catch (const std::exception &error) {
+      log = logger.print_buffer();
+      restore();
+      lunapi_t::inaugurate()->reset();
+      return {{"error", error.what()}, {"log", log}, {"info", info()}};
+    }
+    restore();
+    recording->refresh_channel_vars();
+    const int id = ++next_run;
+    runs.push_back({id, std::move(recording->rtables)});
+    if (runs.size() > 10) runs.pop_front();
+    json tables = json::array();
+    for (const auto &[command, strata] : runs.back().tables.tables)
+      for (const auto &[key, table] : strata)
+        tables.push_back({{"command", command}, {"strata", key},
+                          {"columns", table.cols}, {"rowCount", std::max(0, table.nrows)}});
+    return {{"id", id}, {"tables", tables}, {"log", log}, {"info", info()}};
+  }
+
+  json table(const json &request) {
+    const int id = request.at("id");
+    const auto run = std::find_if(runs.begin(), runs.end(), [id](const auto &r) { return r.id == id; });
+    if (run == runs.end()) throw std::runtime_error("This run's results are no longer in memory.");
+    const auto &table = run->tables.tables.at(request.at("command")).at(request.at("strata"));
+    const int offset = std::clamp(request.value("offset", 0), 0, std::max(0, table.nrows));
+    const int count = std::clamp(request.value("limit", 100), 1, 4096);
+    json rows = json::array();
+    for (int i = offset; i < std::min(table.nrows, offset + count); ++i) {
+      json row = json::array();
+      for (const auto &column : table.data) row.push_back(cell(column.at(i)));
+      rows.push_back(std::move(row));
+    }
+    return rows;
+  }
+
+  json dispatch(const json &request) {
+    const std::string op = request.at("op");
+    if (op == "open") {
+      auto next = lunapi_t::inaugurate()->inst(request.at("id").get<std::string>());
+      if (!next->attach_edf(request.at("path"))) throw std::runtime_error("Luna could not open this EDF.");
+      for (const auto &path : request.at("annotations")) next->attach_annot(path);
+      recording = std::move(next);
+      logger.flush_cache();
+      return info();
+    }
+    if (!recording) throw std::runtime_error("Open a recording first.");
+    if (op == "signal") return signal(request);
+    if (op == "run") return run(request);
+    if (op == "table") return table(request);
+    throw std::runtime_error("Unknown recording request.");
+  }
+};
+
+extern "C" EMSCRIPTEN_KEEPALIVE const char *luna_session_request(const char *input) {
+  static luna_web_session_t session;
+  static std::string response;
+  session.buffers.clear();
+  try {
+    response = json{{"value", session.dispatch(json::parse(input))}}.dump(-1, ' ', false, json::error_handler_t::replace);
+  } catch (const std::exception &error) {
+    response = json{{"error", error.what()}}.dump(-1, ' ', false, json::error_handler_t::replace);
+  }
+  return response.c_str();
+}

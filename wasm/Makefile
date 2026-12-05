@@ -4,7 +4,7 @@ include Makefile.sources
 # Match the source inventory to version control so local experiments cannot
 # enter the browser build through the native Makefile's directory wildcards.
 TRACKED := $(shell git ls-files '*.cpp' '*.c')
-SOURCES_CXX = main.cpp wasm/cli_workers.cpp $(filter $(TRACKED),$(SRCS)) duckdb/reader_sqlite.cpp
+SOURCES_CXX = main.cpp wasm/cli_workers.cpp wasm/session.cpp $(filter $(TRACKED),$(SRCS)) duckdb/reader_sqlite.cpp
 SOURCES_C = $(filter $(TRACKED),$(CSRCS))
 OBJECTS = $(addprefix $(BUILD)/obj/,$(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o))
 
@@ -21,7 +21,7 @@ LINK_FLAGS = -O1 $(SIMD_FLAGS) -fexceptions -sMODULARIZE=1 -sEXPORT_ES6=1 \
              -sENVIRONMENT=worker -sALLOW_MEMORY_GROWTH=1 -sABORTING_MALLOC=0 \
              -sSTACK_SIZE=2097152 -sSTACK_OVERFLOW_CHECK=1 \
              -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=1 -lworkerfs.js \
-             -sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,callMain,HEAPU8,ENV
+             -sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,callMain,ccall,HEAPU8,HEAPF64,ENV
 
 .PHONY: all
 all: $(BUILD)/luna.js
