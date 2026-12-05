@@ -1,0 +1,33 @@
+# Run from the source root via wasm/build.sh.
+include Makefile.sources
+
+# Match the source inventory to version control so local experiments cannot
+# enter the browser build through the native Makefile's directory wildcards.
+TRACKED := $(shell git ls-files '*.cpp' '*.c')
+SOURCES_CXX = main.cpp wasm/cli_workers.cpp $(filter $(TRACKED),$(SRCS)) duckdb/reader_sqlite.cpp
+SOURCES_C = $(filter $(TRACKED),$(CSRCS))
+OBJECTS = $(addprefix $(BUILD)/obj/,$(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o))
+
+COMMON = -O3 $(SIMD_FLAGS) -MMD -MP -I. -I"$(FFTW)/include"
+CXXFLAGS = $(COMMON) -std=gnu++17 -fexceptions -DEIGEN_DONT_VECTORIZE
+CFLAGS = $(COMMON) -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION
+LINK_FLAGS = -O3 $(SIMD_FLAGS) -fexceptions -sMODULARIZE=1 -sEXPORT_ES6=1 \
+             -sENVIRONMENT=worker -sALLOW_MEMORY_GROWTH=1 -sABORTING_MALLOC=0 \
+             -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=1 -lworkerfs.js \
+             -sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,callMain,HEAPU8,ENV
+
+.PHONY: all
+all: $(BUILD)/luna.js
+
+$(BUILD)/luna.js: $(OBJECTS) $(FFTW)/lib/libfftw3.a wasm/Makefile
+	$(CXX) $(LINK_FLAGS) -o "$@" $(OBJECTS) "$(FFTW)/lib/libfftw3.a"
+
+$(BUILD)/obj/%.o: %.cpp wasm/Makefile
+	@mkdir -p "$(@D)"
+	$(CXX) $(CXXFLAGS) -c "$<" -o "$@"
+
+$(BUILD)/obj/%.o: %.c wasm/Makefile
+	@mkdir -p "$(@D)"
+	$(CC) $(CFLAGS) -c "$<" -o "$@"
+
+-include $(OBJECTS:.o=.d)

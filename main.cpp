@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <ctime>
 #include <memory>
 #include <cmath>
@@ -436,6 +437,10 @@ int parallel_cli(int argc, char **argv, int requested)
 int main(int argc , char ** argv ) try
 {
 
+#ifdef __EMSCRIPTEN__
+  if (argc > 1 && std::string(argv[1]) == "--luna-worker")
+    throw std::runtime_error("Luna subprocess workers are unavailable in this browser build");
+#endif
   std::unique_ptr<luna_cli::interrupt_handler> worker_signals;
   if (argc > 1 && std::string(argv[1]) == "--luna-worker") {
     if (argc < 8) throw std::runtime_error("invalid internal worker arguments");
@@ -1430,7 +1435,18 @@ void process_edfs( cmd_t & cmd )
 	  okay = edf.init_empty( id , nr , rs , startdate , starttime );
 	}
       else // attach an EDF from disk
-	okay = edf.attach( edffile , rootname , inp_signals , inp_signals_drop ); 
+        {
+          const bool profile_edf = std::getenv("LUNA_PROFILE_EDF") != nullptr;
+          const auto opened = profile_edf ? std::chrono::steady_clock::now()
+                                          : std::chrono::steady_clock::time_point{};
+          okay = edf.attach( edffile , rootname , inp_signals , inp_signals_drop );
+          if (profile_edf)
+            {
+              const std::chrono::duration<double, std::milli> elapsed =
+                std::chrono::steady_clock::now() - opened;
+              std::cerr << "LUNA_EDF_OPEN_MS=" << elapsed.count() << '\n';
+            }
+        }
 
 
 
@@ -1440,7 +1456,11 @@ void process_edfs( cmd_t & cmd )
 
       if ( ! okay )
 	{
+#ifdef __EMSCRIPTEN__
+	  globals::retcode = 1;
+#else
 	  if (worker_slice.last) globals::retcode = 1;
+#endif
 	  globals::problem = true;
 
 	  logger << "**warning: problem loading " 
@@ -1685,7 +1705,11 @@ void process_edfs( cmd_t & cmd )
       //
 
       const bool cmd_okay = cmd.eval( edf );
+#ifdef __EMSCRIPTEN__
+      if (!cmd_okay) globals::retcode = 1;
+#else
       if (worker_slice.last && !cmd_okay) globals::retcode = 1;
+#endif
       
 
       //

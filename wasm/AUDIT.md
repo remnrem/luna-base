@@ -1,0 +1,19 @@
+# Luna WASM compatibility audit
+
+Baseline: Luna v1.9.0 at `4c3640d`. The native Makefile builds the CLI and library with GNU C++17, -O2, generated header dependencies, and platform-specific linkage. Commit `61ffc6a` experimented with Emscripten flags and a prebuilt FFTW, reused in-tree object paths, and allowed unresolved symbols. The remaining `WASM` condition in the native Makefile only changes the list of targets. The unrelated `online/` subtree is experimental LSL replay.
+
+| Dependency | Browser build disposition |
+| --- | --- |
+| Eigen 3.4.0 | Vendored, scalar baseline |
+| FFTW 3.3.10 | Pinned double-precision static build, portable C without threads or FFTW SIMD kernels |
+| SQLite 3.41.2 | Vendored amalgamation, single-threaded with extension loading disabled. Required by the CLI and result writer, including text-table mode |
+| zlib 1.3.1 | Vendored, used by compressed EDF and text output paths |
+| TinyXML, libsamplerate, catch22, and bundled filter code | Compile repository sources. TinyXML parses XML annotation formats, and libsamplerate implements RESAMPLE |
+| LightGBM, ONNX Runtime, DuckDB | Optional native SDKs with versions chosen by the native build. Omit from WASM; this excludes dependent inference, DuckDB output, and experimental DuckDB-backed LSF |
+| pybind11/Python, R, LSL | Outside the CLI target. Compile any C++ library code required by the CLI without language bindings |
+
+The portable CLI and `-t` output retain Luna's existing command parser and per-command/stratum table layout. lunapi also supplies structured return objects and a bail callback, but embedding it would require managing global command, writer, annotation, and model state. A fresh module per CLI invocation gives the same initialization and shutdown path as native. The CLI uses `exit()` for fatal errors and some utilities, and can also report validation failures through return codes. Browser execution must preserve both paths and flush the CLI before extracting files.
+
+The native `workers=` path launches subprocesses via POSIX spawn/wait/signal APIs or Win32 process APIs. Leave it out of the browser link. A dedicated browser Worker per invocation remains independent of Luna subprocess support. EDF uses stdio binary reads and seeks and should run with read-only WORKERFS inputs. Plain output uses buffered writers and needs writable MEMFS. EDF offsets warrant explicit attention on wasm32, where C long is 32-bit. WORKERFS reads selected File slices on demand, while Luna's decoded records, FFT buffers and results still consume memory.
+
+The source tree contains native CLI regressions and fixture generators, including `make test`, `tests/write_names.py` and `tests/lsf_roundtrip.py`, but no tracked EDF fixture. Validate with generated EDF/EDF+ and an externally provided or openly redistributable real recording. The workstation has a local SHHS recording suitable for a private comparison.

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Luna Online</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Luna Online</h1>
+      <p>Analyze local EDF recordings in your browser.</p>
+      <p id="version"></p>
+    </header>
+    <form id="analysis">
+      <label for="recording">EDF recording</label>
+      <input id="recording" type="file" accept=".edf" required>
+      <p id="metadata" aria-live="polite"></p>
+      <label for="annotations">Annotation files (optional)</label>
+      <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple>
+      <label for="script">Luna commands</label>
+      <textarea id="script" rows="5" spellcheck="false" required>HEADERS
+PSD</textarea>
+      <div class="actions">
+        <button id="run" type="submit">Run</button>
+        <button id="cancel" type="button" disabled>Cancel</button>
+        <output id="status" role="status">Ready</output>
+      </div>
+    </form>
+    <section aria-labelledby="results-heading">
+      <h2 id="results-heading">Results</h2>
+      <div class="actions">
+        <label for="tables">Result file</label>
+        <select id="tables" disabled></select>
+        <button id="download" type="button" disabled>Download result</button>
+      </div>
+      <p id="preview-note"></p>
+      <div id="preview" tabindex="0" aria-label="Result preview"></div>
+    </section>
+    <section aria-labelledby="log-heading">
+      <h2 id="log-heading">Luna console</h2>
+      <pre id="log" tabindex="0"></pre>
+    </section>
+  </main>
+</body>
+</html>

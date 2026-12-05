@@ -27,3 +27,7 @@
 lgbm/.link-mode-*
 online/.lsl-mode-*
 __pycache__/
+
+# Luna Online generated objects, dependencies, and static distribution.
+/wasm/build/
+/dist/

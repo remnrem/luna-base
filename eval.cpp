@@ -929,7 +929,7 @@ bool cmd_t::eval( edf_t & edf )
       bool fnd = false;
       
       if ( (!fnd) && is( c, "WRITE" ) )        { fnd = true; proc_write( edf, param(c) ); }
-      if ( (!fnd) && edf_t::has_lsf() && is( c, "WRITE-LSF" ) )    { fnd = true; proc_write_lsf( edf, param(c) ); }
+      if ( (!fnd) && is( c, "WRITE-LSF" ) )    { fnd = true; proc_write_lsf( edf, param(c) ); }
       if ( (!fnd) && is( c, "EDF-" ) )         { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "EDF-MINUS" ) )    { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "SET-TIMESTAMPS")) { fnd = true; proc_set_timestamps( edf , param(c) ); }
@@ -1135,9 +1135,15 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "SHIFT" ) )        { fnd = true; proc_shift( edf , param(c) ); }
       if ( (!fnd) && is( c, "SCRAMBLE" ) )     { fnd = true; proc_scramble( edf , param(c) ); }
       
+      if ( (!fnd) && is( c, "PREP-MASSOC" ) )
+        {
+          fnd = true;
 #ifdef HAS_LGBM
-      if ( (!fnd) && is( c, "PREP-MASSOC" ) )  { fnd = true; massoc_t::massoc_dumper( edf , param(c) ); }
+          massoc_t::massoc_dumper( edf , param(c) );
+#else
+          Helper::halt( "PREP-MASSOC requires LightGBM support (LGBM=1)" );
 #endif
+        }
       
       //
       // we don't recognize this command
@@ -1423,7 +1429,11 @@ void proc_desc( edf_t & edf , param_t & param )
 // CTYPES : predict channel type
 void proc_ctypes( edf_t & edf , param_t & param )
 {
+#ifdef HAS_LGBM
   ctypes_t ct( edf , param );
+#else
+  Helper::halt( "CTYPES requires LightGBM support (LGBM=1)" );
+#endif
 }
 
 // TYPES : show channel mappings

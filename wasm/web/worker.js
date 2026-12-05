@@ -1,0 +1,85 @@
+import createLuna from './luna.js';
+
+function collectFiles(fs, directory, root = directory) {
+  return fs.readdir(directory).filter(name => name !== '.' && name !== '..').sort()
+    .flatMap(name => {
+      const path = directory + '/' + name;
+      if (fs.isDir(fs.lstat(path).mode)) return collectFiles(fs, path, root);
+      if (!fs.isFile(fs.lstat(path).mode)) return [];
+      return [{ name: path.slice(root.length + 1), bytes: fs.readFile(path) }];
+    });
+}
+
+function annotationName(file, index) {
+  const suffix = file.name.match(/\.(?:eannot\.txt|annot|eannot|xml|tsv|txt|ameta|stages)$/i)?.[0];
+  if (!suffix) throw new Error('Unsupported annotation format: ' + file.name);
+  return 'annotations-' + (index + 1) + suffix.toLowerCase();
+}
+
+self.addEventListener('message', async ({ data: { recording, annotations = [], script, profile = false } }) => {
+  let lines = [];
+  function flushLog() {
+    if (lines.length) self.postMessage({ type: 'log', lines });
+    lines = [];
+  }
+  function log(stream, text) {
+    lines.push({ stream, text });
+    if (lines.length >= 16) flushLog();
+  }
+
+  try {
+    if (!recording || !/\.edf$/i.test(recording.name)) throw new Error('Select an .edf recording.');
+    if (!script?.trim() || script.includes('\0')) throw new Error('Enter a Luna command.');
+
+    const start = performance.now();
+    const luna = await createLuna({
+      noInitialRun: true,
+      thisProgram: 'luna',
+      preRun: profile ? [module => { module.ENV.LUNA_PROFILE_EDF = '1'; }] : [],
+      print: text => log('stdout', text),
+      printErr: text => log('stderr', text)
+    });
+    const initMs = performance.now() - start;
+    const initialMemory = luna.HEAPU8.buffer.byteLength;
+    const mountStart = performance.now();
+    const { FS, WORKERFS } = luna;
+    FS.mkdir('/input');
+    FS.mkdir('/output');
+    FS.mkdir('/output/tables');
+    FS.mkdir('/output/files');
+
+    // Keep the recording's basename for Luna's individual ID. WORKERFS uses
+    // the File backing store and reads slices as the CLI requests records.
+    const name = recording.name.replace(/[\\\t\r\n]/g, '_');
+    const annotationBlobs = annotations.map((file, index) => ({
+      name: annotationName(file, index),
+      data: file
+    }));
+    FS.mount(WORKERFS, {
+      blobs: [{ name, data: recording }, ...annotationBlobs]
+    }, '/input');
+    FS.chdir('/output/files');
+    FS.symlink('/input/' + name, name);
+
+    const mountMs = performance.now() - mountStart;
+    const args = [name, '-t', '/output/tables'];
+    if (annotationBlobs.length) {
+      args.push('annot-file=' + annotationBlobs.map(blob => '/input/' + blob.name).join(','));
+    }
+    args.push('-s', script + '\n');
+
+    self.postMessage({ type: 'running' });
+    const analysisStart = performance.now();
+    const exitCode = luna.callMain(args);
+    const analysisMs = performance.now() - analysisStart;
+    flushLog();
+    const files = exitCode === 0 ? collectFiles(FS, '/output') : [];
+    const finalMemory = luna.HEAPU8.buffer.byteLength;
+    self.postMessage({
+      type: 'done', exitCode, files, initMs, mountMs, analysisMs, initialMemory, finalMemory
+    }, files.map(file => file.bytes.buffer));
+  } catch (error) {
+    flushLog();
+    self.postMessage({ type: 'error', message: error.message ?? String(error) });
+  }
+}, { once: true });

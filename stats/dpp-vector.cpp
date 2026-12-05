@@ -212,6 +212,10 @@ std::vector<std::string> dpp_vector::labels(const int n_channels,
 }
 
 bool dpp_vector::run(edf_t &edf, param_t &param) {
+#ifndef HAS_LGBM
+  if (param.has("model"))
+    Helper::halt("DPP vector model inference requires LightGBM support (LGBM=1)");
+#endif
   if (!enabled(param))
     return false;
 
@@ -534,9 +538,11 @@ bool dpp_vector::run(edf_t &edf, param_t &param) {
   logger << "  DPP vector mode: " << nc << " channels, " << common_fs << " Hz, "
          << nr << " observations, " << flabels.size() << " features\n";
 
+#ifdef HAS_LGBM
   if (param.has("model")) {
     dpp_specs_t dummy_specs;
     dpp_fit::apply(edf, param, dummy_specs, mat, NULL);
   }
+#endif
   return true;
 }

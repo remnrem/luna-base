@@ -177,12 +177,22 @@ edf_t::endian_t edf_t::endian = edf_t::MACHINE_LITTLE_ENDIAN;
 
 uint64_t edf_t::get_filesize(FILE *file)
 {  
+#ifdef __EMSCRIPTEN__
+  const off_t current = ftello(file);
+  if (current < 0 || fseeko(file, 0, SEEK_END) != 0)
+    Helper::halt("could not seek to the end of the EDF");
+  const off_t end = ftello(file);
+  if (end < 0 || fseeko(file, current, SEEK_SET) != 0)
+    Helper::halt("could not determine EDF size");
+  return end;
+#else
   uint64_t lCurPos, lEndPos;
   lCurPos = ftell(file);
   fseek(file, 0, 2);
   lEndPos = ftell(file);
   fseek(file, lCurPos, 0);
   return lEndPos;
+#endif
 }
 
 int edf_t::get_int( byte_t ** p , int sz )
@@ -1384,10 +1394,19 @@ bool edf_record_t::read( int r )
       uint64_t offset = edf->header_size + (uint64_t)(edf->record_size) * r;
       
       // find the appropriate record
+#ifdef __EMSCRIPTEN__
+      if (fseeko(edf->file, offset, SEEK_SET) != 0
+          || fread(p, 1, edf->record_size, edf->file) != edf->record_size)
+        {
+          delete[] p0;
+          return Helper::vmode_halt("could not read EDF record " + Helper::int2str(r));
+        }
+#else
       fseek( edf->file , offset , SEEK_SET );
-      
+
       // and read it
       size_t rdsz = fread( p , 1, edf->record_size , edf->file );
+#endif
     }
   else // indexed EDFZ
     {
@@ -5915,10 +5934,15 @@ uint64_t edf_t::timepoint_from_EDF( int r )
   
   // time-track is record : edf->header.time_track 
   // find the appropriate record
+#ifdef __EMSCRIPTEN__
+  if (fseeko(file, offset, SEEK_SET) != 0 || fread(p, 1, ttsize, file) != ttsize)
+    Helper::halt("could not read EDF+ time track in record " + Helper::int2str(r));
+#else
   fseek( file , offset , SEEK_SET );
-      
+
   // and read only time-track (all of it)
   size_t rdsz = fread( p , 1, ttsize , file );
+#endif
   
   std::string tt( ttsize , '\x00' );
 

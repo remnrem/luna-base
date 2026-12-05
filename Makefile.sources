@@ -1,0 +1,46 @@
+# Shared Luna CLI and library source inventory.
+SRCS = globals.cpp eval.cpp param.cpp cmddefs.cpp optdefs.cpp dummy.cpp \
+       $(wildcard tests/*.cpp) \
+       $(wildcard edf/*.cpp) \
+       $(wildcard edfz/*.cpp) \
+       $(wildcard defs/*.cpp) \
+       $(wildcard tinyxml/*.cpp) \
+       $(wildcard helper/*.cpp) \
+       $(wildcard timeline/*.cpp) \
+       $(wildcard annot/*.cpp) \
+       $(wildcard dsp/*.cpp) \
+       $(wildcard miscmath/*.cpp) \
+       $(wildcard artifacts/*.cpp) \
+       $(wildcard spectral/*.cpp) \
+       $(wildcard spectral/mtm/*.cpp) \
+       $(wildcard spindles/*.cpp) \
+       $(wildcard dynamics/*.cpp) \
+       $(wildcard intervals/*.cpp) \
+       $(wildcard resp/*.cpp) \
+       $(wildcard fftw/*.cpp) \
+       $(wildcard cwt/*.cpp) \
+       $(wildcard stats/*.cpp) \
+       $(wildcard stats/catch22/*.cpp) \
+       $(wildcard staging/*.cpp) \
+       $(wildcard suds/*.cpp) \
+       $(wildcard db/*.cpp) \
+       $(wildcard ica/*.cpp) \
+       $(wildcard clocs/*.cpp) \
+       $(wildcard pdc/*.cpp) \
+       $(wildcard sstore/*.cpp) \
+       $(wildcard dsp/libsamplerate/*.cpp) \
+       $(wildcard pops/*.cpp) \
+       $(wildcard assoc/*.cpp) \
+       $(wildcard dumper/*.cpp) \
+       $(wildcard lgbm/*.cpp) \
+       $(wildcard web/*.cpp) \
+       $(wildcard models/*.cpp) \
+       $(wildcard lunapi/*.cpp)
+
+CSRCS = $(wildcard db/*.c) \
+        $(wildcard stats/*.c) \
+        $(wildcard stats/catch22/*.c) \
+        $(wildcard dsp/*.c) \
+        $(wildcard zlib-1.3.1/*.c) \
+        $(wildcard dsp/libsamplerate/*.c)
+
