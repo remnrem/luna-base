@@ -17,6 +17,32 @@ function annotationName(file, index) {
   return 'annotations-' + (index + 1) + suffix.toLowerCase();
 }
 
+function bufferRecording(fs, path) {
+  const { node } = fs.lookupPath(path);
+  const operations = node.stream_ops;
+  const block = new Uint8Array(256 * 1024);
+  let blockStart = -1;
+  let blockLength = 0;
+
+  // An EDF may contain tens of thousands of short records. Read a block from
+  // WORKERFS once, then reuse it for successive stdio reads in that block.
+  node.stream_ops = {
+    ...operations,
+    read(stream, target, offset, length, position) {
+      const start = position - position % block.length;
+      const from = position - start;
+      if (from + length > block.length) return operations.read(stream, target, offset, length, position);
+      if (blockStart !== start) {
+        blockLength = operations.read(stream, block, 0, block.length, start);
+        blockStart = start;
+      }
+      const available = Math.max(0, Math.min(length, blockLength - from));
+      target.set(block.subarray(from, from + available), offset);
+      return available;
+    }
+  };
+}
+
 self.addEventListener('message', async ({ data: { recording, annotations = [], script, profile = false } }) => {
   let lines = [];
   function flushLog() {
@@ -59,6 +85,7 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], s
     FS.mount(WORKERFS, {
       blobs: [{ name, data: recording }, ...annotationBlobs]
     }, '/input');
+    bufferRecording(FS, '/input/' + name);
     FS.chdir('/output/files');
     FS.symlink('/input/' + name, name);
 
