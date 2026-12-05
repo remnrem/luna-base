@@ -18,7 +18,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 
 Open `http://127.0.0.1:8000/`. The default target stages `luna.js`, `luna.wasm`, and the static app in `dist/`. Build objects and dependencies live in `wasm/build/`. Set `FFTW_ARCHIVE` to an existing copy of the pinned archive for offline reuse. For the experimental SIMD variant, use `WASM_SIMD=1 DIST_DIR="$PWD/wasm/build/dist-simd" ./wasm/build.sh`. That enables compiler SIMD for Luna while both variants use the same scalar FFTW build.
 
-Host the distribution as a directory on any static HTTPS server with `application/wasm` for the WASM binary and a JavaScript MIME type for the modules. The worker uses the same origin as the page. A site-level Content Security Policy must allow same-origin scripts, workers and fetches, and WebAssembly compilation via `'wasm-unsafe-eval'`. There is no cross-origin isolation requirement. Use a recent Chromium, Firefox, or Safari browser. Gzip previews require `DecompressionStream`; the raw download remains available if previewing fails.
+Host the distribution as a directory on any static HTTPS server with `application/wasm` for the WASM binary and a JavaScript MIME type for the modules. The worker uses the same origin as the page. A site-level Content Security Policy must allow same-origin scripts, workers and fetches, and WebAssembly compilation via `'wasm-unsafe-eval'`. There is no cross-origin isolation requirement. Use a recent Chromium, Firefox, or Safari browser. Gzip previews require `DecompressionStream`. The raw download remains available if previewing fails.
 
 ## Analyze a recording
 
@@ -34,7 +34,7 @@ Use a newline or `&` between commands. `HEADERS` lists channel labels and sampli
 
 The input accepts one uncompressed EDF or EDF+ recording and multiple Luna-supported annotation files with suffixes such as `.annot`, `.eannot`, `.xml`, `.tsv`, or `.txt`. Embedded EDF+ annotations are handled by Luna. Relative files written by commands are collected with the tables. A run uses Luna's `-t` text output path. SQLite remains linked for CLI internals. DuckDB output, LSF, LightGBM-dependent functions such as POPS and CTYPES, and ONNX Runtime inference are unavailable. The browser app exposes a recording and its annotations as inputs, so commands requiring other model or configuration files have no picker for those files. Native subprocess workers and language bindings are outside this browser target.
 
-WORKERFS mounts recordings read-only, and the engine reads File slices as needed. Decoded samples, working buffers and generated files still consume browser memory, and memory pressure depends on the selected commands and signals. Cancel terminates the worker and clears the current run. Reloading the page clears local app state.
+WORKERFS mounts recordings read-only. A 256 KiB read-ahead buffer keeps sequential record reads from repeatedly opening small File slices. Decoded samples, working buffers and generated files still consume browser memory. For example, `RE` can load the entire recording when converting a plain EDF to EDF+. Cancel terminates the worker and clears the current run. Reloading the page clears local app state.
 
 ## Run validation and benchmarks
 
@@ -54,4 +54,4 @@ On Linux, use Playwright's `install --with-deps` if browser shared libraries are
 
 Set `BENCHMARK_RUNS=3` to include repeated timing and memory measurements, and `BENCHMARK_ONLY=1` to run just the benchmark scenarios. `LUNA_NATIVE` and `WASM_DIR` select alternate builds. The native timer includes process startup and exit. WASM CLI time starts after worker module initialization and the virtual filesystem mount, and stops before result extraction. The main-thread heartbeat uses a 16 ms interval. Peak linear memory is the final high-water capacity because WebAssembly linear memory only grows within an instance. It excludes the File's backing store, JavaScript runtime memory, and extracted downloads.
 
-The [compatibility audit](AUDIT.md) documents build choices. The [CI workflow](../.github/workflows/wasm.yml) builds and tests the static bundle, then publishes it as a commit-versioned artifact.
+The [compatibility audit](AUDIT.md) documents build choices, and the [validation report](VALIDATION.md) records the browser results and benchmarks. The [CI workflow](../.github/workflows/wasm.yml) builds and tests the static bundle, then publishes it as a commit-versioned artifact.

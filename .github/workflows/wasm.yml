@@ -1,0 +1,77 @@
+name: Luna Online
+
+on:
+  push:
+    branches: [wasm]
+  pull_request:
+    paths:
+      - 'wasm/**'
+      - 'Makefile*'
+      - '**/*.cpp'
+      - '**/*.h'
+      - '**/*.c'
+      - '.github/workflows/wasm.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install native comparison dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfftw3-dev
+      - name: Install pinned Emscripten SDK
+        run: |
+          sdk=$(cat wasm/emscripten-version)
+          git clone --depth 1 --branch "$sdk" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$sdk"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$sdk"
+      - name: Build the scalar distribution
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          ./wasm/build.sh
+      - name: Build native Luna from the same checkout
+        run: |
+          make -j4 LGBM=0 DUCKDB=0 ORT=0 test
+      - name: Install browser test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/luna-browser" playwright@1.57.0
+          "$RUNNER_TEMP/luna-browser/node_modules/.bin/playwright" install --with-deps chromium firefox
+      - name: Download the public Sleep-EDF validation recording
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 \
+            https://physionet.org/files/sleep-edfx/1.0.0/sleep-cassette/SC4001E0-PSG.edf \
+            -o SC4001E0-PSG.edf
+          echo '2b40a18adf76af69a42d6db1f30f31d26b369f6d27ca0050ef30147ef892b131  SC4001E0-PSG.edf' | sha256sum --check
+      - name: Compare Chromium and Firefox with native Luna
+        run: |
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/luna-browser/node_modules/playwright" \
+          REAL_EDF="$RUNNER_TEMP/SC4001E0-PSG.edf" REAL_SIG=EEG_Fpz_Cz LARGE_SEEK=1 \
+          VALIDATION_REPORT="$RUNNER_TEMP/luna-validation.json" \
+          node wasm/tests/validate.mjs
+      - name: Record distribution metadata
+        run: |
+          cat dist/version.txt >> "$GITHUB_STEP_SUMMARY"
+          printf '\nWASM bytes: %s\n\nGzip bytes: %s\n' \
+            "$(wc -c < dist/luna.wasm)" "$(gzip -n -c dist/luna.wasm | wc -c)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: luna-online-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: luna-online-validation-${{ github.sha }}
+          path: ${{ runner.temp }}/luna-validation.json
+          if-no-files-found: ignore
