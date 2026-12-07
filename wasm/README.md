@@ -117,4 +117,4 @@ On Linux, use Playwright's `install --with-deps` if browser shared libraries are
 
 Set `BENCHMARK_RUNS=3` to include repeated timing and memory measurements, and `BENCHMARK_ONLY=1` to run just the benchmark scenarios. `LUNA_NATIVE` and `WASM_DIR` select alternate builds. The native timer includes process startup and exit. WASM CLI time starts after worker module initialization and the virtual filesystem mount, and stops before result extraction. The main-thread heartbeat uses a 16 ms interval. Peak linear memory is the final high-water capacity because WebAssembly linear memory only grows within an instance. It excludes the File's backing store, JavaScript runtime memory, and extracted downloads.
 
-The [compatibility audit](AUDIT.md) documents build choices, and the [validation report](VALIDATION.md) records the browser results and benchmarks. The [CI workflow](../.github/workflows/wasm.yml) builds and tests the static bundle, then publishes it as a commit-versioned artifact.
+The [compatibility audit](AUDIT.md) documents build choices, and the [validation report](VALIDATION.md) records the browser results and benchmarks.

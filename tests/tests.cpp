@@ -48,14 +48,14 @@
 #include "db/db.h"
 #include "pops/hdstats-pc.h"
 #include "pops/hdstats-model.h"
+#include "dynamics/motif-core.h"
 
 #ifdef HAS_LGBM
 #include "pops/options.h"
-#include "dynamics/motif-core.h"
-#include <complex>
 #endif
 
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
