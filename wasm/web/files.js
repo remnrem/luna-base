@@ -63,25 +63,26 @@ export function mountRecording(luna, { recording, annotations = [], models = [] 
   if (modelBlobs.length) FS.mount(WORKERFS, { blobs: modelBlobs }, '/models');
   bufferRecording(FS, '/input/' + name);
   FS.chdir('/output/files');
-  let bundleLoaded = false;
   async function prepareModels(script, onLoading) {
-    if (bundleLoaded || !bundledModels.length || modelNames.has('s2a.mod')) return;
-    const usesBundle = script.split(/[&\n]/).some(command => {
+    const usesS2a = !modelNames.has('s2a.mod') && script.split(/[&\n]/).some(command => {
       const parts = command.trim().match(/^(RUN-POPS|POPS)(?=\s|$)(.*)$/i);
       if (!parts) return false;
       const lib = parts[2].match(/(?:^|\s)lib=(?:"([^"]*)"|'([^']*)'|([^\s]+))/i);
       return lib ? (lib[1] ?? lib[2] ?? lib[3]) === 's2a' : parts[1].toUpperCase() === 'RUN-POPS';
     });
-    if (!usesBundle) return;
+    const needed = bundledModels.filter(name => !modelNames.has(name) &&
+      (name.startsWith('s2a.') ? usesS2a : script.includes('/models/' + name)));
+    if (!needed.length) return;
     onLoading?.();
-    const blobs = await Promise.all(bundledModels.filter(name => !modelNames.has(name)).map(async name => {
+    const blobs = await Promise.all(needed.map(async name => {
       const response = await fetch('./models/' + encodeURIComponent(name));
-      if (!response.ok) throw new Error('Could not load bundled POPS resource ' + name + ' (HTTP ' + response.status + ').');
+      if (!response.ok) throw new Error('Could not load bundled model ' + name + ' (HTTP ' + response.status + ').');
       return { name, data: await response.blob() };
     }));
     if (modelBlobs.length) FS.unmount('/models');
     FS.mount(WORKERFS, { blobs: [...modelBlobs, ...blobs] }, '/models');
-    bundleLoaded = true;
+    modelBlobs.push(...blobs);
+    for (const { name } of blobs) modelNames.add(name);
   }
   return { name, path: '/input/' + name, annotations: annotationBlobs.map(blob => '/input/' + blob.name),
     prepareModels };

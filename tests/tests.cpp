@@ -51,6 +51,8 @@
 
 #ifdef HAS_LGBM
 #include "pops/options.h"
+#include "dynamics/motif-core.h"
+#include <complex>
 #endif
 
 #include <cmath>
@@ -3535,6 +3537,799 @@ static void test_plm( lunapi_t * eng,
     bool pass = nclm >= 40;   // the huge event did not suppress nearby detections
     record(R,"plm/adaptive-baseline-robust", pass, "N_CLM="+std::to_string(nclm), V);
   } catch(std::exception & e){ record(R,"plm/adaptive-baseline-robust",false,e.what(),V); }
+}
+
+// ============================================================
+// Group: MOTIF (dynamics/motif-core.*, dynamics/motif.cpp)
+// ============================================================
+
+namespace motif_test {
+
+  double rnorm( std::mt19937_64 & r )
+  {
+    double u1 = motif::runif( r ) , u2 = motif::runif( r );
+    if ( u1 < 1e-300 ) u1 = 1e-300;
+    return std::sqrt( -2.0 * std::log( u1 ) ) * std::cos( 2.0 * M_PI * u2 );
+  }
+
+  // unit-variance AR(1) noise
+  std::vector<double> ar1( int n , double phi , std::mt19937_64 & r )
+  {
+    std::vector<double> x( n );
+    const double s = std::sqrt( 1 - phi * phi );
+    x[0] = rnorm( r );
+    for (int i=1; i<n; i++) x[i] = phi * x[i-1] + s * rnorm( r );
+    return x;
+  }
+
+  // 3 features (A,B: carry the motif; C: pure noise); the motif is a
+  // bump in A followed by a dip in B over m samples
+  struct synth_t {
+    std::vector<std::vector<double> > X;
+    std::vector<int> pos;
+  };
+
+  synth_t make( int n , int m , int nplant , double amp , uint64_t seed ,
+		int min_start = 0 , int max_start = -1 )
+  {
+    std::mt19937_64 r( seed );
+    synth_t s;
+    s.X.push_back( ar1( n , 0.7 , r ) );
+    s.X.push_back( ar1( n , 0.7 , r ) );
+    s.X.push_back( ar1( n , 0.7 , r ) );
+    if ( max_start < 0 ) max_start = n - m;
+    std::vector<char> used( n , 0 );
+    int tries = 0;
+    while ( (int)s.pos.size() < nplant && tries++ < 100000 )
+      {
+	const int p = min_start + (int)motif::rand_index( r , max_start - min_start );
+	bool ok = true;
+	for (int i=std::max(0,p-2*m); i<std::min(n,p+3*m); i++) if ( used[i] ) { ok = false; break; }
+	if ( ! ok ) continue;
+	for (int i=p; i<p+m; i++) used[i] = 1;
+	s.pos.push_back( p );
+      }
+    std::sort( s.pos.begin() , s.pos.end() );
+    for (size_t k=0; k<s.pos.size(); k++)
+      for (int i=0; i<m; i++)
+	{
+	  const double t = (double)i / ( m - 1 );
+	  s.X[0][ s.pos[k] + i ] += amp * std::exp( -std::pow( ( t - 0.3 ) / 0.18 , 2 ) );
+	  s.X[1][ s.pos[k] + i ] -= amp * std::exp( -std::pow( ( t - 0.7 ) / 0.18 , 2 ) );
+	}
+    return s;
+  }
+
+  motif::series_t to_series( const std::vector<std::vector<double> > & X ,
+			     const std::vector<int> & block_len )
+  {
+    motif::series_t s;
+    for (size_t f=0; f<X.size(); f++) s.names.push_back( "F" + std::to_string( f ) );
+    s.X = X;
+    size_t st = 0;
+    for (size_t b=0; b<block_len.size(); b++)
+      {
+	motif::block_t blk; blk.start = st; blk.len = block_len[b]; blk.stratum = 0;
+	s.blocks.push_back( blk );
+	st += block_len[b];
+      }
+    return s;
+  }
+
+  // naive DFT bin k of x
+  std::complex<double> dft( const double * x , int n , int k )
+  {
+    std::complex<double> a( 0 , 0 );
+    for (int i=0; i<n; i++)
+      a += x[i] * std::polar( 1.0 , -2.0 * M_PI * (double)k * i / n );
+    return a;
+  }
+
+  // fraction of planted positions matched (|start - p| <= tol) by occurrences
+  double recall( const std::vector<int> & pos , const std::vector<double> & occ_start , double tol )
+  {
+    if ( pos.empty() ) return 0;
+    int hit = 0;
+    for (size_t k=0; k<pos.size(); k++)
+      for (size_t e=0; e<occ_start.size(); e++)
+	if ( std::fabs( occ_start[e] - pos[k] ) <= tol ) { ++hit; break; }
+    return (double)hit / pos.size();
+  }
+
+}
+
+static void test_motif( lunapi_t * eng,
+			std::vector<test_result_t> & R, bool V )
+{
+  using namespace motif_test;
+
+  // M1 -- windows never span blocks; FFT and direct distances agree
+  //       (several block lengths incl. < FFT length, weights, strides)
+  try {
+    std::mt19937_64 r( 7 );
+    const std::vector<int> bl = { 50 , 700 , 13 , 1500 };
+    int n = 0; for (int b : bl) n += b;
+    std::vector<std::vector<double> > X( 3 );
+    for (auto & x : X) { x.resize( n ); for (auto & v : x) v = rnorm( r ) * 3 + 1; }
+    motif::series_t s = to_series( X , bl );
+    double maxerr = 0; bool spans = false; int ntested = 0;
+    for (int m : { 5 , 17 , 64 })
+      for (int stride : { 1 , 3 })
+	{
+	  motif::windows_t W = motif::make_windows( s , m , stride );
+	  for (size_t i=0; i<W.size(); i++)
+	    {
+	      const motif::block_t & b = s.blocks[ W.block[i] ];
+	      if ( W.start[i] < b.start || W.start[i] + m > b.start + b.len ) spans = true;
+	    }
+	  std::vector<double> wt = { 1.0 , 0.5 , 2.0 };
+	  motif::distance_engine_t ed( &s , &W , wt , motif::DIST_DIRECT );
+	  motif::distance_engine_t ef( &s , &W , wt , motif::DIST_FFT );
+	  ed.prepare(); ef.prepare();
+	  for (int c=0; c<5; c++)
+	    {
+	      motif::template_t q = motif::extract_template( s , W.start[ motif::rand_index( r , W.size() ) ] , m );
+	      std::vector<double> d1, d2;
+	      ed.profile( q , d1 ); ef.profile( q , d2 );
+	      for (size_t i=0; i<d1.size(); i++)
+		maxerr = std::max( maxerr , std::fabs( d1[i] - d2[i] ) / ( 1.0 + d1[i] ) );
+	      ++ntested;
+	    }
+	}
+    bool pass = ! spans && maxerr < 1e-9;
+    std::ostringstream m; m << "spans=" << spans << " max-rel-err=" << maxerr << " profiles=" << ntested;
+    record(R,"motif/fft-vs-direct-and-block-windows", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/fft-vs-direct-and-block-windows",false,e.what(),V); }
+
+  // M2 -- weighted distance: hand-computed value; zero self-distance
+  try {
+    std::vector<std::vector<double> > X = { { 0,1,2,3,4,5 } , { 1,1,1,1,1,3 } };
+    motif::series_t s = to_series( X , { 6 } );
+    motif::windows_t W = motif::make_windows( s , 2 , 1 );
+    motif::distance_engine_t e( &s , &W , { 1.0 , 3.0 } , motif::DIST_DIRECT );
+    e.prepare();
+    motif::template_t q = motif::extract_template( s , 0 , 2 );    // A:{0,1} B:{1,1}
+    std::vector<double> d; e.profile( q , d );
+    // window 4: A {4,5} B {1,3}: (16+16)*1 + (0+4)*3 = 44 ; / (2*4) = 5.5
+    bool pass = W.size() == 5 && approx_equal( d[0] , 0 , 1e-12 ) && approx_equal( d[4] , 5.5 , 1e-12 );
+    std::ostringstream m; m << "nwin=" << W.size() << " d0=" << d[0] << " d4=" << d[4];
+    record(R,"motif/weighted-distance-hand", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/weighted-distance-hand",false,e.what(),V); }
+
+  // M3 -- Fourier surrogates: per-feature power spectrum preserved
+  //       (odd and even block lengths); common-phase preserves the
+  //       cross-spectrum, independent phase does not; seed-reproducible
+  try {
+    std::mt19937_64 r( 11 );
+    const std::vector<int> bl = { 256 , 255 };
+    std::vector<std::vector<double> > X( 2 , std::vector<double>( 511 ) );
+    std::vector<double> a = ar1( 511 , 0.8 , r );
+    for (int i=0; i<511; i++) { X[0][i] = a[i] + 2; X[1][i] = 0.6 * a[i] + 0.8 * rnorm( r ); }
+    motif::series_t s = to_series( X , bl );
+    motif::series_t sm , sp , sm2 , sm3;
+    std::mt19937_64 r1( 5 ) , r2( 5 ) , r3( 6 ) , r4( 5 );
+    motif::make_surrogate( s , sm , motif::NULL_MPHASE , r1 );
+    motif::make_surrogate( s , sm2 , motif::NULL_MPHASE , r2 );
+    motif::make_surrogate( s , sm3 , motif::NULL_MPHASE , r3 );
+    motif::make_surrogate( s , sp , motif::NULL_PHASE , r4 );
+    double pow_err = 0 , xs_err_m = 0 , xs_err_p = 0 , xs_mag = 0;
+    for (auto & b : s.blocks)
+      for (int k=0; k<=b.len/2; k++)
+	{
+	  for (int f=0; f<2; f++)
+	    {
+	      const double p0 = std::abs( dft( &s.X[f][b.start] , b.len , k ) );
+	      const double p1 = std::abs( dft( &sm.X[f][b.start] , b.len , k ) );
+	      const double p2 = std::abs( dft( &sp.X[f][b.start] , b.len , k ) );
+	      pow_err = std::max( pow_err , std::max( std::fabs( p0 - p1 ) , std::fabs( p0 - p2 ) ) / ( 1 + p0 ) );
+	    }
+	  auto c0 = dft( &s.X[0][b.start] , b.len , k ) * std::conj( dft( &s.X[1][b.start] , b.len , k ) );
+	  auto cm = dft( &sm.X[0][b.start] , b.len , k ) * std::conj( dft( &sm.X[1][b.start] , b.len , k ) );
+	  auto cp = dft( &sp.X[0][b.start] , b.len , k ) * std::conj( dft( &sp.X[1][b.start] , b.len , k ) );
+	  xs_err_m = std::max( xs_err_m , std::abs( c0 - cm ) );
+	  xs_err_p = std::max( xs_err_p , std::abs( c0 - cp ) );
+	  xs_mag = std::max( xs_mag , std::abs( c0 ) );
+	}
+    bool same = sm.X == sm2.X , differ = sm.X != sm3.X , changed = sm.X != s.X;
+    bool pass = pow_err < 1e-8 && xs_err_m < 1e-8 * xs_mag && xs_err_p > 0.1 * xs_mag && same && differ && changed;
+    std::ostringstream m; m << "pow-err=" << pow_err << " xspec-err(mphase)=" << xs_err_m / xs_mag
+			    << " xspec-err(phase)=" << xs_err_p / xs_mag << " reproducible=" << same << " seed-sensitive=" << differ;
+    record(R,"motif/surrogate-spectra", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/surrogate-spectra",false,e.what(),V); }
+
+  // M3b -- multivariate IAAFT: marginals preserved exactly; auto- and
+  //        cross-spectra approximately (smoothed over 16-bin bands, as the
+  //        per-bin match is not exact); not the identity
+  try {
+    std::mt19937_64 r( 12 );
+    const int n = 1024;
+    std::vector<std::vector<double> > X( 2 , std::vector<double>( n ) );
+    std::vector<double> a = ar1( n , 0.9 , r );
+    for (int i=0; i<n; i++) { X[0][i] = std::exp( a[i] ); X[1][i] = a[i] * a[i] + 0.3 * rnorm( r ); }  // skewed marginals
+    motif::series_t s = to_series( X , { n } );
+    motif::series_t si;
+    std::mt19937_64 r1( 3 );
+    motif::make_surrogate( s , si , motif::NULL_IAAFT , r1 );
+    bool marg = true;
+    for (int f=0; f<2; f++)
+      {
+	std::vector<double> u = s.X[f] , v = si.X[f];
+	std::sort( u.begin() , u.end() ); std::sort( v.begin() , v.end() );
+	if ( u != v ) marg = false;
+      }
+    double pw_err = 0 , xs_err = 0;
+    for (int k0=1; k0+16<=n/2; k0+=16)
+      {
+	double p0[2] = {0,0} , p1[2] = {0,0};
+	std::complex<double> c0 , c1;
+	for (int k=k0; k<k0+16; k++)
+	  {
+	    std::complex<double> o0 = dft( &s.X[0][0] , n , k ) , o1 = dft( &s.X[1][0] , n , k );
+	    std::complex<double> s0 = dft( &si.X[0][0] , n , k ) , s1 = dft( &si.X[1][0] , n , k );
+	    p0[0] += std::norm( o0 ); p0[1] += std::norm( o1 ); p1[0] += std::norm( s0 ); p1[1] += std::norm( s1 );
+	    c0 += o0 * std::conj( o1 ); c1 += s0 * std::conj( s1 );
+	  }
+	for (int f=0; f<2; f++) pw_err = std::max( pw_err , std::fabs( std::log( p1[f] / p0[f] ) ) );
+	xs_err = std::max( xs_err , std::abs( c1 - c0 ) / std::sqrt( p0[0] * p0[1] ) );
+      }
+    bool pass = marg && pw_err < std::log( 1.5 ) && xs_err < 0.35 && si.X != s.X;
+    std::ostringstream m; m << "marginals-exact=" << marg << " max|log band-power ratio|=" << pw_err << " max band x-spec err=" << xs_err;
+    record(R,"motif/iaaft-marginals-spectra", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/iaaft-marginals-spectra",false,e.what(),V); }
+
+  // M3c -- IAAFT variants (iaaft_param_t): (i) TISEAN configuration keeps
+  //        marginals exact; (ii) exact_spectrum returns the Fourier stage:
+  //        per-bin amplitudes and cross-spectra exact, within two blocks;
+  //        (iii) weighted rotation = exact L2 projection, so the discrepancy
+  //        trace never increases; (iv) the TISEAN rule stops early
+  try {
+    std::mt19937_64 r( 21 );
+    const int n = 700;
+    std::vector<std::vector<double> > X( 3 , std::vector<double>( n ) );
+    std::vector<double> a = ar1( n , 0.9 , r ) , b = ar1( n , 0.5 , r );
+    for (int i=0; i<n; i++)
+      {
+	X[0][i] = std::exp( a[i] );
+	X[1][i] = std::exp( 0.8 * ( i >= 2 ? a[i-2] : a[i] ) + 0.4 * b[i] );
+	X[2][i] = b[i] * b[i];
+      }
+    motif::series_t s = to_series( X , { 400 , 300 } );
+
+    motif::series_t st;
+    std::mt19937_64 r1( 5 );
+    motif::iaaft_trace_t tt;
+    motif::make_surrogate( s , st , motif::NULL_IAAFT , r1 , motif::iaaft_param_t::tisean() , &tt );
+    bool marg = true;
+    for (int f=0; f<3; f++)
+      for (const motif::block_t & bl : s.blocks)
+	{
+	  std::vector<double> u( s.X[f].begin()+bl.start , s.X[f].begin()+bl.start+bl.len );
+	  std::vector<double> v( st.X[f].begin()+bl.start , st.X[f].begin()+bl.start+bl.len );
+	  std::sort( u.begin() , u.end() ); std::sort( v.begin() , v.end() );
+	  if ( u != v ) marg = false;
+	}
+    const int tis_iter = tt.disc.empty() ? 0 : (int)tt.disc[0].size();
+
+    motif::iaaft_param_t ps = motif::iaaft_param_t::tisean(); ps.exact_spectrum = true;
+    motif::series_t ss;
+    std::mt19937_64 r2( 5 );
+    motif::make_surrogate( s , ss , motif::NULL_IAAFT , r2 , ps );
+    double amp_err = 0 , xs_err = 0;
+    for (const motif::block_t & bl : s.blocks)
+      for (int k=1; k<=(bl.len-1)/2; k++)
+	{
+	  std::complex<double> o[3] , q[3];
+	  for (int f=0; f<3; f++) { o[f] = dft( &s.X[f][bl.start] , bl.len , k ); q[f] = dft( &ss.X[f][bl.start] , bl.len , k ); }
+	  for (int f=0; f<3; f++) amp_err = std::max( amp_err , std::fabs( std::abs( q[f] ) - std::abs( o[f] ) ) / ( std::abs( o[f] ) + 1e-9 ) );
+	  for (int f=0; f<3; f++) for (int g=f+1; g<3; g++)
+	    {
+	      const std::complex<double> co = o[f] * std::conj( o[g] ) , cs = q[f] * std::conj( q[g] );
+	      xs_err = std::max( xs_err , std::abs( cs - co ) / ( std::abs( co ) + 1e-9 ) );
+	    }
+	}
+
+    motif::iaaft_param_t pw; pw.max_iter = 60;
+    motif::series_t sw; motif::iaaft_trace_t tw;
+    std::mt19937_64 r3( 5 );
+    motif::make_surrogate( s , sw , motif::NULL_IAAFT , r3 , pw , &tw );
+    bool mono = true;
+    for (auto & d : tw.disc) for (size_t i=1; i<d.size(); i++) if ( d[i] > d[i-1] * ( 1 + 1e-9 ) ) mono = false;
+    const int w_iter = tw.disc.empty() ? 0 : (int)tw.disc[0].size();
+
+    bool pass = marg && amp_err < 1e-6 && xs_err < 1e-6 && mono && w_iter == 60 && tis_iter > 1 && tis_iter < 1000 && st.X != s.X;
+    std::ostringstream m; m << "tisean-marginals-exact=" << marg << " tisean-iters(block0)=" << tis_iter
+			    << " -S max rel amp err=" << amp_err << " max rel x-spec err=" << xs_err
+			    << " weighted monotone=" << mono << " (" << w_iter << " steps, d " << ( tw.disc.empty() ? 0 : tw.disc[0].front() )
+			    << " -> " << ( tw.disc.empty() ? 0 : tw.disc[0].back() ) << ")";
+    record(R,"motif/iaaft-variants", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/iaaft-variants",false,e.what(),V); }
+
+  // M3d -- IAAFT rotation weights and tolerance stop.  (i) The weighted
+  //        rotation is the least-squares one: alpha_k = arg sum_m S_m conj(O_m)
+  //        (weights |S_m||O_m|), checked against a brute-force minimisation
+  //        of sum_m |S_m - O_m e^{ia}|^2 from the remap stage S to the next
+  //        Fourier stage; (ii) iaaft tol: the run stops at the first step
+  //        whose relative decrease is <= tol, and not before
+  try {
+    std::mt19937_64 r( 33 );
+    const int n = 256;
+    std::vector<std::vector<double> > X( 3 , std::vector<double>( n ) );
+    std::vector<double> a = ar1( n , 0.9 , r ) , b = ar1( n , 0.6 , r );
+    for (int i=0; i<n; i++)
+      {
+	X[0][i] = std::exp( a[i] );
+	X[1][i] = 3.0 * std::exp( 0.7 * ( i >= 3 ? a[i-3] : a[i] ) + 0.5 * b[i] );
+	X[2][i] = 0.2 * b[i] * b[i] + 0.1 * a[i];
+      }
+    motif::series_t s = to_series( X , { n } );
+    // remap stage after initialisation (0 Fourier steps) and the next Fourier stage (1 step, out=spec)
+    motif::iaaft_param_t p0; p0.max_iter = 0;
+    motif::iaaft_param_t p1; p1.max_iter = 1; p1.exact_spectrum = true;
+    motif::series_t x0 , y1;
+    std::mt19937_64 g0( 9 ) , g1( 9 );
+    motif::make_surrogate( s , x0 , motif::NULL_IAAFT , g0 , p0 );
+    motif::make_surrogate( s , y1 , motif::NULL_IAAFT , g1 , p1 );
+    double worst = 0 , worst_eq20 = 0;
+    for (int k=1; k<=(n-1)/2; k++)
+      {
+	std::complex<double> S[3] , O[3] , Y[3];
+	for (int f=0; f<3; f++) { S[f] = dft( &x0.X[f][0] , n , k ); O[f] = dft( &s.X[f][0] , n , k ); Y[f] = dft( &y1.X[f][0] , n , k ); }
+	// implemented rotation, from the Fourier stage: Y = O e^{i alpha}
+	const double alpha = std::arg( Y[0] / O[0] );
+	// brute force least squares over a fine grid, refined
+	double best_a = 0 , best = 1e300;
+	for (int j=0; j<20000; j++)
+	  {
+	    const double t = 2 * M_PI * j / 20000.0;
+	    double e = 0;
+	    for (int f=0; f<3; f++) e += std::norm( S[f] - O[f] * std::polar( 1.0 , t ) );
+	    if ( e < best ) { best = e; best_a = t; }
+	  }
+	double d = std::fabs( std::remainder( alpha - best_a , 2 * M_PI ) );
+	worst = std::max( worst , d );
+	// unweighted (eq. 20) rotation, for contrast
+	std::complex<double> z( 0 , 0 );
+	for (int f=0; f<3; f++) z += ( S[f] / std::abs( S[f] ) ) * std::conj( O[f] / std::abs( O[f] ) );
+	worst_eq20 = std::max( worst_eq20 , std::fabs( std::remainder( std::arg( z ) - best_a , 2 * M_PI ) ) );
+      }
+
+    motif::iaaft_param_t pt; pt.max_iter = 1000; pt.tol = 1e-3;
+    motif::series_t st; motif::iaaft_trace_t tr;
+    std::mt19937_64 g2( 9 );
+    motif::make_surrogate( s , st , motif::NULL_IAAFT , g2 , pt , &tr );
+    const std::vector<double> & d = tr.disc[0];
+    bool tol_ok = d.size() >= 2 && d.size() < 1000;
+    for (size_t i=1; i+1<d.size(); i++) if ( d[i-1] - d[i] <= 1e-3 * d[i-1] ) tol_ok = false;
+    if ( d.size() >= 2 && ! ( d[d.size()-2] - d.back() <= 1e-3 * d[d.size()-2] ) ) tol_ok = false;
+
+    bool pass = worst < 2 * M_PI / 20000.0 + 1e-9 && worst_eq20 > 1e-3 && tol_ok;
+    std::ostringstream m; m << "max |alpha - LS argmin| = " << worst << " rad (grid step " << 2 * M_PI / 20000.0
+			    << "); eq20 vs LS max diff = " << worst_eq20 << " rad; tol=1e-3 stopped after "
+			    << d.size() << " steps (d " << d.front() << " -> " << d.back() << ")";
+    record(R,"motif/iaaft-ls-weights-and-tol", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/iaaft-ls-weights-and-tol",false,e.what(),V); }
+
+  // M4 -- scores: hand values, one-sidedness
+  try {
+    const double kl = motif::score_kl( 0.2 , 0.1 );
+    const double ex = 0.2 * std::log( 2.0 ) + 0.8 * std::log( 0.8 / 0.9 );
+    bool pass = approx_equal( kl , ex , 1e-12 ) && motif::score_kl( 0.1 , 0.2 ) == 0
+      && approx_equal( motif::score_cdf( 0.3 , 0.1 ) , 0.2 , 1e-12 ) && motif::score_cdf( 0.1 , 0.3 ) == 0;
+    std::ostringstream m; m << "KL=" << kl << " expected=" << ex;
+    record(R,"motif/kl-cdf-scores", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/kl-cdf-scores",false,e.what(),V); }
+
+  // M5 -- distinct-occurrence extraction: greedy suppression within a
+  //       block, none across blocks, prefix property over radii
+  try {
+    std::vector<std::vector<double> > X( 1 , std::vector<double>( 40 , 0 ) );
+    motif::series_t s = to_series( X , { 20 , 20 } );
+    motif::windows_t W = motif::make_windows( s , 5 , 1 );  // 16 + 16 windows
+    std::vector<double> d( W.size() , 9 );
+    d[1] = 1.0; d[3] = 0.9; d[10] = 2.0; d[12] = 0.1;   // block 0
+    d[15] = 0.5; d[16] = 0.4;                            // last of block 0, first of block 1
+    std::vector<motif::event_t> ev;
+    motif::greedy_events( d , W , 5 , 2.5 , NULL , ev );
+    std::vector<size_t> got; for (auto & e : ev) got.push_back( e.win );
+    // 12 (0.1) ; 16 (0.4, block 1) ; 15 (0.5, block 0: |15-12|<5 -> blocked) ; 3 (0.9) ; 1 blocked ; 10 blocked
+    std::vector<size_t> exp = { 12 , 16 , 3 };
+    std::vector<motif::event_t> ev2;
+    motif::greedy_events( d , W , 5 , 0.45 , NULL , ev2 );
+    bool pass = got == exp && ev2.size() == 2 && ev2[0].win == 12 && ev2[1].win == 16;
+    std::ostringstream m; m << "events="; for (auto g : got) m << g << ","; m << " n(r=.45)=" << ev2.size();
+    record(R,"motif/greedy-events", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/greedy-events",false,e.what(),V); }
+
+  // M6 -- normalization: robust parameters, constant feature flagged
+  try {
+    std::vector<std::vector<double> > X = { { 1,2,3,4,100 } , { 5,5,5,5,5 } };
+    motif::series_t s = to_series( X , { 5 } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , { false , false } );
+    // median 3, MAD = median(|.-3|) = median(2,1,0,1,97) = 1 -> 1.4826
+    bool pass = approx_equal( nm.center[0] , 3 , 1e-12 ) && approx_equal( nm.scale[0] , 1.4826 , 1e-12 )
+      && ! nm.constant[0] && nm.constant[1];
+    std::ostringstream m; m << "c=" << nm.center[0] << " s=" << nm.scale[0] << " const=" << nm.constant[1];
+    record(R,"motif/robust-norm-constant", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/robust-norm-constant",false,e.what(),V); }
+
+  // M7 -- save/load round trip of fixed motif definitions
+  try {
+    motif::motif_file_t mf;
+    mf.sr = 1; mf.features = { "A" , "B" }; mf.weights = { 1 , 0.5 };
+    mf.norm.method = motif::NORM_ROBUST; mf.norm.logx = { false , true };
+    mf.norm.center = { 0.1 , -2.5 }; mf.norm.scale = { 1.5 , 0.333333333333 }; mf.norm.constant = { false , false };
+    mf.null = motif::NULL_PHASE;
+    motif::motif_def_t d; d.id = "M1"; d.radius = 0.123456789; d.q.m = 3;
+    d.q.q = { { 1.0/3 , 2 , 3 } , { -1 , 0 , 1e-7 } };
+    mf.motifs.push_back( d );
+    const std::string fn = temp_base_path( "motif_rt" ) + ".txt";
+    motif::save_motifs( fn , mf );
+    motif::motif_file_t mf2; std::string err;
+    bool ok = motif::load_motifs( fn , &mf2 , &err );
+    std::remove( fn.c_str() );
+    bool pass = ok && mf2.features == mf.features && mf2.weights == mf.weights && mf2.norm.logx == mf.norm.logx
+      && mf2.norm.center == mf.norm.center && mf2.norm.scale == mf.norm.scale && mf2.null == mf.null
+      && mf2.motifs.size() == 1 && mf2.motifs[0].q.q == d.q.q && mf2.motifs[0].radius == d.radius;
+    record(R,"motif/save-load-roundtrip", pass, ok ? "ok" : err, V);
+  } catch(std::exception & e){ record(R,"motif/save-load-roundtrip",false,e.what(),V); }
+
+  // M8 -- synthetic discovery: a recurrent cross-feature motif planted in
+  //       AR(1) noise is recovered, localized and highly ranked; the same
+  //       pipeline on pure noise gives a much lower top score
+  double planted_top = 0;
+  try {
+    const int n = 14400 , m = 20;
+    synth_t sy = make( n , m , 60 , 4.0 , 101 );
+    motif::series_t s = to_series( sy.X , { n } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , { false , false , false } );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = m; opt.ncand = 300; opt.nreps = 8; opt.min_occ = 20; opt.top = 5; opt.seed = 3;
+    motif::run_stats_t rs;
+    auto res = motif::discover( s , opt , &rs );
+    motif::windows_t W = motif::make_windows( s , m , 1 );
+    double rec = 0 , prec = 0;
+    if ( ! res.empty() )
+      {
+	std::vector<double> os;
+	for (auto & e : res[0].occ) os.push_back( W.start[ e.win ] );
+	rec = recall( sy.pos , os , m / 2.0 );
+	std::vector<int> osi( os.begin() , os.end() );
+	std::vector<double> ps( sy.pos.begin() , sy.pos.end() );
+	prec = recall( osi , ps , m / 2.0 );
+	planted_top = res[0].score;
+      }
+    bool pass = ! res.empty() && rec >= 0.8 && prec >= 0.8 && res[0].st.fold > 2;
+    std::ostringstream msg; msg << "nmotif=" << res.size() << " npass=" << rs.npass
+			      << " recall=" << rec << " precision=" << prec
+			      << ( res.empty() ? std::string() : " N=" + std::to_string( res[0].occ.size() )
+				   + " EXP=" + std::to_string( res[0].st.ev_null_mean ) + " FOLD=" + std::to_string( res[0].st.fold )
+				   + " KL=" + std::to_string( res[0].st.kl ) );
+    record(R,"motif/synthetic-recovery", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/synthetic-recovery",false,e.what(),V); }
+
+  try {
+    const int n = 14400 , m = 20;
+    synth_t sy = make( n , m , 0 , 0 , 202 );
+    motif::series_t s = to_series( sy.X , { n } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , { false , false , false } );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = m; opt.ncand = 300; opt.nreps = 8; opt.min_occ = 20; opt.top = 5; opt.seed = 3;
+    motif::run_stats_t rs;
+    auto res = motif::discover( s , opt , &rs );
+    const double top = res.empty() ? 0 : res[0].score;
+    bool pass = planted_top > 0 && top < planted_top / 3.0;
+    std::ostringstream msg; msg << "null top score=" << top << " planted top score=" << planted_top
+			      << " npass=" << rs.npass;
+    record(R,"motif/null-data-low-scores", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/null-data-low-scores",false,e.what(),V); }
+
+  // M9 -- a rare, extreme, perfectly repeated artifact (3 copies) must not
+  //       outrank a substantially recurrent modest motif
+  try {
+    const int n = 14400 , m = 20;
+    synth_t sy = make( n , m , 50 , 4.0 , 303 , 0 , 12000 );
+    const int art[3] = { 12400 , 13100 , 13900 };
+    for (int a : art) for (int i=0; i<m; i++) for (int f=0; f<3; f++) sy.X[f][a+i] = 40.0 * ( i % 2 ? 1 : -1 );
+    motif::series_t s = to_series( sy.X , { n } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , { false , false , false } );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = m; opt.ncand = 300; opt.nreps = 8; opt.min_occ = 20; opt.top = 5; opt.seed = 9;
+    auto res = motif::discover( s , opt );
+    motif::windows_t W = motif::make_windows( s , m , 1 );
+    bool top_is_art = false; double rec = 0;
+    if ( ! res.empty() )
+      {
+	std::vector<double> os;
+	for (auto & e : res[0].occ)
+	  {
+	    os.push_back( W.start[ e.win ] );
+	    for (int a : art) if ( std::labs( (long)W.start[ e.win ] - a ) < m ) top_is_art = true;
+	  }
+	rec = recall( sy.pos , os , m / 2.0 );
+      }
+    bool pass = ! res.empty() && ! top_is_art && rec >= 0.7;
+    std::ostringstream msg; msg << "nmotif=" << res.size() << " top-includes-artifact=" << top_is_art << " recall=" << rec;
+    record(R,"motif/rare-artifact-ranked-below", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/rare-artifact-ranked-below",false,e.what(),V); }
+
+  // M10 -- fixed-motif application reproduces the discovery statistics
+  //        (same data, same null seed => same counts at the same radius)
+  try {
+    const int n = 7200 , m = 15;
+    synth_t sy = make( n , m , 40 , 4.0 , 404 );
+    motif::series_t s = to_series( sy.X , { n } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_Z , { false , false , false } );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = m; opt.ncand = 150; opt.nreps = 5; opt.min_occ = 15; opt.top = 2; opt.seed = 4;
+    auto res = motif::discover( s , opt );
+    bool pass = false; std::ostringstream msg;
+    if ( ! res.empty() )
+      {
+	std::vector<motif::motif_def_t> defs( 1 , res[0].def );
+	auto ap = motif::apply( s , defs , opt );
+	pass = ap.size() == 1 && ap[0].occ.size() == res[0].occ.size()
+	  && approx_equal( ap[0].st.c_null , res[0].st.c_null , 1e-9 )
+	  && approx_equal( ap[0].st.ev_null_mean , res[0].st.ev_null_mean , 1e-9 );
+	msg << "N(disc)=" << res[0].occ.size() << " N(apply)=" << ap[0].occ.size()
+	    << " nullwin(disc)=" << res[0].st.c_null << " nullwin(apply)=" << ap[0].st.c_null;
+      }
+    else msg << "no motif discovered";
+    record(R,"motif/apply-matches-discovery", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/apply-matches-discovery",false,e.what(),V); }
+
+  // M10b -- shared surrogates across durations: a two-duration run gives
+  //         exactly the single-duration results for its first duration;
+  //         evaluate() with the primary null reproduces discovery counts
+  try {
+    const int n = 7200;
+    synth_t sy = make( n , 20 , 40 , 4.0 , 707 );
+    motif::series_t s = to_series( sy.X , { n } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , { false , false , false } );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = 20; opt.ncand = 100; opt.nreps = 4; opt.min_occ = 15; opt.top = 3; opt.seed = 8;
+    auto r1 = motif::discover( s , opt );
+    auto r2 = motif::discover( s , opt , std::vector<int>{ 20 , 12 } );
+    std::vector<motif::motif_result_t> r2a;
+    for (auto & r : r2) if ( r.def.q.m == 20 ) r2a.push_back( r );
+    bool same = r1.size() == r2a.size();
+    for (size_t k=0; same && k<r1.size(); k++)
+      same = r1[k].def.radius == r2a[k].def.radius && r1[k].occ.size() == r2a[k].occ.size()
+	&& r1[k].st.c_null == r2a[k].st.c_null && r1[k].st.ev_null_mean == r2a[k].st.ev_null_mean;
+    bool reproduce = false;
+    if ( ! r1.empty() )
+      {
+	motif::eval_item_t it; it.q = r1[0].def.q; it.seed_win = r1[0].seed_win; it.thr = r1[0].grid.thr;
+	auto g = motif::evaluate( s , { it } , opt , opt.null );
+	reproduce = g[0].null_win == r1[0].grid.null_win && g[0].obs_ev == r1[0].grid.obs_ev;
+      }
+    bool pass = same && reproduce && ! r1.empty();
+    std::ostringstream m; m << "n(single)=" << r1.size() << " n(multi,m=20)=" << r2a.size() << " identical=" << same << " evaluate-reproduces=" << reproduce;
+    record(R,"motif/shared-surrogates-multi-duration", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/shared-surrogates-multi-duration",false,e.what(),V); }
+
+  // M10b -- recurrence vs enrichment: a (near-)periodic bivariate signal
+  //         is a very strong recurring motif under select=recur (almost
+  //         every cycle position is an occurrence) while carrying no
+  //         enrichment relative to IAAFT (fold ~1); null-free selection
+  //         (nreps=0) picks the same motifs without any surrogates
+  try {
+    std::mt19937_64 r( 77 );
+    const int n = 7200 , m = 24 , blk = 600;
+    std::vector<std::vector<double> > X( 2 , std::vector<double>( n ) );
+    for (int i=0; i<n; i++)
+      {
+	X[0][i] = std::sin( 2 * M_PI * i / 12.0 ) + 0.1 * rnorm( r );
+	X[1][i] = 0.7 * std::sin( 2 * M_PI * i / 12.0 - 1.0 ) + 0.1 * rnorm( r );
+      }
+    motif::series_t s = to_series( X , std::vector<int>( n / blk , blk ) );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , std::vector<bool>( 2 , false ) );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = m; opt.ncand = 60; opt.nreps = 4; opt.min_occ = 20; opt.top = 3; opt.seed = 11;
+    opt.select = motif::SELECT_RECUR; opt.rec_r = 0.25;
+    auto rr = motif::discover( s , opt );
+    motif::options_t o0 = opt; o0.nreps = 0;
+    auto r0 = motif::discover( s , o0 );
+    motif::options_t oa = o0; oa.rec_r = 0;   // automatic radius (relative to this recording's typical candidate)
+    auto ra = motif::discover( s , oa );
+    opt.select = motif::SELECT_ENRICH; opt.score = motif::SCORE_LOGFOLD;
+    auto re = motif::discover( s , opt );
+    const int maxocc = ( n / blk ) * ( ( blk - m ) / m + 1 );
+    const double n1 = rr.empty() ? 0 : rr[0].occ.size();
+    const double f1 = rr.empty() ? 0 : rr[0].st.fold;
+    bool same = rr.size() == r0.size();
+    for (size_t k=0; k<rr.size() && same; k++) same = rr[k].seed_win == r0[k].seed_win && rr[k].occ.size() == r0[k].occ.size();
+    const double ebest = re.empty() ? 0 : re[0].st.fold;
+    bool pass = ! rr.empty() && n1 >= 0.8 * maxocc && rr[0].has_null && f1 < 1.5 && same && ! r0[0].has_null
+      && rr[0].mean_dist / rr[0].grid.dref < 0.1
+      && ! ra.empty() && (int)ra[0].occ.size() > opt.min_occ && ra[0].mean_dist / ra[0].grid.dref < 0.1;
+    std::ostringstream msg; msg << "recur (rec-r=0.25): N=" << n1 << " of max " << maxocc << " REL_DIST=" << ( rr.empty() ? 0 : rr[0].mean_dist / rr[0].grid.dref )
+				<< " FOLD(iaaft)=" << f1 << "; null-free selection identical=" << same
+				<< "; auto: N=" << ( ra.empty() ? 0 : (int)ra[0].occ.size() ) << " REL_DIST=" << ( ra.empty() ? 0 : ra[0].mean_dist / ra[0].grid.dref )
+				<< "; enrich: " << re.size() << " motif(s), best fold " << ebest;
+    record(R,"motif/recurrence-periodic-no-enrichment", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/recurrence-periodic-no-enrichment",false,e.what(),V); }
+
+  // M10c -- recurrence recovers clean planted events (high SNR) without
+  //         a null; the Luna command runs null-free (null=none), and
+  //         enrichment columns are then absent
+  try {
+    const int n = 14400 , m = 20;
+    synth_t sy = make( n , m , 60 , 8.0 , 808 );
+    motif::series_t s = to_series( sy.X , { n } );
+    motif::norm_t nm = motif::fit_norm( s , motif::NORM_ROBUST , std::vector<bool>( 3 , false ) );
+    motif::apply_norm( s , nm );
+    motif::options_t opt; opt.m = m; opt.ncand = 300; opt.nreps = 0; opt.min_occ = 20; opt.top = 3; opt.seed = 3;
+    opt.select = motif::SELECT_RECUR;
+    auto res = motif::discover( s , opt );
+    double best = 0;
+    for (auto & x : res)
+      {
+	motif::windows_t W = motif::make_windows( s , m , 1 );
+	std::vector<double> os;
+	for (auto & e : x.occ) os.push_back( W.start[ e.win ] );
+	best = std::max( best , recall( sy.pos , os , m / 2.0 ) );
+      }
+
+    auto p = eng->inst( "T_motif_recur" );
+    p->empty_edf( "T_motif_recur" , n / 30 , 30 , "01.01.85" , "22.00.00" );
+    p->insert_signal( "A" , sy.X[0] , 1 );
+    p->insert_signal( "B" , sy.X[1] , 1 );
+    p->insert_signal( "C" , sy.X[2] , 1 );
+    p->eval( "MOTIF sig=A,B,C dur=20 null=none cands=300 min-occ=20 top=3 seed=3" );
+    const int nm2 = (int)get_val_s( p , "MOTIF" , "BL" , "NM" );
+    bool pass = best >= 0.9 && nm2 >= 1;
+    std::ostringstream msg; msg << "core recall=" << best << " (" << res.size() << " motifs); command null=none NM=" << nm2;
+    record(R,"motif/recurrence-planted-null-free", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/recurrence-planted-null-free",false,e.what(),V); }
+
+  // M10c -- soft (kernel) prevalence equals a brute-force kernel sum
+  try {
+    std::mt19937_64 r( 21 );
+    std::vector<std::vector<double> > X( 2 , std::vector<double>( 3000 ) );
+    for (auto & x : X) for (auto & v : x) v = rnorm( r );
+    motif::series_t s = to_series( X , { 1000 , 2000 } );
+    motif::options_t opt; opt.nreps = 2; opt.ngrid = 7;
+    motif::eval_item_t it; it.q = motif::extract_template( s , 500 , 10 ); it.seed_win = -1;
+    auto g = motif::evaluate( s , { it } , opt , motif::NULL_MPHASE );
+    motif::windows_t W = motif::make_windows( s , 10 , 1 );
+    motif::distance_engine_t e( &s , &W , {} , motif::DIST_DIRECT ); e.prepare();
+    std::vector<double> d; e.profile( it.q , d );
+    double maxerr = 0;
+    for (int k=0; k<g[0].size(); k++)
+      {
+	const double h = g[0].thr[k];
+	double ks = 0; for (double v : d) if ( v <= h ) ks += 1 - v / h;
+	const motif::stats_t st = g[0].stats( k , opt.pc );
+	maxerr = std::max( maxerr , std::fabs( st.soft_obs - ks / W.size() ) );
+      }
+    bool pass = g[0].size() > 3 && maxerr < 1e-12;
+    std::ostringstream m; m << "grid=" << g[0].size() << " max-err=" << maxerr;
+    record(R,"motif/soft-kernel-exact", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/soft-kernel-exact",false,e.what(),V); }
+
+  // M10d -- diagnostics: lag-0 correlation preserved by mphase (exactly
+  //         up to Welch/pooling), approximately by iaaft, destroyed by
+  //         shift and by independent phase; iaaft keeps skewness
+  try {
+    std::mt19937_64 r( 31 );
+    const int n = 8192;
+    std::vector<double> a = ar1( n , 0.9 , r );
+    std::vector<std::vector<double> > X( 2 , std::vector<double>( n ) );
+    // moderate skew (~2.4); with extreme skew (~14) IAAFT attenuates lag-0
+    // correlation by ~20% and band coherence by more (see design note)
+    for (int i=0; i<n; i++) { X[0][i] = std::exp( 0.5 * a[i] ); X[1][i] = a[i] + 0.5 * rnorm( r ); }
+    motif::series_t s = to_series( X , { n } );
+    motif::diag_t d0 = motif::describe( s , 20 , 256 , 30 );
+    std::map<std::string,motif::diag_t> dd;
+    for (auto nm : { motif::NULL_MPHASE , motif::NULL_IAAFT , motif::NULL_PHASE , motif::NULL_SHIFT })
+      { std::mt19937_64 rr( 4 ); motif::series_t o; motif::make_surrogate( s , o , nm , rr ); dd[ motif::null_label( nm ) ] = motif::describe( o , 20 , 256 , 30 ); }
+    const double r0 = d0.p[0][1].r0;
+    bool pass = std::fabs( dd["mphase"].p[0][1].r0 - r0 ) < 0.01
+      && std::fabs( dd["iaaft"].p[0][1].r0 - r0 ) < 0.06
+      && std::fabs( dd["shift"].p[0][1].r0 ) < 0.3 && std::fabs( dd["phase"].p[0][1].r0 ) < 0.3
+      && std::fabs( dd["iaaft"].f[0].skew - d0.f[0].skew ) < 1e-6
+      && std::fabs( dd["mphase"].f[0].skew ) < std::fabs( d0.f[0].skew ) / 2;
+    std::ostringstream m; m << "r0 obs=" << r0 << " mphase=" << dd["mphase"].p[0][1].r0 << " iaaft=" << dd["iaaft"].p[0][1].r0
+			    << " phase=" << dd["phase"].p[0][1].r0 << " shift=" << dd["shift"].p[0][1].r0
+			    << " | skew obs=" << d0.f[0].skew << " iaaft=" << dd["iaaft"].f[0].skew << " mphase=" << dd["mphase"].f[0].skew;
+    record(R,"motif/diagnostics-per-null", pass, m.str(), V);
+  } catch(std::exception & e){ record(R,"motif/diagnostics-per-null",false,e.what(),V); }
+
+  // M11 -- Luna command, EDF+D: epochs 101-110 (3000-3300s) removed by
+  //        MASK/RE.  A motif instance is planted straddling the gap.  No
+  //        occurrence may span the gap, and occurrences keep the original
+  //        time coordinates (planted instances after the gap recovered at
+  //        their true times).  Also: masked-but-not-restructured epochs are
+  //        treated as invalid.
+  for (int variant=0; variant<2; variant++)
+    {
+      const std::string tname = variant == 0 ? "motif/edf-d-gap-and-timepoints" : "motif/masked-epochs-invalid";
+      try {
+	const int n = 14400 , m = 20;
+	synth_t sy = make( n , m , 60 , 4.0 , 505 );
+	// remove planted instances that would overlap the masked region
+	std::vector<int> keep;
+	for (int p : sy.pos) if ( p + m <= 3000 || p >= 3300 ) keep.push_back( p );
+	// plant a straddling instance at 2990s (it would be a perfect match
+	// if the two sides of the gap were concatenated)
+	for (int i=0; i<m; i++)
+	  {
+	    const double t = (double)i / ( m - 1 );
+	    sy.X[0][ 2990 + i ] += 4.0 * std::exp( -std::pow( ( t - 0.3 ) / 0.18 , 2 ) );
+	    sy.X[1][ 2990 + i ] -= 4.0 * std::exp( -std::pow( ( t - 0.7 ) / 0.18 , 2 ) );
+	  }
+	const std::string id = variant == 0 ? "T_motif_edfd" : "T_motif_mask";
+	auto p = eng->inst( id );
+	p->empty_edf( id , n / 30 , 30 , "01.01.85" , "22.00.00" );
+	p->insert_signal( "A" , sy.X[0] , 1 );
+	p->insert_signal( "B" , sy.X[1] , 1 );
+	p->insert_signal( "C" , sy.X[2] , 1 );
+	p->eval( variant == 0 ? "EPOCH len=30 & MASK mask-epoch=101-110 & RE" : "EPOCH len=30 & MASK mask-epoch=101-110" );
+	p->eval( "MOTIF sig=A,B,C dur=20 select=enrich cands=300 nreps=6 min-occ=20 top=3 seed=2 annot=MT occ=T" );
+	const int nm = (int)get_val_s( p , "MOTIF" , "BL" , "NM" );
+	lannot_t a = p->fetch_annots( { "MT_M1" } );
+	bool spans = false;
+	std::vector<double> os;
+	for (auto & x : a)
+	  {
+	    const double st = std::get<1>( x ) , sp = std::get<2>( x );
+	    if ( st < 3300 && sp > 3000 ) spans = true;
+	    os.push_back( st );
+	  }
+	// a discovered template may be phase-shifted relative to the planted
+	// start: find the modal offset among matches before the gap, then
+	// require the same offset (+/- 1 s) after the gap, i.e. original time
+	// coordinates are preserved across the discontinuity
+	std::map<int,int> off_cnt;
+	for (int q : keep) if ( q < 3000 )
+	  for (double o : os) if ( std::fabs( o - q ) < m / 2.0 ) off_cnt[ (int)std::lround( o - q ) ]++;
+	int mode = 0 , best = -1;
+	for (auto & oc : off_cnt) if ( oc.second > best ) { best = oc.second; mode = oc.first; }
+	std::vector<int> after;
+	for (int q : keep) if ( q >= 3300 ) after.push_back( q + mode );
+	const double rec_after = recall( after , os , 1.0 );
+	const double rec_all = recall( keep , os , m / 2.0 );
+	bool pass = nm >= 1 && ! a.empty() && ! spans && rec_all >= 0.5 && rec_after >= 0.5;
+	std::ostringstream msg; msg << "NM=" << nm << " n(MT_M1)=" << a.size() << " spans-gap=" << spans
+				  << " recall=" << rec_all << " offset=" << mode
+				  << " same-offset-recall(after gap)=" << rec_after;
+	record(R,tname, pass, msg.str(), V);
+      } catch(std::exception & e){ record(R,tname,false,e.what(),V); }
+    }
+
+  // M12 -- context strata: a motif occurring only in "S2" time is
+  //        reported with occurrences only in that stratum; a stratum mean
+  //        shift alone (no motif) is absorbed by within-stratum surrogates
+  try {
+    const int n = 14400 , m = 20;
+    synth_t sy = make( n , m , 40 , 4.0 , 606 , 7200 , n - m );   // motifs in 2nd half only
+    for (int i=0; i<7200; i++) { sy.X[0][i] += 2.0; sy.X[2][i] -= 1.5; }  // stratum offset in 1st half
+    auto p = eng->inst( "T_motif_strata" );
+    p->empty_edf( "T_motif_strata" , n / 30 , 30 , "01.01.85" , "22.00.00" );
+    p->insert_signal( "A" , sy.X[0] , 1 );
+    p->insert_signal( "B" , sy.X[1] , 1 );
+    p->insert_signal( "C" , sy.X[2] , 1 );
+    p->insert_annotation( "S1" , { std::make_tuple( 0.0 , 7200.0 ) } );
+    p->insert_annotation( "S2" , { std::make_tuple( 7200.0 , 14400.0 ) } );
+    p->eval( "MOTIF sig=A,B,C dur=20 select=enrich cands=300 nreps=6 min-occ=15 top=3 seed=5 strata=S1,S2" );
+    const double n_s1 = get_val_where( p , "MOTIF" , "MOTIF_STRAT" , "STRAT" , "S1" , "N" );
+    const double n_s2 = get_val_where( p , "MOTIF" , "MOTIF_STRAT" , "STRAT" , "S2" , "N" );
+    bool pass = n_s2 >= 25 && n_s1 <= 3;
+    std::ostringstream msg; msg << "M1 N(S1)=" << n_s1 << " N(S2)=" << n_s2;
+    record(R,"motif/strata-context", pass, msg.str(), V);
+  } catch(std::exception & e){ record(R,"motif/strata-context",false,e.what(),V); }
+
+  // M13 -- mixed sampling rates are rejected
+  try {
+    auto p = eng->inst( "T_motif_sr" );
+    p->empty_edf( "T_motif_sr" , 10 , 30 , "01.01.85" , "22.00.00" );
+    p->insert_signal( "A" , std::vector<double>( 300 , 1.0 ) , 1 );
+    p->insert_signal( "B" , std::vector<double>( 600 , 1.0 ) , 2 );
+    bool halted = false;
+    try { p->eval( "MOTIF sig=A,B dur=10" ); halted = globals::problem; }
+    catch ( std::exception & ) { halted = true; }
+    record(R,"motif/rejects-mixed-sr", halted, halted ? "halted" : "did not halt", V);
+  } catch(std::exception & e){ record(R,"motif/rejects-mixed-sr",true,e.what(),V); }
 }
 
 // ============================================================
@@ -7699,6 +8494,7 @@ void proc_tests( const std::string & group, const bool verbose )
   RUN("segsrv",   test_segsrv)
   RUN("plm",      test_plm)
   RUN("sigdyn",   test_sigdyn)
+  RUN("motif",    test_motif)
   RUN("hdstats-ultradian", test_hdstats_ultradian)
   RUN("hdstats-windows", test_hdstats_windows)
   RUN("hdstats-options", test_hdstats_options)

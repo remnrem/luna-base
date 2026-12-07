@@ -1,6 +1,6 @@
 # Luna Online
 
-Luna Online runs the existing Luna engine in a browser. The default page combines the signal viewer with a persistent command console, a hypnogram, quick analyses, and a results browser. Click **Load example** to explore a scored EEG excerpt, or drop an EDF and optional annotations. Recording files, commands, and results stay in the browser. The static host serves the application assets.
+Luna Online runs the existing Luna engine in a browser. The default page combines the signal viewer with a persistent command console, a hypnogram, quick analyses, and a results browser. Click **Load example** to explore the full learn-02 tutorial recording, or drop an EDF and optional annotations. Recording files, commands, and results stay in the browser. The static host serves the application assets.
 
 The **CLI & DuckDB** link opens the original interface, which starts a fresh worker per run and preserves CLI exports. See the [viewer guide](VIEWER.md) for the session behavior, examples, and tests.
 
@@ -19,7 +19,7 @@ FFTW_ARCHIVE="$HOME/luna-api/depends/fftw-3.3.10.tar.gz" \
 ./wasm/build.sh
 ```
 
-The Wasm build writes the complete site to `dist/`, including LightGBM, DuckDB, and the sample EEG recording. Run the activation line again when you build from a new terminal. If your SDK lives elsewhere, change that path. If you don't have the local FFTW archive, omit the `FFTW_ARCHIVE` line and the build will download and verify it.
+The Wasm build writes the complete site to `dist/`, including LightGBM, DuckDB, the learn-02 EDF and annotations, and the s2a, CODA, and HDPC model files. Run the activation line again when you build from a new terminal. If your SDK lives elsewhere, change that path. If you don't have the local FFTW archive, omit the `FFTW_ARCHIVE` line and the build will download and verify it.
 
 ### 2. Start the app
 
@@ -32,6 +32,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 Open [http://localhost:8000/](http://localhost:8000/) and click **Load example**, or drop your EDF and any annotation files onto **Recording**. Leave Terminal open while you use the app. Press **Ctrl+C** to stop the server.
 
 If `dist/` already contains a built site, start at step 2. Emscripten and the other build tools are only needed to rebuild. Python here serves the files from your own machine, and Luna runs the analyses in your browser.
+
+For token-authenticated NSRR downloads, start the [Moonbeam server](VIEWER.md#moonbeam) with `python3 wasm/serve.py`.
 
 ## First-time build setup
 
@@ -55,24 +57,15 @@ The first build needs internet access to fetch dependencies and the public examp
 
 ### Bundle local POPS model files
 
-If your copy of the `s2a` model is in `~/pops`, build with the following command after activating Emscripten. Keep the model and its companion files from the same release together.
+The default build packages `s2a` and its CODA sidecar, the HDPC core model and descriptor, and the learn-02 EDF and annotations from [Luna Resources v0.0.1](https://github.com/remnrem/luna-resources/releases/tag/v0.0.1). All files are served alongside the app. Model files load on demand from `dist/models/` and are mounted read-only under `/models/`. To use the bundled HDPC model after emitting posteriors, run `HDSTATS pc-proj=/models/hdstats-pc-core.model.json`.
 
-```bash
-POPS_MODEL_DIR="$HOME/pops" \
-EM_CACHE="$PWD/wasm/build/em-cache" \
-FFTW_ARCHIVE="$HOME/luna-api/depends/fftw-3.3.10.tar.gz" \
-./wasm/build.sh
-```
-
-The build copies `s2a.*` into `dist/models/`. If you put the files there yourself, use `POPS_MODEL_DIR="$PWD/dist/models"` to rebuild the model list in place. The browser fetches the packaged files from that static directory when it first runs POPS with `s2a`, then mounts them read-only at Luna's virtual `/models` path. The viewer's **RUN-POPS** button sets `lib=s2a path=/models` for the chosen channel. The **Model files** picker can still supply a different local set. A selected `s2a.mod` takes precedence over the bundled model and should be selected with its companion files.
-
-Packaging is optional. Model files in an existing `dist/models/` remain there across builds and are available to anyone who can reach that static site. Use a fresh output directory if you want to distribute the app without the local model files.
+Set `POPS_MODEL_DIR="$HOME/pops"` when building to package a different set of `s2a.*` files. Keep the model and its companion files from the same release together. In the browser, a local `s2a.mod` selected with its companion files takes precedence over the bundled set.
 
 ### Troubleshooting
 
 - **Missing emcc**. Run `source` on your SDK's `emsdk_env.sh` in the same terminal, then check `emcc -dumpversion` against `cat wasm/emscripten-version`.
 - **Address already in use**. Use port `8001` in the server command and open [http://localhost:8001/](http://localhost:8001/).
-- **The app can't load the WASM file or example**. Start the server from `luna-base`, open its HTTP address in your browser, and check that `dist/luna.wasm` and `dist/examples/sleep-example.edf` exist.
+- **The app can't load the WASM file or example**. Start the server from `luna-base`, open its HTTP address in your browser, and check that `dist/luna.wasm` and `dist/examples/learn-nsrr02.edf` exist.
 
 ## Build options and deployment
 
@@ -98,7 +91,7 @@ Use a newline or `&` between commands. `HEADERS` lists channel labels and sampli
 
 The input accepts one uncompressed EDF or EDF+ recording and multiple Luna-supported annotation files with suffixes such as `.annot`, `.eannot`, `.xml`, `.tsv`, or `.txt`. A drop replaces the annotation selection. A drop containing an EDF also selects that recording. Embedded EDF+ annotations are handled by Luna. Relative files written by commands are collected with the tables. A run uses Luna's `-t` text output path. SQLite remains linked for CLI internals.
 
-Select your POPS model and its companion files with the model picker, or use the optional bundled `s2a` model. Luna sees their original basenames in the read-only `/models/` directory. For an `s2` model and an EEG channel named C3, use `RUN-POPS sig=C3 lib=s2 path=/models`. Keep the files from one model release together. For CTYPES prediction tables, put `REPORT ensure cmd=CTYPES fac=CH,CTYPE vars=PP` before `CTYPES path=/models ...`.
+Select your POPS model and its companion files with the model picker, or use the bundled `s2a` model. Luna sees their original basenames in the read-only `/models/` directory. For an `s2` model and an EEG channel named C3, use `RUN-POPS sig=C3 lib=s2 path=/models`. Keep the files from one model release together. For CTYPES prediction tables, put `REPORT ensure cmd=CTYPES fac=CH,CTYPE vars=PP` before `CTYPES path=/models ...`.
 
 After an analysis, select **Load result tables** under **DuckDB**. The panel lists the SQL table names and accepts queries such as `SELECT CH, AVG(PSD) FROM "PSD_B_CH" GROUP BY CH`. You can download the first 200 query rows as CSV. DuckDB infers SQL column types from the text tables, keeps `ID` as text, and maps Luna's `NA` output to SQL `NULL`. Starting another analysis clears the database. The complete Luna text tables are available in **Results**.
 
@@ -120,7 +113,7 @@ PLAYWRIGHT_MODULE="$test_tools/node_modules/playwright" \
   node wasm/tests/validate.mjs
 ```
 
-On Linux, use Playwright's `install --with-deps` if browser shared libraries are missing. Append WebKit to the install command and set `BROWSERS=chromium,firefox,webkit` to exercise it. Set `LARGE_SEEK=1` to generate a sparse 2.02 GiB EDF and test signal access beyond the 2 GiB offset. Use `REAL_EDF=/absolute/path/to/recording.edf REAL_SIG=channel_label` to add a real recording. CI uses `SC4001E0-PSG.edf` and `REAL_SIG=EEG_Fpz_Cz`. The recording comes from Kemp et al., Sleep-EDF Database Expanded, PhysioNet, under the Open Data Commons Attribution License. [Dataset and attribution](https://physionet.org/content/sleep-edfx/1.0.0/)
+On Linux, use Playwright's `install --with-deps` if browser shared libraries are missing. Append WebKit to the install command and set `BROWSERS=chromium,firefox,webkit` to exercise it. Set `LARGE_SEEK=1` to generate a sparse 2.02 GiB EDF and test signal access beyond the 2 GiB offset. Use `REAL_EDF=/absolute/path/to/recording.edf REAL_SIG=channel_label` to add a real recording. CI uses the bundled `learn-nsrr02.edf` and `REAL_SIG=EEG`.
 
 Set `BENCHMARK_RUNS=3` to include repeated timing and memory measurements, and `BENCHMARK_ONLY=1` to run just the benchmark scenarios. `LUNA_NATIVE` and `WASM_DIR` select alternate builds. The native timer includes process startup and exit. WASM CLI time starts after worker module initialization and the virtual filesystem mount, and stops before result extraction. The main-thread heartbeat uses a 16 ms interval. Peak linear memory is the final high-water capacity because WebAssembly linear memory only grows within an instance. It excludes the File's backing store, JavaScript runtime memory, and extracted downloads.
 

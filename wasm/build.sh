@@ -110,41 +110,18 @@ case ${WASM_DUCKDB:-1} in
     ;;
   *) echo 'WASM_DUCKDB must be 0 or 1.' >&2; exit 1 ;;
 esac
-if [[ ${WASM_EXAMPLE:-1} == 1 ]]; then
-  ./wasm/example.sh "$dist/examples"
-fi
-if [[ -n ${POPS_MODEL_DIR:-} ]]; then
-  if [[ -z "$lightgbm" ]]; then
-    echo 'POPS_MODEL_DIR requires a LightGBM-enabled build.' >&2
-    exit 1
-  fi
-  for suffix in conf ftr mod; do
-    if [[ ! -s "$POPS_MODEL_DIR/s2a.$suffix" ]]; then
-      printf 'Missing POPS model resource %s\n' "$POPS_MODEL_DIR/s2a.$suffix" >&2
-      exit 1
-    fi
-  done
-  mkdir -p "$dist/models"
-  for model in "$POPS_MODEL_DIR"/s2a.*; do
-    [[ -f "$model" ]] || continue
-    if [[ "$model" -ef "$dist/models/${model##*/}" ]]; then continue; fi
-    cp "$model" "$dist/models/"
-  done
-fi
-if [[ -n ${POPS_MODEL_DIR:-} || ! -s "$dist/models.js" || -z "$lightgbm" ]]; then
-  {
-    printf 'export const bundledModels = [\n'
-    if [[ -n "$lightgbm" ]]; then
-      for model in "${POPS_MODEL_DIR:-"$dist/models"}"/s2a.*; do
-        [[ -f "$model" ]] || continue
-        name=${model##*/}
-        [[ "$name" =~ ^s2a\.[a-zA-Z0-9._-]+$ ]] || continue
-        printf '  "%s",\n' "$name"
-      done
-    fi
-    printf '];\n'
-  } > "$dist/models.js"
-fi
+./wasm/resources.sh "$dist" "$lightgbm"
+# Change the asset URLs together so a cached script cannot run against a newer page.
+asset_version=$(
+  cd "$dist"
+  shasum -a 256 index.html classic.html ./*.js ./*.css luna.wasm | shasum -a 256 | cut -c1-16
+)
+for source in wasm/web/*.html wasm/web/*.js; do
+  ASSET_VERSION="$asset_version" perl -pe 's{(\./[\w./-]+\.(?:m?js|css|wasm))(?=["\x27])}{$1?v=$ENV{ASSET_VERSION}}g' \
+    "$source" > "$dist/${source##*/}"
+done
+ASSET_VERSION="$asset_version" perl -pe 's{"luna\.wasm"}{"luna.wasm?v=$ENV{ASSET_VERSION}"}g' \
+  "$build/luna.js" > "$dist/luna.js"
 luna_version=$(sed -n 's/^  version = "\([^" ]*\).*";$/\1/p' defs/defs.cpp)
 printf 'Luna %s (%s) · Emscripten %s · %s%s%s\n' \
   "$luna_version" "$(git rev-parse --short HEAD)" "$emscripten_version" "$display_variant" "$lightgbm_label" "$duckdb_label" > "$dist/version.txt"

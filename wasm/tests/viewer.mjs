@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
@@ -20,19 +20,20 @@ const engines = (process.env.BROWSERS || 'chromium,firefox').split(',');
 const screenshotDir = process.env.SCREENSHOT_DIR && resolve(process.env.SCREENSHOT_DIR);
 const report = {};
 const files = new Set(['index.html', 'viewer.js', 'viewer.css', 'plot.js', 'session-client.js',
-  'session-worker.js', 'files.js', 'inputs.js', 'models.js', 'luna.js', 'luna.wasm', 'version.txt',
-  'examples/sleep-example.edf', 'examples/sleep-example.annot', 'sql.js', 'duckdb/duckdb.mjs',
+  'session-worker.js', 'moonbeam.js', 'files.js', 'inputs.js', 'models.js', 'luna.js', 'luna.wasm', 'version.txt',
+  'examples/learn-nsrr02.edf', 'examples/learn-nsrr02-profusion.xml', 'sql.js', 'duckdb/duckdb.mjs',
   'duckdb/duckdb-browser-eh.worker.js', 'duckdb/duckdb-eh.wasm']);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript',
   css: 'text/css', wasm: 'application/wasm', txt: 'text/plain' };
 const bundled = process.env.VIEWER_BUNDLED_POPS === '1';
 if (bundled) {
-  for (const name of readdirSync(join(dist, 'models')).filter(name => /^s2a\.[a-zA-Z0-9._-]+$/.test(name)))
+  for (const name of readdirSync(join(dist, 'models')).filter(name => /^(s2a\.|hdstats-pc-core\.)/.test(name)))
     files.add('models/' + name);
 }
 
 const server = createServer((request, response) => {
-  const name = request.url === '/' ? 'index.html' : request.url.slice(1);
+  const path = request.url.split('?')[0];
+  const name = path === '/' ? 'index.html' : path.slice(1);
   if (request.method !== 'GET' || !files.has(name)) return response.writeHead(404).end();
   response.setHeader('Content-Type', mime[name.split('.').at(-1)] || 'application/octet-stream');
   const input = createReadStream(join(dist, name));
@@ -77,6 +78,13 @@ async function command(page, script) {
   await page.locator('#script').fill(script);
   await page.locator('#run').click();
   await page.locator('#command-status').filter({ hasText: /^Finished/ }).waitFor();
+}
+
+async function stage(page, timeout = 90000) {
+  await page.getByRole('button', { name: 'RUN-POPS', exact: true }).click();
+  const status = page.locator('#command-status');
+  await page.waitForFunction(() => !document.querySelector('#command-status').textContent.startsWith('Running'), null, { timeout });
+  assert.match(await status.textContent(), /^Finished/, (await page.locator('#log').textContent()).slice(-6000));
 }
 
 async function probe(page, gap = false) {
@@ -144,6 +152,7 @@ function checkSignals(probe, matrix) {
 try {
   makeEdf(edf);
   makeAnnotations(annot);
+  appendFileSync(annot, 'Long_annotation_with_underscores_for_tablet_display\t.\t.\t62\t67\t.\n');
   writeFileSync(malformed, 'bad header');
   runNative('MATRIX sig=C3 file=c3.tsv head=2 & MATRIX sig=C4 file=c4.tsv head=2 & PSD spectrum sig=C3');
   runNative('FILTER sig=C3 lowpass=6 order=128 & MATRIX sig=C3 file=filtered.tsv head=2');
@@ -159,7 +168,7 @@ try {
   for (const name of engines) {
     const browser = await playwright[name].launch();
     try {
-      const page = await browser.newPage({ viewport: { width: 1440, height: 1050 }, colorScheme: 'light' });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1050 }, colorScheme: 'dark' });
       page.setDefaultTimeout(25_000);
       const unexpected = [];
       const modelRequests = [];
@@ -167,13 +176,15 @@ try {
         if (request.url().startsWith(url + 'models/')) modelRequests.push(request.url());
         if (request.method() === 'GET' && request.url().startsWith('blob:' + url)) return;
         if (request.method() !== 'GET' || !request.url().startsWith(url) ||
-            !files.has(request.url().slice(url.length) || 'index.html'))
+            !files.has(request.url().slice(url.length).split('?')[0] || 'index.html'))
           unexpected.push(request.method() + ' ' + request.url());
       });
       page.on('pageerror', error => console.error(name + ' page error: ' + error.message));
       await page.goto(url);
       await page.locator('html[data-theme="light"]').waitFor();
       assert.match(await page.locator('#memory').textContent(), /No active recording/);
+      await page.locator('#special-variables summary').click();
+      await page.locator('#variables').fill('test_channel=C3');
       await attach(page, edf, [annot], true);
       await ready(page);
       const lightTrace = await page.locator('#traces').evaluate(canvas => canvas.toDataURL());
@@ -216,11 +227,23 @@ try {
       assert.equal(await page.locator('#epoch').inputValue(), '2');
       await page.locator('#window').selectOption('10');
       await page.locator('#traces').focus();
+      const beforePan = Number(await page.locator('#position').inputValue());
       await page.keyboard.press('ArrowRight');
+      assert.equal(Number(await page.locator('#position').inputValue()), beforePan + 5);
+      await page.keyboard.press('ArrowUp');
+      assert.equal(await page.locator('#window').inputValue(), '5');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.locator('#window').inputValue(), '10');
+      await page.keyboard.press('Shift+ArrowRight');
       assert.equal(await page.locator('#epoch').inputValue(), '3');
       await page.locator('#annotation-controls summary').click();
       const visible = page.locator('#annotation-list').getByRole('checkbox', { name: 'N2', exact: true });
       await visible.check();
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const longAnnotation = page.getByRole('checkbox', { name: 'Long_annotation_with_underscores_for_tablet_display' });
+      await longAnnotation.check();
+      assert.match(await page.locator('#events').textContent(), /Long_annotation_with_underscores/);
+      await page.setViewportSize({ width: 1440, height: 1050 });
       assert.match(await page.locator('#events').textContent(), /N2/);
 
       await command(page, 'MASK ifnot=N2');
@@ -231,7 +254,7 @@ try {
       await page.locator('#command-status').filter({ hasText: /^Finished/ }).waitFor();
       await page.locator('#spectrum').waitFor();
       assert.equal(await page.locator('#recording-info').textContent(), masked);
-      assert.match(await page.locator('#script').inputValue(), /MASK sec=.*\nPSD spectrum/);
+      assert.match(await page.locator('#script').inputValue(), /MASK sec=.*\nPSD spectrum dB/);
       const download = page.waitForEvent('download');
       await page.locator('#download-table').click();
       const result = await download;
@@ -247,7 +270,12 @@ try {
         await page.locator('#sql-status').filter({ hasText: /^1 row$/ }).waitFor();
         assert.ok(Number(await page.locator('#sql-preview tbody td').textContent()) > 0);
       }
-      await command(page, 'MASK clear\nSPINDLES sig=C3 fc=13.5 per-spindle annot=Spindle');
+      await command(page, 'MASK clear\nSPINDLES sig=${test_channel} fc=13.5 per-spindle annot=Spindle');
+      await page.locator('#spectrogram').click();
+      await page.locator('#command-status').filter({ hasText: /^Finished/ }).waitFor();
+      await page.locator('#spectrogram-plot').waitFor();
+      assert.match(await page.locator('#spectrogram-label').textContent(), /C3/);
+      assert.match(await page.locator('#log').textContent(), /────────/);
       assert.ok(await page.locator('#annotation-list').getByRole('checkbox', { name: 'Spindle', exact: true }).count());
       await command(page, 'COPY sig=C3 new=C3_copy\nFILTER sig=C3_copy lowpass=6 order=128');
       assert.ok(await page.locator('#channel-list').getByRole('checkbox', { name: 'C3_copy', exact: true }).count());
@@ -277,8 +305,25 @@ try {
       await page.reload();
       await page.locator('html[data-theme="dark"]').waitFor();
       assert.equal(await page.getByRole('checkbox', { name: 'Dark theme' }).isChecked(), true);
+      await page.locator('#special-variables summary').click();
+      await page.locator('#variables').fill('skip-annots=T');
       await page.locator('#example').click();
       await ready(page);
+      assert.match(await page.locator('#recording-info').textContent(), /0 annotations · No stages/);
+      assert.equal(await page.locator('#overview-label').textContent(), 'Recording timeline');
+      await page.locator('#variables').fill('');
+      await page.locator('#example').click();
+      await ready(page);
+      assert.match(await page.locator('#recording-info').textContent(), /learn-nsrr02/);
+      await page.locator('#window').selectOption('1');
+      await page.locator('#position').fill('10.25');
+      await ready(page);
+      assert.match(await page.locator('#selection-summary').textContent(), /00:00:10\.25–00:00:11\.25/);
+      await page.locator('#window').selectOption('600');
+      await page.locator('#position').fill('0');
+      await ready(page);
+      assert.match(await page.locator('#selection-summary').textContent(), /00:00:00–00:10:00/);
+      await page.locator('#window').selectOption('30');
       await page.locator('#overview-label').filter({ hasText: 'Hypnogram' }).waitFor();
       assert.equal(await page.locator('#script').inputValue(), 'HYPNO epoch');
       await page.getByRole('button', { name: 'HYPNO', exact: true }).click();
@@ -286,12 +331,44 @@ try {
       assert.match(await page.locator('#result-table').textContent(), /HYPNO/);
       assert.equal(modelRequests.length, 0);
       if (bundled) {
-        assert.equal(await page.locator('#staging-channel').inputValue(), 'EEG_Fpz_Cz');
-        await page.getByRole('button', { name: 'RUN-POPS', exact: true }).click();
-        await page.locator('#command-status').filter({ hasText: /^Finished/ }).waitFor({ timeout: 90000 });
-        assert.equal(await page.locator('#script').inputValue(), 'RUN-POPS sig="EEG_Fpz_Cz" lib=s2a path=/models');
+        await page.locator('#staging-summary').click();
+        const staging = page.locator('#staging-channel');
+        assert.equal(await staging.getByRole('checkbox', { name: 'EEG', exact: true }).isChecked(), true);
+        await staging.getByRole('checkbox', { name: 'EEG_sec', exact: true }).check();
+        await page.locator('#staging-summary').click();
+        await command(page, 'MASK epoch=1');
+        await page.locator('#pops-coda').uncheck();
+        await stage(page);
+        assert.equal(await page.locator('#script').inputValue(), 'MASK clear\nRUN-POPS sig="EEG_sec,EEG" lib=s2a path=/models resolution=30');
         assert.match(await page.locator('#result-table').textContent(), /RUN_POPS/);
         assert.ok(modelRequests.some(url => url.endsWith('/s2a.mod')));
+        const density = page.locator('#density-plot');
+        await density.waitFor();
+        assert.match(await page.locator('#density-label').textContent(), /30 s/);
+        await density.click({ position: { x: 250, y: 50 } });
+        assert.ok(Number(await page.locator('#position').inputValue()) > 0);
+        assert.equal(await page.locator('#channel-list').getByText('PP_N1', { exact: true }).count(), 0);
+        if (name === engines[0]) {
+          await page.locator('#staging-summary').click();
+          await staging.getByRole('checkbox', { name: 'EEG_sec', exact: true }).uncheck();
+          await page.locator('#staging-summary').click();
+          await page.locator('#pops-resolution').selectOption('5');
+          await page.locator('#pops-coda').check();
+          await stage(page, 180000);
+          assert.match(await page.locator('#script').inputValue(), /resolution=5 coda emit-pp/);
+          assert.match(await page.locator('#log').textContent(), /using CODA rescoring model/);
+          assert.match(await page.locator('#density-label').textContent(), /5 s/);
+          const posterior = page.locator('#channel-list .channel').filter({ hasText: /PP_N1/ });
+          assert.match(await posterior.textContent(), /0\.2 Hz/);
+          assert.equal(await posterior.locator('input').isChecked(), true);
+          assert.equal(await posterior.locator('label').evaluate(label => getComputedStyle(label).color), 'rgb(0, 190, 250)');
+          await command(page, 'HDSTATS pc-proj=/models/hdstats-pc-core.model.json');
+          assert.ok(modelRequests.some(url => url.endsWith('/hdstats-pc-core.model.json')));
+          assert.match(await page.locator('#result-table').textContent(), /HDSTATS \/ PC/);
+          await page.locator('#reset').click();
+          await ready(page);
+          assert.equal(await page.locator('#hypnodensity').isHidden(), true);
+        }
       }
       await page.locator('#position').fill('420');
       await page.waitForFunction(() => !document.querySelector('#trace-status').textContent);

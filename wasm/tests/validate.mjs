@@ -60,7 +60,8 @@ const types = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'worker.
   'duckdb/duckdb-eh.wasm': 'application/wasm',
   'luna.js': 'text/javascript', 'luna.wasm': 'application/wasm', 'style.css': 'text/css', 'version.txt': 'text/plain' };
 const server = createServer((req, res) => {
-  const name = req.url === '/' ? 'index.html' : req.url.slice(1);
+  const path = req.url.split('?')[0];
+  const name = path === '/' ? 'index.html' : path.slice(1);
   if (!Object.hasOwn(types, name) || req.method !== 'GET') {
     res.writeHead(404).end();
     return;
@@ -372,7 +373,7 @@ try {
       page.context().on('request', req => {
         // WebKit reports FileReaderSync reads and downloads of local blobs.
         if (req.method() === 'GET' && req.url().startsWith('blob:' + url)) return;
-        if (req.method() !== 'GET' || !req.url().startsWith(url) || !Object.hasOwn(types, req.url().slice(url.length) || 'index.html')) {
+        if (req.method() !== 'GET' || !req.url().startsWith(url) || !Object.hasOwn(types, req.url().slice(url.length).split('?')[0] || 'index.html')) {
           unexpected.push(req.method() + ' ' + req.url());
         }
       });

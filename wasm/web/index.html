@@ -35,10 +35,35 @@
         <label>Annotations <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple></label>
         <label>Model files <input id="models" type="file" multiple title="Selected files are mounted under /models when the recording opens"></label>
         <button type="submit">Open recording</button>
-        <span>Drop an EDF and annotations here. Files are processed in this browser.</span>
+        <span id="model-status" class="metadata"></span>
       </form>
+      <details id="special-variables">
+        <summary>Special variables</summary>
+        <label for="variables">Luna parameters, one <code>key=value</code> per line. Applied when opening or resetting a recording.</label>
+        <textarea id="variables" rows="2" spellcheck="false" placeholder="nsrr-remap=no"></textarea>
+      </details>
+      <details id="moonbeam" hidden>
+        <summary>Moonbeam · NSRR recordings</summary>
+        <form id="moonbeam-form" autocomplete="off" hidden>
+          <div class="tools">
+            <label>NSRR token <input id="moonbeam-token" type="password" required></label>
+            <button id="moonbeam-connect" type="submit">Connect</button>
+          </div>
+          <div id="moonbeam-directory" hidden>
+            <div class="tools">
+              <label>Dataset <select id="moonbeam-dataset"></select></label>
+              <label>Recording ID or visit <input id="moonbeam-query" type="search"></label>
+              <button id="moonbeam-search" type="submit">Search</button>
+              <button id="moonbeam-prev" type="button" hidden>Previous page</button>
+              <button id="moonbeam-next" type="button" hidden>Next page</button>
+            </div>
+            <ul id="moonbeam-files" aria-label="Recordings and files"></ul>
+          </div>
+        </form>
+        <p id="moonbeam-status" class="metadata" role="status"></p>
+      </details>
       <p id="recording-info" class="metadata" role="status">Open a recording or load the scored EEG example.</p>
-      <small id="example-credit" hidden>45-minute excerpt of SC4001E0 from Kemp et al., <a href="https://physionet.org/content/sleep-edfx/1.0.0/" target="_blank" rel="noreferrer">Sleep-EDF Database Expanded</a> (ODC-By 1.0).</small>
+      <small id="example-credit" hidden>Learn-02 tutorial recording and annotations from <a href="https://github.com/remnrem/luna-resources/releases/tag/v0.0.1" target="_blank" rel="noreferrer">Luna Resources v0.0.1</a>.</small>
     </section>
 
     <section class="panel" aria-labelledby="viewer-title">
@@ -49,18 +74,42 @@
       <div class="overview">
         <span id="overview-label" class="metadata">Recording timeline</span>
         <canvas id="overview" aria-label="Whole recording overview. Click to navigate."></canvas>
+        <div id="spectrogram-panel" hidden>
+          <span id="spectrogram-label" class="metadata">Spectrogram</span>
+          <canvas id="spectrogram-plot" aria-label="Spectrogram in decibels. Click to navigate."></canvas>
+        </div>
+        <div id="hypnodensity" hidden>
+          <span id="density-label" class="metadata">Hypnodensity</span>
+          <canvas id="density-plot" aria-label="Stacked sleep-stage probabilities from 0 to 1. Click to navigate."></canvas>
+        </div>
       </div>
       <div class="viewer-grid">
         <aside aria-label="Signal display controls">
-          <h3>Channels</h3>
-          <div id="channel-list"></div>
+          <details id="channel-controls" open>
+            <summary>Channels</summary>
+            <div class="visibility-actions" role="group" aria-label="Channel visibility">
+              <button type="button" data-visibility="channel-list" data-show="true">Show all</button>
+              <button type="button" data-visibility="channel-list" data-show="false">Show none</button>
+            </div>
+            <div id="channel-list"></div>
+          </details>
           <details id="annotation-controls">
             <summary>Annotation classes</summary>
+            <div class="visibility-actions" role="group" aria-label="Annotation visibility">
+              <button type="button" data-visibility="annotation-list" data-show="true">Show all</button>
+              <button type="button" data-visibility="annotation-list" data-show="false">Show none</button>
+            </div>
             <div id="annotation-list"></div>
           </details>
         </aside>
         <div class="signal-area">
-          <canvas id="traces" tabindex="0" aria-label="Stacked signal traces. Use Left and Right Arrow to navigate."></canvas>
+          <label class="annotation-display" for="annotation-display">Annotation display
+            <select id="annotation-display" aria-label="Annotation display mode">
+              <option value="overlay">Overlay</option>
+              <option value="tracks">Tracks</option>
+            </select>
+          </label>
+          <canvas id="traces" tabindex="0" aria-label="Stacked signal traces. Use Left and Right Arrow to pan, and Up and Down Arrow to zoom."></canvas>
           <p id="trace-status" role="status">Signal traces appear here.</p>
         </div>
       </div>
@@ -71,10 +120,11 @@
         <button id="next" type="button" title="Go forward one epoch (Right Arrow)">Next</button>
         <label for="position">Elapsed time</label>
         <input id="position" type="range" min="0" max="0" step="0.01" value="0">
-        <label>Window <select id="window"><option value="5">5 s</option><option value="10">10 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="300">5 min</option></select></label>
+        <label>Window <select id="window"><option value="1">1 s</option><option value="5">5 s</option><option value="10">10 s</option><option value="30" selected>30 s</option><option value="60">60 s</option><option value="300">5 min</option><option value="600">10 min</option><option id="custom-window" hidden disabled></option></select></label>
         <button id="zoom-in" type="button" title="Shorter time window">Zoom in</button>
         <button id="zoom-out" type="button" title="Longer time window">Zoom out</button>
       </div>
+      <small>Click the traces to zoom with the wheel. Use ←/→ to pan, ↑/↓ to zoom, or drag and pinch on touch screens.</small>
       <details class="events">
         <summary id="events-title">Annotations in view</summary>
         <ul id="events"></ul>
@@ -91,17 +141,31 @@
           <button id="cancel" type="button" disabled title="Cancel and reopen the original recording">Cancel</button>
           <label for="history">Command history</label>
           <select id="history"></select>
-          <button id="recall" type="button" disabled>Recall</button>
           <button id="copy-command" type="button">Copy command</button>
         </div>
       </form>
       <div class="quick tools" aria-label="Quick analyses">
-        <button id="summary" type="button" disabled>Recording summary</button>
-        <label>Scope <select id="scope"><option value="whole">Whole recording</option><option value="window">Visible interval</option></select></label>
-        <button id="spectra" type="button" disabled>Spectra</button>
-        <button id="hypno" type="button" disabled title="Summarize sleep-stage annotations in this recording">HYPNO</button>
-        <label>Staging channel <select id="staging-channel"></select></label>
-        <button id="run-pops" type="button" disabled title="Estimate sleep stages with the s2a model">RUN-POPS</button>
+        <div class="analysis-group" role="group" aria-label="Recording summary">
+          <button id="summary" type="button" disabled>Recording summary</button>
+        </div>
+        <div class="analysis-group" role="group" aria-label="Sleep staging summary">
+          <button id="hypno" type="button" disabled>HYPNO</button>
+        </div>
+        <div class="analysis-group" role="group" aria-label="Power spectrum and spectrogram">
+          <button id="spectra" type="button" disabled>PSD</button>
+          <label>Scope <select id="scope"><option value="whole">Whole recording</option><option value="window">Visible interval</option></select></label>
+          <button id="spectrogram" type="button" disabled>Spectrogram</button>
+          <label>Channel <select id="spectrogram-channel" disabled></select></label>
+        </div>
+        <div class="analysis-group" role="group" aria-label="Automatic sleep staging">
+          <button id="run-pops" type="button" disabled>RUN-POPS</button>
+          <details id="staging-controls">
+            <summary id="staging-summary">Staging channels</summary>
+            <div id="staging-channel"></div>
+          </details>
+          <label>Posterior resolution <select id="pops-resolution" disabled><option value="30">30 s</option><option value="5">5 s</option></select></label>
+          <label><input id="pops-coda" type="checkbox" checked disabled> CODA</label>
+        </div>
       </div>
     </section>
 

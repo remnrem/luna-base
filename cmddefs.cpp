@@ -7407,6 +7407,197 @@ void cmddefs_t::init()
   add_var( "SIGDYN" , "CH,NH" , "MAX" , "Maximum per-epoch signal mean" , VT_REAL );
 
   //
+  // MOTIF
+  //
+
+  add_cmd( "interval" , "MOTIF" , "Discover recurrent multivariate motifs; report recurrence and enrichment relative to a surrogate null" );
+  add_url( "MOTIF" , "dynamics/#motif" );
+  add_verb( "MOTIF" ,
+            "Samples candidate templates from already-derived feature channels (one common\n"
+            "sampling rate) and reports consolidated motif families with two distinct\n"
+            "quantities: recurrence (how often a pattern recurs closely in the observed\n"
+            "data; null-free) and enrichment (observed vs. surrogate prevalence). By default\n"
+            "(select=recur) motifs are selected by recurrence and enrichment is reported\n"
+            "alongside; select=enrich selects by enrichment instead. Scores are descriptive\n"
+            "ranking statistics, not calibrated significance estimates. Discontinuous (EDF+D)\n"
+            "data, masked epochs and excl=/incl= annotations are honored: no window spans a gap." );
+  add_param( "MOTIF" , "sig" , "TF_*,HR,SPO2" , "Feature channels (must share one sampling rate)" );
+  add_param( "MOTIF" , "dur" , "10,30,60" , "Motif duration(s) in seconds" );
+  add_param( "MOTIF" , "cands" , "500" , "Number of randomly sampled candidate templates per duration (default 500)" );
+  add_param( "MOTIF" , "nreps" , "20" , "Number of surrogate realizations (default 20)" );
+  add_param( "MOTIF" , "select" , "recur" , "Selection criterion: recur (count of recurrences within a radius relative to the template's median distance; null-free) or enrich (null-adjusted enrichment, radius optimized against the null) (default recur)" );
+  add_param( "MOTIF" , "rec-r" , "auto" , "select=recur: matching radius as a fraction of the template's median distance to all windows, or auto: the median over candidates of the relative distance of their min-occ-th occurrence (default auto)" );
+  add_param( "MOTIF" , "null" , "iaaft,shift" , "Null model(s): iaaft (multivariate amplitude-adjusted Fourier), mphase (common-phase Fourier), phase (independent Fourier), shift (independent circular shifts) or none; the first drives select=enrich, all are evaluated at the selected radius (default iaaft)" );
+  add_param( "MOTIF" , "iaaft-iter" , "19" , "IAAFT: maximum number of Fourier steps per block (default 19)" );
+  add_param( "MOTIF" , "iaaft-tol" , "0.001" , "IAAFT: stop once the relative decrease of the discrepancy falls to this value (default 0, off: always iaaft-iter steps)" );
+  add_param( "MOTIF" , "iaaft-out" , "marg" , "IAAFT: return the rank-remap stage (marg: exact marginals, approximate spectra) or the Fourier stage (spec: exact spectra and cross-spectra, approximate marginals) (default marg)" );
+  add_param( "MOTIF" , "iaaft-rot" , "ls" , "IAAFT: common phase rotation, ls (amplitude-weighted least squares) or eq20 (unweighted, Schreiber & Schmitz eq. 20 / TISEAN) (default ls)" );
+  add_param( "MOTIF" , "iaaft-init" , "phase" , "IAAFT: starting point, phase (common-phase Fourier surrogate) or shuffle (independent permutations, TISEAN) (default phase)" );
+  add_param( "MOTIF" , "iaaft-tisean" , "T" , "IAAFT: TISEAN reference configuration (eq20, shuffle, stop when the discrepancy no longer decreases, cap 1000); other iaaft-* options override" );
+  add_param( "MOTIF" , "norm" , "robust" , "Global feature scaling: robust (median/MAD), z or none (default robust)" );
+  add_param( "MOTIF" , "log" , "SIG1,SIG2" , "Log-transform these features (or all, if no value) before scaling" );
+  add_param( "MOTIF" , "w" , "1,1,2" , "Per-feature weights, in sig= order" );
+  add_param( "MOTIF" , "score" , "kl" , "select=enrich ranking statistic: kl (one-sided Bernoulli KL), cdf, excess (observed minus expected occurrences), logfold (log2 regularized fold) or soft (log2 fold of kernel-weighted prevalence) (default kl)" );
+  add_param( "MOTIF" , "min-occ" , "20" , "Minimum distinct observed occurrences, excluding the seed (default 20)" );
+  add_param( "MOTIF" , "min-blocks" , "2" , "Minimum distinct blocks containing occurrences (default 1)" );
+  add_param( "MOTIF" , "min-fold" , "2" , "select=enrich: minimum window-prevalence fold enrichment (default 1)" );
+  add_param( "MOTIF" , "top" , "20" , "Maximum number of non-redundant motif families per duration (default 20)" );
+  add_param( "MOTIF" , "redund" , "0.5" , "Occurrence-overlap fraction above which a candidate is redundant (default 0.5)" );
+  add_param( "MOTIF" , "seed" , "123" , "Random seed (default 12345)" );
+  add_param( "MOTIF" , "stride" , "1" , "Target window stride, in samples (default 1)" );
+  add_param( "MOTIF" , "ngrid" , "40" , "Number of candidate matching radii (default 40)" );
+  add_param( "MOTIF" , "pmin" , "0.0005" , "Smallest observed prevalence spanned by the radius grid (default 0.0005)" );
+  add_param( "MOTIF" , "pmax" , "0.25" , "Largest observed prevalence spanned by the radius grid (default 0.1)" );
+  add_param( "MOTIF" , "pc" , "1" , "Pseudocount added to null match counts (default 1)" );
+  add_param( "MOTIF" , "block-sec" , "300" , "Split valid runs into blocks of about this length for nonstationary surrogates" );
+  add_param( "MOTIF" , "strata" , "N1,N2,N3,R,W" , "Context annotations: blocks split by stratum, null generated within stratum, per-stratum output; unlabeled time excluded" );
+  add_param( "MOTIF" , "excl" , "artifact" , "Exclude time covered by these annotations" );
+  add_param( "MOTIF" , "incl" , "N2,N3" , "Restrict to time covered by these annotations" );
+  add_param( "MOTIF" , "dist" , "auto" , "Distance implementation: auto, direct or fft (default auto)" );
+  add_param( "MOTIF" , "occ" , "T" , "Output each occurrence (default F)" );
+  add_param( "MOTIF" , "tpl" , "F" , "Suppress template output (default T)" );
+  add_param( "MOTIF" , "annot" , "MOTIF" , "Add occurrence annotations, one class per motif: <annot>_<id>" );
+  add_param( "MOTIF" , "save" , "motifs.txt" , "Save fixed motif definitions (templates, radius, normalization)" );
+  add_param( "MOTIF" , "motifs" , "motifs.txt" , "Apply previously saved fixed motifs (no optimization) instead of discovery" );
+  add_param( "MOTIF" , "renorm" , "T" , "With motifs=, refit scaling on this recording (same method/log) rather than using the saved scaling" );
+  add_param( "MOTIF" , "curves" , "T" , "Output observed/null prevalence and scores across a radius grid, per motif and null" );
+  add_param( "MOTIF" , "curve-pmin" , "0.0001" , "Smallest observed prevalence of the curves= grid (default 0.0001)" );
+  add_param( "MOTIF" , "curve-pmax" , "0.5" , "Largest observed prevalence of the curves= grid (default 0.5)" );
+  add_param( "MOTIF" , "curve-n" , "30" , "Number of radii in the curves= grid (default 30)" );
+  add_param( "MOTIF" , "diag" , "T" , "Compare observed and surrogate feature matrices (marginals, ACF, spectra, cross-correlation, coherence) for each null" );
+  add_param( "MOTIF" , "diag-only" , "T" , "Only output diag= diagnostics; skip discovery" );
+  add_param( "MOTIF" , "diag-nreps" , "3" , "Surrogate realizations averaged per null for diag= (default 3)" );
+  add_param( "MOTIF" , "diag-lag" , "60" , "Maximum cross-correlation lag (seconds) for diag= (default 60)" );
+  add_param( "MOTIF" , "diag-seg" , "256" , "Welch segment length (samples) for diag= spectra/coherence (default 256)" );
+  add_param( "MOTIF" , "diag-env" , "30" , "Window (seconds) for local-SD envelope correlations in diag= (default 30)" );
+  add_param( "MOTIF" , "timing" , "T" , "Output a timing breakdown of discovery" );
+
+  add_table( "MOTIF" , "" , "Run summary" );
+  add_var( "MOTIF" , "" , "NFEAT" , "Number of input features" , VT_INTEGER );
+  add_var( "MOTIF" , "" , "NBLOCKS" , "Number of contiguous valid blocks" , VT_INTEGER );
+  add_var( "MOTIF" , "" , "VALID_HRS" , "Valid time (hours)" , VT_REAL );
+  add_var( "MOTIF" , "" , "NM" , "Number of reported motifs" , VT_INTEGER );
+  add_var( "MOTIF" , "" , "T_TOTAL" , "Total discovery time, seconds (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "T_SURR" , "Surrogate generation time (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "T_PREP" , "FFT preparation time (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "T_PROF" , "Distance-profile time (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "T_COUNT" , "Radius-grid counting and occurrence extraction time (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "T_SELECT" , "Radius selection and consolidation time (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "T_FINAL" , "Final occurrence extraction time (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "NPROF" , "Number of distance profiles computed (timing=T)" , VT_REAL );
+  add_var( "MOTIF" , "" , "NDIST" , "Number of window distances computed (timing=T)" , VT_REAL );
+
+  add_table( "MOTIF" , "MDUR" , "Per-duration discovery summary" );
+  add_var( "MOTIF" , "MDUR" , "NWIN" , "Eligible windows" , VT_INTEGER );
+  add_var( "MOTIF" , "MDUR" , "NCAND" , "Candidates evaluated" , VT_INTEGER );
+  add_var( "MOTIF" , "MDUR" , "NPASS" , "Candidates meeting support/enrichment constraints" , VT_INTEGER );
+  add_var( "MOTIF" , "MDUR" , "NM" , "Non-redundant motif families retained" , VT_INTEGER );
+  add_var( "MOTIF" , "MDUR" , "REC_R" , "select=recur: recurrence radius relative to D_REF" , VT_REAL );
+
+  add_table( "MOTIF" , "MOTIF" , "Motif-level statistics" );
+  add_var( "MOTIF" , "MOTIF" , "DUR" , "Duration (seconds)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "NS" , "Duration (samples)" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF" , "FEATURES" , "Features used" , VT_TEXT );
+  add_var( "MOTIF" , "MOTIF" , "NFEAT" , "Number of features used" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF" , "RADIUS" , "Matching radius (mean squared distance, scaled units)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "N" , "Distinct observed occurrences (including the seed)" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF" , "N_EST" , "Distinct observed occurrences used for estimation (seed zone excluded)" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF" , "EXP" , "Mean distinct null occurrences per realization" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "EXP_SD" , "SD of distinct null occurrences across realizations" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "P_OBS" , "Observed matching-window prevalence" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "P_NULL" , "Null matching-window prevalence (pseudocount-regularized)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "FOLD" , "Window-prevalence enrichment P_OBS/P_NULL" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "LOGFOLD" , "log2 of the regularized window-prevalence fold" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "EVENT_FOLD" , "Event-count enrichment N_EST / regularized EXP" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "D_REF" , "Median distance from the template to all observed windows" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "REL_RADIUS" , "RADIUS / D_REF" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "REL_DIST" , "Mean occurrence distance / D_REF (smaller: tighter recurrence)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "EXCESS" , "Excess recurrence: N_EST minus EXP" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "KL" , "One-sided Bernoulli KL score" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "CDF" , "One-sided CDF difference score" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "SOFT" , "log2 fold of similarity-weighted prevalence, kernel (1-d/r)+" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "SCORE" , "Selection score: N_EST for select=recur, else the score= statistic at the selected radius" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "COVERAGE" , "Fraction of valid time covered by occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "BLOCKS" , "Blocks containing occurrences" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF" , "MEAN_DIST" , "Mean distance of occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "RATE" , "Occurrences per valid hour" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF" , "NRED" , "Redundant candidates merged into this family" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF" , "SEED_SEC" , "Start of the seed window (elapsed seconds)" , VT_REAL );
+
+  add_table( "MOTIF" , "MOTIF,NULL" , "Motif statistics under each null= model, at the selected radius" );
+  add_var( "MOTIF" , "MOTIF,NULL" , "P_NULL" , "Null matching-window prevalence" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "EXP" , "Mean distinct null occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "EXP_SD" , "SD of distinct null occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "FOLD" , "Window-prevalence fold" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "LOGFOLD" , "log2 regularized fold" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "EVENT_FOLD" , "Event-count fold" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "EXCESS" , "Observed minus expected occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "KL" , "KL score" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "CDF" , "CDF score" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL" , "SOFT" , "Similarity-weighted log2 fold" , VT_REAL );
+
+  add_table( "MOTIF" , "MOTIF,NULL,RIDX" , "Observed/null prevalence and scores across matching radii (curves=T)" );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "R" , "Matching radius" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "P_OBS" , "Observed matching-window prevalence" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "P_NULL" , "Null matching-window prevalence" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "N_OBS" , "Distinct observed occurrences (seed zone excluded)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "EXP" , "Mean distinct null occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "FOLD" , "Window-prevalence fold" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "LOGFOLD" , "log2 regularized fold" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "KL" , "KL score" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "CDF" , "CDF score" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "EXCESS" , "Observed minus expected occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,NULL,RIDX" , "SOFT" , "Similarity-weighted log2 fold" , VT_REAL );
+
+  add_table( "MOTIF" , "SRC,CH" , "Feature marginals, observed (OBS) vs each null (diag=T)" );
+  add_var( "MOTIF" , "SRC,CH" , "MEAN" , "Mean (scaled units)" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH" , "SD" , "SD" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH" , "SKEW" , "Skewness" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH" , "KURT" , "Excess kurtosis" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH" , "Q05" , "5th percentile" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH" , "Q50" , "Median" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH" , "Q95" , "95th percentile" , VT_REAL );
+
+  add_table( "MOTIF" , "SRC,CH,LAG" , "Autocorrelation (diag=T)" );
+  add_var( "MOTIF" , "SRC,CH,LAG" , "ACF" , "Autocorrelation at lag (seconds)" , VT_REAL );
+
+  add_table( "MOTIF" , "SRC,CH,B" , "Octave-band log power (diag=T)" );
+  add_var( "MOTIF" , "SRC,CH,B" , "LOGP" , "log10 mean Welch power in band (Hz)" , VT_REAL );
+
+  add_table( "MOTIF" , "SRC,CH1,CH2" , "Cross-feature dependence (diag=T)" );
+  add_var( "MOTIF" , "SRC,CH1,CH2" , "R0" , "Lag-0 correlation" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH1,CH2" , "XC" , "Peak absolute cross-correlation within diag-lag" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH1,CH2" , "XLAG" , "Lag of peak cross-correlation (seconds)" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH1,CH2" , "ENV_R" , "Correlation of local-SD envelopes" , VT_REAL );
+  add_var( "MOTIF" , "SRC,CH1,CH2" , "SQ_R" , "Correlation of squared deviations" , VT_REAL );
+
+  add_table( "MOTIF" , "SRC,CH1,CH2,B" , "Band-averaged magnitude-squared coherence (diag=T)" );
+  add_var( "MOTIF" , "SRC,CH1,CH2,B" , "COH" , "Coherence" , VT_REAL );
+
+  add_table( "MOTIF" , "MOTIF,STRAT" , "Per-stratum motif statistics (strata=)" );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "HRS" , "Valid time in stratum (hours)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "NWIN" , "Eligible observed windows" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "N" , "Distinct observed occurrences (seed zone excluded)" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "EXP" , "Mean distinct null occurrences" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "RATE" , "Occurrences per valid hour" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "P_OBS" , "Observed matching-window prevalence" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "P_NULL" , "Null matching-window prevalence" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,STRAT" , "FOLD" , "Window-prevalence enrichment" , VT_REAL );
+
+  add_table( "MOTIF" , "MOTIF,OCC" , "Occurrences (occ=T)" );
+  add_var( "MOTIF" , "MOTIF,OCC" , "START" , "Start (elapsed seconds)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,OCC" , "STOP" , "Stop (elapsed seconds)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,OCC" , "DIST" , "Distance to template" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,OCC" , "BLOCK" , "Block index" , VT_INTEGER );
+  add_var( "MOTIF" , "MOTIF,OCC" , "STRAT" , "Stratum" , VT_TEXT );
+
+  add_table( "MOTIF" , "MOTIF,CH,SEC" , "Templates" );
+  add_var( "MOTIF" , "MOTIF,CH,SEC" , "T" , "Template value (scaled units)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,CH,SEC" , "T_RAW" , "Template value (original units)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,CH,SEC" , "MEAN" , "Mean across occurrences (scaled units)" , VT_REAL );
+  add_var( "MOTIF" , "MOTIF,CH,SEC" , "SD" , "SD across occurrences (scaled units)" , VT_REAL );
+
+  //
   // DPP
   //
 

@@ -4,6 +4,7 @@ import { mountRecording } from './files.js';
 let luna;
 let recordingFiles;
 let queue = Promise.resolve();
+let failed = false;
 
 function heapStats(capacity) {
   const pointer = luna.ccall('luna_session_heap_stats', 'number', [], []) >>> 0;
@@ -16,6 +17,8 @@ function heapStats(capacity) {
 
 self.addEventListener('message', ({ data: { requestId, ...request } }) => {
   queue = queue.then(async () => {
+    if (failed) return;
+    let invokingRuntime = false;
     try {
       const started = performance.now();
       let initMs;
@@ -28,12 +31,13 @@ self.addEventListener('message', ({ data: { requestId, ...request } }) => {
         });
         initMs = performance.now() - started;
         const mounted = recordingFiles = mountRecording(luna, request);
-        request = { op: 'open', id: mounted.name.slice(0, -4), path: mounted.path, annotations: mounted.annotations };
+        request = { op: 'open', id: mounted.name.slice(0, -4), path: mounted.path, annotations: mounted.annotations, variables: request.variables };
       }
       if (!luna) throw new Error('Open a recording first.');
       if (request.op === 'run')
         await recordingFiles.prepareModels(request.script,
-          () => self.postMessage({ log: 'Loading the bundled s2a model files…' }));
+          () => self.postMessage({ log: 'Loading bundled model files…' }));
+      invokingRuntime = true;
       const response = JSON.parse(luna.ccall('luna_session_request', 'string', ['string'], [JSON.stringify(request)]));
       const transfers = [];
       if (request.op === 'signal' && response.value) {
@@ -49,7 +53,8 @@ self.addEventListener('message', ({ data: { requestId, ...request } }) => {
       const heap = request.op === 'open' || request.op === 'run' ? heapStats(memory) : undefined;
       self.postMessage({ requestId, ...response, ms, initMs, memory, heap }, transfers);
     } catch (error) {
-      self.postMessage({ requestId, error: error.message || String(error) });
+      failed = invokingRuntime;
+      self.postMessage({ requestId, error: error.message || String(error), fatal: failed });
     }
   });
 });

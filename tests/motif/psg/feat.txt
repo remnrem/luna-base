@@ -1,0 +1,13 @@
+SIGNALS keep=EEG,EMG,THOR_RES,ABDO_RES,NEW_AIR,H.R.,SaO2
+HILBERT sig=EEG f=0.5,4 tag=DELTA
+HILBERT sig=EEG f=4,8 tag=THETA
+HILBERT sig=EEG f=8,12 tag=ALPHA
+HILBERT sig=EEG f=11,15 tag=SIGMA
+HILBERT sig=EEG f=15,30 tag=BETA
+HILBERT sig=EMG f=10,50 tag=HF
+HILBERT sig=THOR_RES,ABDO_RES,NEW_AIR f=0.1,0.8 tw=0.1 tag=RESP
+SIGNALS drop=EEG,EMG,THOR_RES,ABDO_RES,NEW_AIR
+MOVING-AVERAGE sig=* hw=1 tri
+RESAMPLE sig=* sr=1 method=linear
+RENAME sig=SaO2,H.R.,EEG_DELTA_ht_mag,EEG_THETA_ht_mag,EEG_ALPHA_ht_mag,EEG_SIGMA_ht_mag,EEG_BETA_ht_mag,EMG_HF_ht_mag,THOR_RES_RESP_ht_mag,ABDO_RES_RESP_ht_mag,NEW_AIR_RESP_ht_mag new=SPO2,HR,DELTA,THETA,ALPHA,SIGMA,BETA,EMG,THOR,ABDO,AIRF
+WRITE edf-dir=feat/ edf-tag=f1hz sample-list=feat.lst with-annots

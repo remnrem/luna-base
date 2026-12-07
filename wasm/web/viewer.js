@@ -1,14 +1,21 @@
 import { RecordingSession } from './session-client.js';
 import { resultDatabase } from './sql.js';
 import { annotationSuffix, edfSuffix } from './inputs.js';
-import { channelColor, clock, drawOverview, drawSpectrum, drawTraces, overviewFraction, setPlotTheme } from './plot.js';
+import { setupMoonbeam } from './moonbeam.js';
+import { bundledModels } from './models.js';
+import { channelColor, clock, drawHypnodensity, drawOverview, drawSpectrum, drawSpectrogram, drawTraces, makeSpectrogram,
+  isPosterior, overviewFraction, posteriorChannels, setPlotTheme } from './plot.js';
 
 const $ = id => document.getElementById(id);
 const commandStatus = $('command-status');
 const log = $('log');
 const traceCanvas = $('traces');
 const overview = $('overview');
-const sizes = [5, 10, 30, 60, 300];
+const densityPlot = $('density-plot');
+const spectrogramPlot = $('spectrogram-plot');
+let spectrogram;
+const exampleChannels = ['EEG', 'EEG_sec', 'EOG_L'];
+const sizes = [1, 5, 10, 30, 60, 300, 600];
 const pageSize = 100;
 let session, source, info, busy;
 let start = 0, length = 30, traces = [], navigation = 0, fetching = false, pending = false;
@@ -16,6 +23,7 @@ let requestVersion = 0;
 let selections = new Map(), visibleEvents = new Map(), cache = new Map();
 const history = [];
 let currentRun, currentTable, offset = 0, previewRows = [], spectrum = [];
+let density = [];
 let tableVersion = 0;
 
 function writeLog(message) {
@@ -48,10 +56,23 @@ function controls() {
   $('close').disabled = !source || !!busy;
   $('cancel').disabled = busy !== 'command';
   for (const input of $('open-form').elements) input.disabled = !!busy;
-  for (const id of ['run', 'summary', 'spectra', 'hypno', 'run-pops', 'staging-channel']) $(id).disabled = !loaded || !!busy;
+  for (const id of ['run', 'summary', 'spectra', 'hypno', 'run-pops', 'spectrogram', 'spectrogram-channel']) $(id).disabled = !loaded || !!busy;
+  const localModels = source?.models?.map(file => file.name) || [];
+  const models = localModels.includes('s2a.mod') ? localModels : [...localModels, ...bundledModels];
+  $('pops-coda').disabled = !loaded || !!busy || !models.includes('s2a.coda30.mod');
+  $('variables').disabled = !!busy;
+  $('pops-resolution').disabled = !loaded || !!busy;
+  for (const button of document.querySelectorAll('[data-visibility]'))
+    button.disabled = !loaded || !$(button.dataset.visibility).querySelector('input');
   const selected = selectedChannels();
   $('spectra').disabled ||= !selected.length;
-  $('run-pops').disabled ||= !$('staging-channel').value;
+  $('run-pops').disabled ||= !$('staging-channel').querySelector(':checked');
+  $('spectrogram').disabled ||= !$('spectrogram-channel').value;
+  for (const input of $('staging-channel').querySelectorAll('input')) input.disabled = !loaded || !!busy;
+  const hasModel = models.includes('s2a.mod');
+  $('model-status').textContent = hasModel
+    ? 's2a POPS model available' + (models.includes('s2a.coda30.mod') ? ' · CODA available' : '')
+    : 'Select s2a model files to run POPS.';
   for (const id of ['previous', 'next', 'position', 'epoch', 'window', 'zoom-in', 'zoom-out'])
     $(id).disabled = !loaded;
 }
@@ -74,10 +95,42 @@ function assignInput(input, files) {
 }
 
 async function openRecording(files, reset = false, openingStatus = 'Opening recording…') {
+  const variables = Object.create(null);
+  for (const line of $('variables').value.split('\n')) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const setting = /^\s*([\w.-]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!setting) {
+      status('Use one key=value pair per line in Special variables.');
+      $('special-variables').open = true;
+      setBusy(undefined);
+      if (openingStatus === 'Opening recording…' && !info) $('recording-info').textContent = 'Check Special variables before opening.';
+      return;
+    }
+    variables[setting[1]] = setting[2];
+  }
   session?.close();
   updateMemory(undefined, 'Initializing…');
   const next = session = new RecordingSession(writeLog, heap => {
     if (session === next) updateMemory(heap);
+  }, message => {
+    if (session !== next || busy === 'open') return;
+    session = info = undefined;
+    requestVersion++;
+    tableVersion++;
+    cache.clear();
+    traces = [];
+    density = [];
+    spectrogram = undefined;
+    for (const entry of history) entry.id = undefined;
+    updateRuns();
+    rebuildSidebar();
+    paint();
+    updateMemory();
+    setBusy(undefined);
+    $('recording-info').textContent = 'Luna stopped. Reset recording to reopen the source.';
+    $('trace-status').textContent = '';
+    status('Luna stopped. Reset recording to continue.');
+    writeLog(message);
   });
   source = files;
   info = undefined;
@@ -88,8 +141,12 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
   setBusy('open');
   cache.clear();
   traces = [];
+  density = [];
+  spectrogram = undefined;
+  $('hypnodensity').hidden = true;
+  $('spectrogram-panel').hidden = true;
   start = 0; length = 30;
-  $('window').value = length;
+  syncWindow();
   $('recording-info').textContent = openingStatus;
   $('example-credit').hidden = !files.example;
   if (!reset) {
@@ -100,7 +157,7 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
   drawOverview(overview, undefined);
   drawTraces(traceCanvas, [], [], [], 0, 0);
   try {
-    const response = await next.request('open', files);
+    const response = await next.request('open', { ...files, variables });
     if (session !== next) return;
     performance.measure('luna-open', { start: performance.now() - response.ms, end: performance.now() });
     applyInfo(response.value);
@@ -122,6 +179,16 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
     }
   }
 }
+
+setupMoonbeam(async (recording, annotations) => {
+  assignInput($('edf-file'), [recording]);
+  assignInput($('annotations'), annotations);
+  await openRecording({ recording, annotations, models: [...$('models').files] });
+}, downloading => {
+  if (downloading && busy) return false;
+  if (downloading || busy === 'moonbeam') setBusy(downloading ? 'moonbeam' : undefined);
+  return true;
+});
 
 $('open-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -169,7 +236,7 @@ $('example').addEventListener('click', async () => {
   setBusy('example');
   $('recording-info').textContent = 'Loading the scored EEG example…';
   try {
-    const names = ['sleep-example.edf', 'sleep-example.annot'];
+    const names = ['learn-nsrr02.edf', 'learn-nsrr02-profusion.xml'];
     const [recording, annotation] = await Promise.all(names.map(async name => {
       const response = await fetch('./examples/' + name);
       if (!response.ok) throw new Error('The bundled example is unavailable.');
@@ -190,6 +257,8 @@ $('close').addEventListener('click', () => {
   updateMemory();
   requestVersion++; tableVersion++;
   traces = []; cache.clear();
+  density = [];
+  spectrogram = undefined;
   for (const entry of history) entry.id = undefined;
   updateRuns();
   rebuildSidebar();
@@ -205,7 +274,7 @@ $('close').addEventListener('click', () => {
 
 function applyInfo(value) {
   const old = info;
-  info = value;
+  info = { ...value, events: value.events.filter(([name]) => name !== 'SleepStage' && name !== 'SleepStages') };
   const staged = new Map();
   const categories = new Set();
   for (const event of info.events) {
@@ -228,20 +297,67 @@ function applyInfo(value) {
   let selected = 0;
   for (const [index, channel] of info.channels.entries()) {
     if (!selections.has(channel.label)) selections.set(channel.label, {
-      show: !old && selected++ < 3, gain: 1, color: channelColor(index)
+      show: posteriorChannels.includes(channel.label) ||
+        (!old && !isPosterior(channel.label) && (source.example ? exampleChannels.includes(channel.label) : selected++ < 3)),
+      gain: 1, color: channelColor(index, channel.label)
     });
   }
   for (const name of categories) if (!visibleEvents.has(name)) visibleEvents.set(name, !staged.has(name));
   rebuildSidebar(categories);
 }
 
+for (const button of document.querySelectorAll('[data-visibility]')) {
+  button.onclick = () => {
+    const list = button.dataset.visibility;
+    const show = button.dataset.show === 'true';
+    if (list === 'channel-list') {
+      for (const channel of info.channels) selections.get(channel.label).show = show;
+      schedule();
+    } else {
+      for (const [name] of info.events) visibleEvents.set(name, show);
+      paint();
+    }
+    for (const checkbox of $(list).querySelectorAll('input')) checkbox.checked = show;
+    controls();
+  };
+}
+
+function updateStagingSummary() {
+  const count = $('staging-channel').querySelectorAll(':checked').length;
+  $('staging-summary').textContent = 'Staging channels' + (count ? ' (' + count + ')' : '');
+}
+
 function rebuildSidebar(categories = new Set()) {
   $('channel-list').replaceChildren();
   $('annotation-list').replaceChildren();
-  const stagingChannel = $('staging-channel'), previousStagingChannel = stagingChannel.value;
+  const stagingChannel = $('staging-channel');
+  const previous = new Set([...stagingChannel.querySelectorAll(':checked')].map(input => input.value));
+  const sameRecording = stagingChannel.dataset.recording === info?.id;
+  stagingChannel.dataset.recording = info?.id ?? '';
   stagingChannel.replaceChildren();
+  const spectralChannel = $('spectrogram-channel');
+  const oldSpectral = spectralChannel.value;
+  spectralChannel.replaceChildren();
+  const channels = (info?.channels || []).filter(channel => !isPosterior(channel.label)).map(channel => channel.label);
+  const preferred = channels.find(label => /^EEG$/i.test(label)) ??
+    channels.find(label => /^EEG(?:\b|_)/i.test(label)) ??
+    channels.find(label => /^C[34](?:$|[-_])/i.test(label)) ?? channels[0];
+  for (const name of channels) {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = name;
+    input.checked = sameRecording ? previous.has(name) : name === preferred;
+    input.onchange = () => { updateStagingSummary(); controls(); };
+    const label = document.createElement('label');
+    const text = document.createElement('span');
+    text.textContent = name;
+    label.append(input, text);
+    stagingChannel.append(label);
+    spectralChannel.add(new Option(name, name));
+  }
+  spectralChannel.value = channels.includes(oldSpectral) && sameRecording ? oldSpectral : preferred ?? '';
+  updateStagingSummary();
   for (const channel of info?.channels || []) {
-    stagingChannel.add(new Option(channel.label, channel.label));
     const state = selections.get(channel.label);
     const item = document.createElement('div');
     item.className = 'channel';
@@ -262,21 +378,20 @@ function rebuildSidebar(categories = new Set()) {
     gain.addEventListener('change', () => { state.gain = +gain.value; paint(); });
     const small = document.createElement('small');
     small.textContent = channel.rate + ' Hz' + (channel.unit ? ' · ' + channel.unit : '');
-    item.append(label, gain, small);
+    item.append(label);
+    if (!isPosterior(channel.label)) item.append(gain);
+    item.append(small);
     $('channel-list').append(item);
   }
-  const channels = [...stagingChannel.options].map(option => option.value);
-  const preferred = channels.includes(previousStagingChannel) ? previousStagingChannel
-    : channels.find(label => /^EEG(?:\b|_)/i.test(label)) ??
-      channels.find(label => /^C[34](?:$|[-_])/i.test(label)) ?? channels[0];
-  if (preferred) stagingChannel.value = preferred;
   for (const name of [...categories].sort()) {
     const label = document.createElement('label');
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.checked = visibleEvents.get(name);
     input.addEventListener('change', () => { visibleEvents.set(name, input.checked); paint(); });
-    label.append(input, ' ', name);
+    const text = document.createElement('span');
+    text.textContent = name;
+    label.append(input, text);
     $('annotation-list').append(label);
   }
 }
@@ -302,15 +417,17 @@ function navigate(time) {
   $('epoch-total').textContent = 'of ' + (info.epochs.at(-1)?.[0] ?? epochs) +
     (info.epochs.length ? (info.epochs[index]?.[3] ? ' · masked' : '') : ' · 30 s grid');
   const date = info.startTime.split(/[.:]/).map(Number);
+  const precision = end() - start <= 5 ? 2 : 0;
+  const timeLabel = time => clock(time, false, precision);
   let absolute = '';
   if (date.length >= 3 && date.every(Number.isFinite)) {
     const midnight = date[0] * 3600 + date[1] * 60 + date[2];
-    absolute = ' · Clock ' + clock((midnight + start) % 86400) + '–' + clock((midnight + end()) % 86400);
+    absolute = ' · Clock ' + timeLabel((midnight + start) % 86400) + '–' + timeLabel((midnight + end()) % 86400);
   }
-  $('selection-summary').textContent = 'Elapsed ' + clock(start) + '–' + clock(end()) + absolute;
+  $('selection-summary').textContent = 'Elapsed ' + timeLabel(start) + '–' + timeLabel(end()) + absolute;
   // The current axes can move while the prior request is still queued.
   traces = [];
-  drawOverview(overview, info, start, end());
+  paintOverview();
   schedule();
 }
 
@@ -331,30 +448,138 @@ $('epoch').onchange = () => {
 };
 $('position').oninput = () => navigate(+$('position').value);
 $('window').onchange = () => { length = +$('window').value; navigate(start); };
-function zoom(step) {
-  const old = length;
-  length = sizes[Math.max(0, Math.min(sizes.length - 1, sizes.indexOf(length) + step))];
-  $('window').value = length;
-  navigate(start + (old - length) / 2);
+function syncWindow() {
+  const picker = $('window');
+  const custom = $('custom-window');
+  custom.value = length;
+  custom.textContent = Number(length.toFixed(2)) + ' s';
+  custom.hidden = sizes.includes(length);
+  picker.value = length;
 }
+
+function zoomTo(seconds, from = .5, to = from) {
+  if (!info?.duration) return;
+  const anchor = start + (end() - start) * from;
+  length = Math.max(sizes[0], Math.min(sizes.at(-1), Math.round(seconds * 1000) / 1000));
+  syncWindow();
+  navigate(anchor - Math.min(length, info.duration) * to);
+}
+
+function zoom(step) {
+  const target = step < 0 ? sizes.findLast(size => size < length) : sizes.find(size => size > length);
+  if (target !== undefined) zoomTo(target);
+}
+
 $('zoom-in').onclick = () => zoom(-1);
 $('zoom-out').onclick = () => zoom(1);
-overview.onclick = event => { if (info) navigate(overviewFraction(overview, event) * info.duration - length / 2); };
+for (const canvas of [overview, densityPlot, spectrogramPlot])
+  canvas.onclick = event => { if (info) navigate(overviewFraction(canvas, event) * info.duration - length / 2); };
+
 document.addEventListener('keydown', event => {
-  if (!info || event.altKey || event.ctrlKey || event.metaKey ||
-      event.target.matches?.('input, textarea, select, [contenteditable]')) return;
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  if (!info || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+      event.target.closest?.('input, textarea, select, button, summary, a, [contenteditable], #result-preview')) return;
+  const directions = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
+  const direction = directions[event.key];
+  if (direction === undefined) return;
   event.preventDefault();
-  goEpoch(event.key === 'ArrowLeft' ? -1 : 1);
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') zoom(direction);
+  else if (event.shiftKey) goEpoch(direction);
+  else navigate(start + direction * (end() - start) / 2);
 });
+
+let gestureScale;
+traceCanvas.addEventListener('wheel', event => {
+  if (!info || !event.cancelable || event.metaKey || event.altKey) return;
+  if (gestureScale !== undefined && event.ctrlKey) {
+    event.preventDefault();
+    return;
+  }
+  const bounds = traceCanvas.getBoundingClientRect();
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.width : 1;
+  const x = event.deltaX * scale, y = event.deltaY * scale;
+  if (event.shiftKey || (!event.ctrlKey && Math.abs(x) > Math.abs(y))) {
+    event.preventDefault();
+    navigate(start + (x || y) * (end() - start) / bounds.width);
+  } else if (event.ctrlKey || document.activeElement === traceCanvas) {
+    event.preventDefault();
+    const fraction = traceFraction(bounds, event.clientX);
+    zoomTo(length * Math.exp(Math.max(-.65, Math.min(.65, y * .003))), fraction);
+  }
+}, { passive: false });
+
+function traceFraction(bounds, x) {
+  return Math.max(0, Math.min(1, (x - bounds.left - 12) / Math.max(1, bounds.width - 19)));
+}
+
+const touches = new Map();
+// Safari can deliver desktop trackpad pinches as GestureEvents.
+traceCanvas.addEventListener('gesturestart', event => {
+  if (!info || touches.size) return;
+  event.preventDefault();
+  gestureScale = 1;
+}, { passive: false });
+
+traceCanvas.addEventListener('gesturechange', event => {
+  if (gestureScale === undefined || !info || !(event.scale > 0)) return;
+  event.preventDefault();
+  const fraction = Number.isFinite(event.clientX)
+    ? traceFraction(traceCanvas.getBoundingClientRect(), event.clientX) : .5;
+  zoomTo(length * gestureScale / event.scale, fraction);
+  gestureScale = event.scale;
+}, { passive: false });
+
+document.addEventListener('gestureend', () => { gestureScale = undefined; });
+
+traceCanvas.addEventListener('pointerdown', event => {
+  if (!info) return;
+  if (event.pointerType !== 'touch') {
+    traceCanvas.focus({ preventScroll: true });
+    return;
+  }
+  if (touches.size >= 2) return;
+  touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  traceCanvas.setPointerCapture(event.pointerId);
+});
+
+traceCanvas.addEventListener('pointermove', event => {
+  if (!info || !touches.has(event.pointerId)) return;
+  const previous = touches.get(event.pointerId);
+  const current = { x: event.clientX, y: event.clientY };
+  const other = [...touches.entries()].find(([id]) => id !== event.pointerId)?.[1];
+  const bounds = traceCanvas.getBoundingClientRect();
+  if (other) {
+    const before = Math.hypot(previous.x - other.x, previous.y - other.y);
+    const after = Math.hypot(current.x - other.x, current.y - other.y);
+    touches.set(event.pointerId, current);
+    if (before < 8 || after < 8) return;
+    zoomTo(length * before / after, traceFraction(bounds, (previous.x + other.x) / 2),
+      traceFraction(bounds, (current.x + other.x) / 2));
+  } else {
+    const dx = previous.x - current.x;
+    if (!previous.panning && (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(previous.y - current.y))) return;
+    touches.set(event.pointerId, { ...current, panning: true });
+    navigate(start + dx * (end() - start) / Math.max(1, bounds.width - 19));
+  }
+});
+
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  traceCanvas.addEventListener(type, event => touches.delete(event.pointerId));
+
+function paintOverview() {
+  drawOverview(overview, info, start, end());
+  $('spectrogram-panel').hidden = !spectrogram;
+  if (spectrogram) drawSpectrogram(spectrogramPlot, spectrogram, info.duration, start, end());
+  $('hypnodensity').hidden = !density.length;
+  if (density.length) drawHypnodensity(densityPlot, density, info.duration, start, end());
+}
 
 function paint() {
   const events = (info?.events || []).filter(event =>
     visibleEvents.get(event[0]) && event[1] < end() && (event[2] > start ||
      (event[1] === event[2] && event[2] >= start)));
-  drawOverview(overview, info, start, end());
-  drawTraces(traceCanvas, traces, selectedChannels(), events, start, end(), info?.epochs);
-  document.querySelector('.viewer-grid aside').style.maxHeight = 'min(34rem, ' + traceCanvas.style.height + ')';
+  paintOverview();
+  drawTraces(traceCanvas, traces, selectedChannels(), events, start, end(), info?.epochs,
+    $('annotation-display').value);
   $('events-title').textContent = 'Annotations in view' + (info ? ' (' + events.length + ')' : '');
   $('events').replaceChildren(...events.slice(0, 250).map(([name, a, b, id, channel, meta]) => {
     const item = document.createElement('li');
@@ -363,6 +588,8 @@ function paint() {
     return item;
   }));
 }
+
+$('annotation-display').addEventListener('change', paint);
 
 function schedule() {
   navigation++;
@@ -393,7 +620,11 @@ async function fetchSignals() {
           if (cache.size > 6) cache.delete(cache.keys().next().value);
           performance.measure('luna-signal', { start: t0, end: performance.now() });
         } catch (error) {
-          if (session === active) $('trace-status').textContent = error.message;
+          if (session === active && request === navigation) {
+            traces = [];
+            paint();
+            $('trace-status').textContent = error.message;
+          }
           continue;
         }
       }
@@ -414,7 +645,7 @@ const resize = new ResizeObserver(entries => {
   const width = entries[0]?.contentRect.width;
   if (!width || !info || fetching) return;
   paint();
-  if (currentTable && spectrum.length) drawSpectrum($('spectrum'), currentTable.columns, spectrum);
+  if (currentTable && spectrum.length) drawSpectrum($('spectrum'), currentTable.columns, spectrum, selections, psdInDecibels(currentRun.script));
 });
 resize.observe(traceCanvas.parentElement);
 
@@ -460,6 +691,63 @@ async function tableRows(active, run, table, from, limit) {
   return (await active.request('table', { id: run.id, command, strata, offset: from, limit })).value;
 }
 
+function psdInDecibels(script) {
+  const command = script.split(/[&\n]/).findLast(text => /^\s*PSD(?:\s|$)/i.test(text));
+  return /(?:^|\s)dB(?:\s|[=]|$)/i.test(command ?? '');
+}
+
+async function updateSpectrogram(active, run) {
+  if (run.label !== 'Spectrogram') return;
+  const table = run.tables.find(({ command, columns }) => command === 'PSD' &&
+    ['E', 'F', 'PSD'].every(col => columns.includes(col)));
+  if (!table) throw new Error('No spectrogram data for that channel.');
+  const indices = ['E', 'F', 'PSD'].map(name => table.columns.indexOf(name));
+  const epochs = new Map(info.epochs.map(([epoch, start, stop]) => [Number(epoch), [start, stop]]));
+  const points = [];
+  for (let from = 0; from < table.rowCount; from += 4096) {
+    const rows = await tableRows(active, run, table, from, 4096);
+    if (active !== session) return;
+    for (const row of rows) {
+      const [epoch, frequency, db] = indices.map(index => row[index]);
+      const interval = epochs.get(Number(epoch));
+      if (interval && Number.isFinite(frequency) && Number.isFinite(db)) points.push([...interval, frequency, db]);
+    }
+  }
+  if (!points.length) throw new Error('No spectrogram data for that channel.');
+  spectrogram = makeSpectrogram(points, info.duration);
+  $('spectrogram-label').textContent = 'Spectrogram · ' + $('spectrogram-channel').value;
+}
+
+async function updateDensity(active, run) {
+  const staging = run.script.split(/[&\n]/).findLast(command => /^\s*(RUN-POPS|POPS)\b/i.test(command));
+  if (!staging) return;
+  const resolution = /\bresolution=["']?5(?:["'\s]|$)/i.test(staging) ? 5 : 30;
+  const table = run.tables.find(({ command, strata, columns }) =>
+    /^(RUN_POPS|POPS)$/.test(command) && strata === 'E' &&
+    posteriorChannels.every(label => columns.includes(label)));
+  density = [];
+  if (!table) return;
+  const epochColumn = table.columns.indexOf('E');
+  const ppColumns = posteriorChannels.map(label => table.columns.indexOf(label));
+  const { epochs, duration } = info;
+  const series = [];
+  for (let offset = 0; offset < table.rowCount; offset += 4096) {
+    const rows = await tableRows(active, run, table, offset, 4096);
+    if (session !== active) return;
+    for (const row of rows) {
+      const index = Number(row[epochColumn]) - 1;
+      const probabilities = ppColumns.map(column => row[column]);
+      if (index < 0 || !Number.isInteger(index) || !probabilities.every(Number.isFinite)) continue;
+      const epoch = resolution === 30 ? epochs[index] : undefined;
+      const start = epoch?.[1] ?? index * resolution;
+      const stop = Math.min(epoch?.[2] ?? start + resolution, duration);
+      if (stop > start) series.push({ start, stop, probabilities });
+    }
+  }
+  density = series.sort((a, b) => a.start - b.start);
+  $('density-label').textContent = 'Hypnodensity · ' + resolution + ' s';
+}
+
 async function getPage(plot = false) {
   const version = ++tableVersion;
   const active = session, run = currentRun, table = currentTable;
@@ -477,11 +765,16 @@ async function getPage(plot = false) {
     if (tableVersion !== version) return;
     previewRows = rows;
     showRows();
-    if (plot && table.command === 'PSD' && table.columns.includes('F')) {
-      const points = await tableRows(active, run, table, 0, 4096);
+    if (plot && table.command === 'PSD' && table.columns.includes('F') && !table.columns.includes('E')) {
+      const points = [];
+      for (let from = 0; from < table.rowCount; from += 4096) {
+        const rows = await tableRows(active, run, table, from, 4096);
+        if (tableVersion !== version) return;
+        points.push(...rows);
+      }
       if (tableVersion === version) {
         spectrum = points;
-        drawSpectrum($('spectrum'), table.columns, points);
+        drawSpectrum($('spectrum'), table.columns, points, selections, psdInDecibels(run.script));
       }
     }
   } catch (error) {
@@ -489,9 +782,17 @@ async function getPage(plot = false) {
   }
 }
 
+function previewValue(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || Number.isInteger(value)) return value ?? 'NA';
+  const rounded = Number(value.toFixed(3));
+  return rounded || value.toExponential(3);
+}
+
 function filteredRows() {
   const text = $('row-filter').value.toLowerCase();
-  return previewRows.filter(row => !text || row.some(cell => String(cell ?? '').toLowerCase().includes(text)));
+  return previewRows.filter(row => !text || row.some(cell =>
+    String(previewValue(cell)).toLowerCase().includes(text) ||
+    String(cell ?? '').toLowerCase().includes(text)));
 }
 
 function showRows() {
@@ -505,7 +806,12 @@ function showRows() {
   const body = table.createTBody();
   for (const cells of filteredRows()) {
     const row = body.insertRow();
-    for (const cell of cells) row.insertCell().textContent = cell ?? 'NA';
+    for (const value of cells) {
+      const cell = row.insertCell();
+      const display = previewValue(value);
+      cell.textContent = display;
+      if (typeof value === 'number' && display !== value) cell.title = String(value);
+    }
   }
   $('result-preview').replaceChildren(table);
   $('page-count').textContent = currentTable.rowCount
@@ -561,10 +867,9 @@ async function execute(script, scoped = false, label) {
   history.push(entry);
   $('history').add(new Option(entry.label, history.length - 1));
   $('history').value = history.length - 1;
-  $('recall').disabled = false;
   setBusy('command');
   status('Running ' + entry.label + '…');
-  writeLog('> ' + script);
+  writeLog('\n────────────────────────────────────────\n\n> ' + script);
   const t0 = performance.now();
   try {
     const response = await active.request('run', { script, scoped });
@@ -582,6 +887,9 @@ async function execute(script, scoped = false, label) {
       const saved = history.filter(item => item.id !== undefined);
       if (saved.length > 10) saved[0].id = undefined;
       updateRuns();
+      await updateDensity(active, entry);
+      if (session === active) await updateSpectrogram(active, entry);
+      if (session !== active) return;
       status('Finished in ' + (response.ms / 1000).toFixed(2) + ' s');
     }
   } catch (error) {
@@ -606,7 +914,6 @@ $('history').onchange = () => {
   const entry = history[+$('history').value];
   if (entry) $('script').value = entry.script;
 };
-$('recall').onclick = $('history').onchange;
 $('copy-command').onclick = () => {
   void navigator.clipboard.writeText($('script').value).catch(error => status(error.message));
 };
@@ -618,15 +925,40 @@ $('spectra').onclick = () => {
   const commands = ['MASK clear'];
   if (scope === 'window') commands.push('MASK sec=' + start.toFixed(3) + '-' + end().toFixed(3));
   else if (scope.startsWith('stage:')) commands.push('MASK ifnot="' + scope.slice(6).replaceAll('"', '') + '"');
-  commands.push('PSD spectrum ' + signals(selectedChannels().map(channel => channel.label)));
+  commands.push('PSD spectrum dB ' + signals(selectedChannels().map(channel => channel.label)));
   void execute(commands.join('\n'), true, 'Spectra');
 };
+$('spectrogram').onclick = () => {
+  const label = $('spectrogram-channel').value;
+  const channel = info.channels.find(channel => channel.label === label);
+  const maxFrequency = Math.min(30, channel.rate / 2);
+  const epochLength = info.epochs.reduce((shortest, [, start, stop]) => Math.min(shortest, stop - start), 30);
+  const segment = channel.rate < 4 || epochLength < 8
+    ? ' segment-sec=' + epochLength + ' segment-inc=' + epochLength : '';
+  const script = (info.epochs.length ? '' : 'EPOCH dur=30\n') + 'PSD epoch-spectrum dB min-sr=0 min=0 max=' +
+    maxFrequency + segment + ' ' + signals([label]);
+  void execute(script, false, 'Spectrogram');
+};
 $('hypno').onclick = () => void execute('HYPNO epoch', false, 'HYPNO');
-$('run-pops').onclick = () => void execute(
-  'RUN-POPS ' + signals([$('staging-channel').value]) + ' lib=s2a path=/models', false, 'RUN-POPS');
+$('run-pops').onclick = () => {
+  const resolution = +$('pops-resolution').value;
+  const emit = resolution === 5;
+  const coda = $('pops-coda').checked && !$('pops-coda').disabled;
+  const commands = ['MASK clear'];
+  if (emit) {
+    const output = [...posteriorChannels, 'PP_INVALID'];
+    const existing = info.channels.map(channel => channel.label).filter(label => output.includes(label));
+    if (existing.length) commands.push('SIGNALS drop=' + existing.join(','));
+  }
+  const recordDuration = info.recordDuration;
+  if (resolution === 5 && Math.abs(recordDuration / 5 - Math.round(recordDuration / 5)) > 1e-6)
+    commands.push('RECORD-SIZE dur=5 continue', 'EPOCH align');
+  commands.push('RUN-POPS ' + signals([...$('staging-channel').querySelectorAll(':checked')].map(input => input.value)) + ' lib=s2a path=/models resolution=' +
+    resolution + (coda ? ' coda' : '') + (emit ? ' emit-pp' : ''));
+  void execute(commands.join('\n'), false, 'RUN-POPS');
+};
 
 const themeControl = $('dark-theme');
-const systemTheme = matchMedia('(prefers-color-scheme: dark)');
 let themePreference;
 try { themePreference = localStorage.getItem('luna-theme'); } catch {}
 
@@ -636,23 +968,21 @@ function applyTheme(theme) {
   setPlotTheme(theme);
   if (info) {
     for (const [index, channel] of info.channels.entries())
-      selections.get(channel.label).color = channelColor(index);
+      selections.get(channel.label).color = channelColor(index, channel.label);
     rebuildSidebar(new Set(info.events.map(event => event[0])));
   }
   paint();
-  if (currentTable && spectrum.length) drawSpectrum($('spectrum'), currentTable.columns, spectrum);
+  if (currentTable && spectrum.length) drawSpectrum($('spectrum'), currentTable.columns, spectrum, selections, psdInDecibels(currentRun.script));
 }
 
-const syncTheme = () => applyTheme(themePreference === 'light' || themePreference === 'dark'
-  ? themePreference : systemTheme.matches ? 'dark' : 'light');
 themeControl.onchange = () => {
   themePreference = themeControl.checked ? 'dark' : 'light';
   try { localStorage.setItem('luna-theme', themePreference); } catch {}
   applyTheme(themePreference);
 };
-systemTheme.addEventListener('change', syncTheme);
-syncTheme();
+applyTheme(themePreference === 'dark' ? 'dark' : 'light');
 updateMemory();
+controls();
 
 fetch('./version.txt').then(response => response.ok && response.text()).then(text => {
   if (text) {

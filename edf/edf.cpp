@@ -220,6 +220,21 @@ double edf_t::get_double( byte_t ** p , int sz )
   return t;
 }
 
+bool edf_t::parse_physical_minmax( const std::string & s , double * d )
+{
+  // as get_double(), but does not halt: returns F for empty, non-numeric
+  // or non-finite values (e.g. nan, -nan, inf); nb. some C++ libraries
+  // (libc++) parse 'nan' from a stream, others (libstdc++) do not, so we
+  // explicitly check finiteness to give the same behavior on all platforms
+  *d = 0;
+  if ( s == "" ) return false;
+  double t = 0;
+  if ( ! Helper::from_string<double>( t , s , std::dec ) ) return false;
+  if ( ! std::isfinite( t ) ) return false;
+  *d = t;
+  return true;
+}
+
 std::string edf_t::get_string( byte_t ** p , int sz )
 {
   // only US-ASCII printable characters allowed: 32 .. 126
@@ -1178,11 +1193,23 @@ std::set<int> edf_header_t::read( FILE * file , edfz_t * edfz , edfz2_t * edfz2,
 	edf_t::skip( &p , 8 );
     }
 
+  // physical min/max: read as text, as non-numeric or non-finite
+  // (nan, inf, etc) values are not fatal here, but are repaired below
+  // (along with zero-range signals), after all header fields are read
+
+  std::vector<std::string> physical_min_str, physical_max_str;
+  std::vector<bool> physical_min_ok, physical_max_ok;
+
   // physical min
   for (int s=0;s<ns_all;s++)
     {
-      if ( channels.find(s) != channels.end() ) 
-	physical_min.push_back( edf_t::get_double( &p , 8 ) );
+      if ( channels.find(s) != channels.end() )
+	{
+	  double x = 0;
+	  physical_min_str.push_back( Helper::trim( edf_t::get_string( &p , 8 ) ) );
+	  physical_min_ok.push_back( edf_t::parse_physical_minmax( physical_min_str.back() , &x ) );
+	  physical_min.push_back( x );
+	}
       else
 	edf_t::skip( &p , 8 );
     }
@@ -1190,8 +1217,13 @@ std::set<int> edf_header_t::read( FILE * file , edfz_t * edfz , edfz2_t * edfz2,
   // physical max
   for (int s=0;s<ns_all;s++)
     {
-      if ( channels.find(s) != channels.end() )       
-	physical_max.push_back( edf_t::get_double( &p , 8 ) );
+      if ( channels.find(s) != channels.end() )
+	{
+	  double x = 0;
+	  physical_max_str.push_back( Helper::trim( edf_t::get_string( &p , 8 ) ) );
+	  physical_max_ok.push_back( edf_t::parse_physical_minmax( physical_max_str.back() , &x ) );
+	  physical_max.push_back( x );
+	}
       else
 	edf_t::skip( &p , 8 );
     }
@@ -1339,6 +1371,51 @@ std::set<int> edf_header_t::read( FILE * file , edfz_t * edfz , edfz2_t * edfz2,
   //
   // derived values: note, here 'ns' not 'ns_all'
   //
+
+  //
+  // repair invalid physical / digital ranges: i.e. physical min == max
+  // (e.g. a small range that the exporting software rounded to '-0' / '0'),
+  // or non-numeric / non-finite physical min/max fields, or digital min == max;
+  // otherwise, bitvalue/offset are undefined and all samples become NaN (which
+  // can then be propagated into the headers of any derived/written EDFs)
+  //
+  // the true physical scale is not recoverable, so set an arbitrary -1 / +1
+  // physical range (keeping the stored digital values, i.e. the signal shape)
+  //
+  // nb. reversed ranges (min > max, i.e. inverted polarity) are valid and left as is
+  //
+
+  for (int s=0;s<ns;s++)
+    {
+
+      const bool bad_phys = ! physical_min_ok[s] || ! physical_max_ok[s]
+	|| physical_min[s] == physical_max[s];
+
+      const bool bad_dig = digital_min[s] == digital_max[s];
+
+      if ( ! ( bad_phys || bad_dig ) ) continue;
+
+      if ( ! annotation_channel[s] )
+	logger << "  *** warning: signal " << label[s] << " has an invalid "
+	       << ( bad_phys ? "physical" : "" )
+	       << ( bad_phys && bad_dig ? "/" : "" )
+	       << ( bad_dig ? "digital" : "" ) << " range in the EDF header"
+	       << " (physical min/max = [" << physical_min_str[s] << "]/[" << physical_max_str[s] << "]"
+	       << ", digital min/max = " << digital_min[s] << "/" << digital_max[s] << ")\n"
+	       << "      setting to an arbitrary scale: "
+	       << "physical min/max = -1/+1"
+	       << ( bad_dig ? ", digital min/max = -32768/32767" : "" )
+	       << " (physical units are not meaningful)\n";
+
+      physical_min[s] = -1;
+      physical_max[s] = 1;
+
+      if ( bad_dig )
+	{
+	  digital_min[s] = -32768;
+	  digital_max[s] = 32767;
+	}
+    }
 
   orig_physical_min = physical_min;
   orig_physical_max = physical_max;

@@ -29,6 +29,7 @@
 #include "pops/posteriors.h"
 #include "timeline/actig.h"
 #include "dynamics/sigdyn.h"
+#include "dynamics/motif.h"
 #include "stats/dpp.h"
 #include <memory>
 #include <cstdint>
@@ -1073,6 +1074,7 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "ASYMM" ) )        { fnd = true; proc_asymm( edf , param(c) ); }
       if ( (!fnd) && is( c, "TLOCK" ) )        { fnd = true; proc_tlock( edf , param(c) ); }
       if ( (!fnd) && is( c, "SIGDYN" ) )       { fnd = true; proc_sigdyn( edf , param(c) ); }
+      if ( (!fnd) && is( c, "MOTIF" ) )        { fnd = true; proc_motif( edf , param(c) ); }
       if ( (!fnd) && is( c, "DPP" ) )          { fnd = true; proc_dpp( edf , param(c) ); }
       if ( (!fnd) && is( c, "WAVEFORMS" ) )    { fnd = true; proc_waveform( edf , param(c) ); }
       if ( (!fnd) && is( c, "TCLST" ) )        { fnd = true; proc_tclst( edf , param(c) ); }
@@ -2907,6 +2909,13 @@ void proc_sigdyn( edf_t & edf , param_t & param )
   dsptools::sigdyn( edf , param );
 }
 
+// MOTIF : discovery / application of statistically enriched recurrent
+//   multivariate motifs in already-derived feature channels
+void proc_motif( edf_t & edf , param_t & param )
+{
+  dsptools::motif_discovery( edf , param );
+}
+
 // DPP : generic multiscale feature-extraction over trailing, causal,
 //   fixed-length windows, for any signal(s) (stage 2 of the DPP plan --
 //   feature/matrix engine only, no train=/model= modes yet)
@@ -3418,7 +3427,7 @@ void proc_write( edf_t & edf , param_t & param )
   
   // edfz is either a legacy boolean flag or an explicit EDFZ output root.
   const std::string edfz_arg = param.has("edfz") && !param.empty("edfz")
-    ? param.value("edfz") : "";
+    ? Helper::expand( param.value("edfz") ) : "";
   const std::set<std::string> boolean_values = { "", "0", "1", "T", "F", "TRUE", "FALSE", "Y", "N", "YES", "NO" };
   const bool named_edfz = param.has("edfz") && !param.empty("edfz")
     && boolean_values.find(Helper::toupper(edfz_arg)) == boolean_values.end();
@@ -3449,7 +3458,8 @@ void proc_write( edf_t & edf , param_t & param )
   // make edf-tag optional
   if ( explicit_name )
     {
-      filename = named_edfz ? edfz_arg : param.requires("edf");
+      // nb. expand a leading ~ (home folder) in all output paths
+      filename = named_edfz ? edfz_arg : Helper::expand( param.requires("edf") );
       if ( edfz )
         {
           if ( Helper::file_extension(filename,"edfz") ) filename.resize(filename.size()-5);
@@ -3475,7 +3485,7 @@ void proc_write( edf_t & edf , param_t & param )
   if ( param.has( "edf-dir" ) )
     {
       
-      std::string outdir = param.value("edf-dir");
+      std::string outdir = Helper::expand( param.value("edf-dir") );
       if ( outdir.empty() ) Helper::halt("edf-dir must not be empty");
       
       if ( outdir[ outdir.size() - 1 ] != globals::folder_delimiter ) 
@@ -3512,7 +3522,7 @@ void proc_write( edf_t & edf , param_t & param )
       // create folder if it does not exist 
       // -p is (usually?) not needed for Windows
 
-      std::string syscmd = globals::mkdir_command + " " + param.value( "edf-dir" );
+      std::string syscmd = globals::mkdir_command + " " + outdir;
 
       int retval = system( syscmd.c_str() );
       
@@ -3524,7 +3534,7 @@ void proc_write( edf_t & edf , param_t & param )
 
   if ( param.has("sample-list") )
     {	  
-      std::string file = param.value("sample-list");
+      std::string file = Helper::expand( param.value("sample-list") );
       
       // also append annotation files
       bool append_annots = param.has( "with-annots" );

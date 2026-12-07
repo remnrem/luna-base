@@ -803,6 +803,7 @@ public:
   static uint64_t    get_filesize(FILE *file);
   static int         get_int( byte_t ** p , int sz );
   static double      get_double( byte_t ** p , int sz );
+  static bool        parse_physical_minmax( const std::string & s , double * d );
   static void        skip( byte_t ** p , int sz );
   static std::string get_string( byte_t ** p , int sz );
   static std::vector<char> get_bytes( byte_t ** p , int sz );

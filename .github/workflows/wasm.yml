@@ -49,13 +49,14 @@ jobs:
       - name: Compare native results and exercise browser features
         run: |
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/luna-browser/node_modules/playwright" \
-          REAL_EDF="$PWD/wasm/build/SC4001E0-PSG.edf" REAL_SIG=EEG_Fpz_Cz LARGE_SEEK=1 \
+          REAL_EDF="$PWD/dist/examples/learn-nsrr02.edf" REAL_SIG=EEG LARGE_SEEK=1 \
           VALIDATION_REPORT="$RUNNER_TEMP/luna-validation.json" \
           node wasm/tests/validate.mjs
       - name: Validate the persistent signal viewer
         run: |
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/luna-browser/node_modules/playwright" \
-          OVERNIGHT_EDF="$PWD/wasm/build/SC4001E0-PSG.edf" OVERNIGHT_SIG=EEG_Fpz_Cz \
+          VIEWER_BUNDLED_POPS=1 \
+          OVERNIGHT_EDF="$PWD/dist/examples/learn-nsrr02.edf" OVERNIGHT_SIG=EEG \
           SCREENSHOT_DIR="$RUNNER_TEMP/luna-screenshots" VIEWER_REPORT="$RUNNER_TEMP/luna-viewer.json" \
           node wasm/tests/viewer.mjs
       - name: Record distribution metadata

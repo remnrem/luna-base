@@ -41,7 +41,7 @@ self.addEventListener('message', async ({ data: { recording, annotations = [], m
     const mounted = mountRecording(luna, { recording, annotations, models });
     FS.symlink(mounted.path, mounted.name);
     await mounted.prepareModels(script, () => {
-      log('stdout', 'Loading the bundled s2a model files…');
+      log('stdout', 'Loading bundled model files…');
       flushLog();
     });
 

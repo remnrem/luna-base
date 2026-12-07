@@ -1,0 +1,21 @@
+SIGNALS keep=EEG,EEG_sec
+HILBERT sig=EEG,EEG_sec f=0.5,1.5 tw=0.4 tag=B01
+HILBERT sig=EEG,EEG_sec f=1.5,2.5 tw=0.4 tag=B02
+HILBERT sig=EEG,EEG_sec f=2.5,3.5 tw=0.4 tag=B03
+HILBERT sig=EEG,EEG_sec f=3.5,4.5 tw=0.4 tag=B04
+HILBERT sig=EEG,EEG_sec f=4.5,6 tw=0.4 tag=B05
+HILBERT sig=EEG,EEG_sec f=6,7.5 tw=0.4 tag=B06
+HILBERT sig=EEG,EEG_sec f=7.5,9 tw=0.4 tag=B07
+HILBERT sig=EEG,EEG_sec f=9,10.5 tw=0.4 tag=B08
+HILBERT sig=EEG,EEG_sec f=10.5,12 tw=0.4 tag=B09
+HILBERT sig=EEG,EEG_sec f=12,13.5 tw=0.4 tag=B10
+HILBERT sig=EEG,EEG_sec f=13.5,15 tw=0.4 tag=B11
+HILBERT sig=EEG,EEG_sec f=15,17 tw=0.4 tag=B12
+HILBERT sig=EEG,EEG_sec f=17,20 tw=0.4 tag=B13
+HILBERT sig=EEG,EEG_sec f=20,23 tw=0.4 tag=B14
+HILBERT sig=EEG,EEG_sec f=23,26 tw=0.4 tag=B15
+HILBERT sig=EEG,EEG_sec f=26,30 tw=0.4 tag=B16
+SIGNALS drop=EEG,EEG_sec
+MOVING-AVERAGE sig=* hw=1 tri
+RESAMPLE sig=* sr=1 method=linear
+MATRIX file=mat/^_eeg32.txt annot=W,SDO:WakeState,SpO2_artifact|SpO2_artifact,SignalArtifactEvent

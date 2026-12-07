@@ -1,9 +1,14 @@
 export class RecordingSession {
-  constructor(onLog, onHeap) {
+  constructor(onLog, onHeap, onFatal) {
     this.worker = new Worker(new URL('./session-worker.js', import.meta.url), { type: 'module' });
     this.pending = new Map();
     this.serial = 0;
+    const fail = message => {
+      this.close(message);
+      onFatal?.(message);
+    };
     this.worker.onmessage = ({ data }) => {
+      if (data.fatal) return fail(data.error);
       if (data.log) onLog(data.log);
       if (data.heap) onHeap?.(data.heap);
       const task = this.pending.get(data.requestId);
@@ -12,7 +17,7 @@ export class RecordingSession {
       if (data.error) task.reject(new Error(data.error));
       else task.resolve(data);
     };
-    this.worker.onerror = event => this.close(event.message || 'Luna worker stopped.');
+    this.worker.onerror = event => fail(event.message || 'Luna worker stopped.');
   }
 
   request(op, params = {}) {

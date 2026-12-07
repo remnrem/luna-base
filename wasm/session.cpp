@@ -69,12 +69,15 @@ struct luna_web_session_t {
          recording->fetch_full_annots(recording->annots(), true)) {
       const auto stage = globals::stage(name);
       const int lane = stage == WAKE ? 0 : stage == REM ? 1 : stage == NREM1 ? 2 :
-                       stage == NREM2 ? 3 : stage == NREM3 || stage == NREM4 ? 4 : -1;
+                       stage == NREM2 ? 3 : stage == NREM3 || stage == NREM4 ? 4 :
+                       stage == LIGHTS_ON ? 5 : stage == UNSCORED ||
+                       name == globals::sleep_stage_prefix + "?" ? 6 : -1;
       events.push_back({name, start, stop, id, channel, meta, lane});
     }
     return {{"id", recording->get_id()}, {"duration", recording->last_sec()},
             {"startDate", edf.header.startdate}, {"startTime", edf.header.starttime},
-            {"continuous", edf.header.continuous}, {"channels", channels}, {"segments", segments},
+            {"continuous", edf.header.continuous}, {"recordDuration", edf.header.record_duration},
+            {"channels", channels}, {"segments", segments},
             {"sampleDuration", timeline.total_duration_tp * globals::tp_duration},
             {"epochs", epochs}, {"events", events}};
   }
@@ -83,8 +86,8 @@ struct luna_web_session_t {
     auto &edf = recording->edf;
     const double start = request.at("start"), stop = request.at("stop");
     if (!std::isfinite(start) || !std::isfinite(stop) || start < 0 || stop <= start ||
-        stop > recording->last_sec() + 1e-6 || stop - start > 300.001)
-      throw std::runtime_error("Signal window must be within the recording and at most five minutes.");
+        stop > recording->last_sec() + 1e-6 || stop - start > 600.001)
+      throw std::runtime_error("Signal window must be within the recording and at most ten minutes.");
     const interval_t interval(std::llround(start * globals::tp_1sec),
                               std::llround(stop * globals::tp_1sec));
     const int pixels = std::clamp(request.value("pixels", 1000), 100, 2000);
@@ -103,8 +106,14 @@ struct luna_web_session_t {
       const slice_t slice(edf, slot, padded);
       const auto &samples = *slice.pdata();
       const auto &ticks = *slice.ptimepoints();
-      const size_t begin = std::lower_bound(ticks.begin(), ticks.end(), interval.start) - ticks.begin();
-      const size_t end = std::lower_bound(ticks.begin(), ticks.end(), interval.stop) - ticks.begin();
+      size_t begin = std::lower_bound(ticks.begin(), ticks.end(), interval.start) - ticks.begin();
+      size_t end = std::lower_bound(ticks.begin(), ticks.end(), interval.stop) - ticks.begin();
+      // A short viewport can fall between posterior samples. Include one
+      // neighbor on either side so the viewer can draw through its edges.
+      if (rate < 1 && name.get_ref<const std::string &>().rfind("PP_", 0) == 0) {
+        if (begin > 0) --begin;
+        if (end < ticks.size()) ++end;
+      }
       const bool envelope = end - begin > 4 * static_cast<size_t>(pixels);
       auto &out = buffers.emplace_back();
       if (!envelope) {
@@ -216,9 +225,13 @@ struct luna_web_session_t {
   json dispatch(const json &request) {
     const std::string op = request.at("op");
     if (op == "open") {
-      auto next = lunapi_t::inaugurate()->inst(request.at("id").get<std::string>());
+      auto *api = lunapi_t::inaugurate();
+      const auto variables = request.value("variables", json::object());
+      for (const auto &[key, value] : variables.items()) api->var(key, value.get<std::string>());
+      auto next = api->inst(request.at("id").get<std::string>());
       if (!next->attach_edf(request.at("path"))) throw std::runtime_error("Luna could not open this EDF.");
-      for (const auto &path : request.at("annotations")) next->attach_annot(path);
+      if (!globals::skip_nonedf_annots)
+        for (const auto &path : request.at("annotations")) next->attach_annot(path);
       recording = std::move(next);
       logger.flush_cache();
       return info();
