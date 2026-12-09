@@ -282,6 +282,8 @@ class duck_writer final : public output_store_t {
   {
     const auto declared = globals::cmddefs().fetch_type_var(t.def.command, t.core, v);
     if (declared != VT_UNDEFINED) return declared;
+    // The evaluator emits this flag under the command that caused the skip.
+    if (v == "PROBLEM") return VT_BOOLEAN;
     const auto table = extra_schema.variables.find({t.def.command, {t.def.factors.begin(),t.def.factors.end()}});
     if (table == extra_schema.variables.end()) return VT_UNDEFINED;
     const auto col = table->second.find(v);
@@ -310,6 +312,11 @@ class duck_writer final : public output_store_t {
   {
     auto t = std::make_unique<table_t>();
     t->core = tfac_t(s);
+    // TLOCK prefixes cached seed factors with 's'. Keep them in the output
+    // table while using the readout factors to look up the cmddefs schema.
+    if (cmd == "TLOCK")
+      for (const auto &factor : factors)
+        if (factor[0] == 's') t->core.fac.erase(factor);
     t->def.ref = ++next_table;
     t->def.command = cmd;
     t->def.factors = factors;

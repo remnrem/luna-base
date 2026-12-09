@@ -99,7 +99,10 @@ async function probe(page, gap = false) {
       const stop = gap ? 65 : 4.927;
       const signal = await probe.request('signal', { start, stop, pixels: 1200, channels: ['C3', 'C4'] });
       if (gap) return { info: opened.value, values: [...signal.value[0].data] };
+      const epoch = await probe.request('signal', { start: 0, stop: 30, pixels: 100, channels: ['C3'] });
       const envelope = await probe.request('signal', { start: 0, stop: 60, pixels: 100, channels: ['C3'] });
+      assertNoError(epoch);
+      assertNoError(envelope);
       const analysis = await probe.request('run', { script: 'PSD spectrum sig=C3' });
       assertNoError(analysis);
       const spectrum = analysis.value.tables.find(table => table.command === 'PSD' &&
@@ -112,6 +115,8 @@ async function probe(page, gap = false) {
       return { info: opened.value, values: signal.value.map(trace => [...trace.data]),
         filtered: [...filtered.value[0].data],
         detections: detected.value.info.events.filter(event => event[0] === 'Spindle'),
+        epoch: { envelope: epoch.value[0].envelope, length: epoch.value[0].data.length },
+        compressed: envelope.value[0].envelope,
         envelope: [...envelope.value[0].data], rows: rows.value, columns: spectrum.columns,
         initMs: opened.initMs, openMs: opened.ms, signalMs: signal.ms, peak: analysis.memory,
         openHeap: opened.heap, analysisHeap: analysis.heap };
@@ -125,6 +130,8 @@ async function probe(page, gap = false) {
 }
 
 function checkSignals(probe, matrix) {
+  assert.deepEqual(probe.epoch, { envelope: false, length: 30 * 128 * 2 });
+  assert.equal(probe.compressed, true);
   for (const [index, label] of ['C3', 'C4'].entries()) {
     const channel = probe.info.channels.find(c => c.label === label);
     assert.equal(channel.unit, 'uV');
