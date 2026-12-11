@@ -270,6 +270,18 @@ int positive_integer(const std::string &value, const char *label)
   return number;
 }
 
+bool terminal_stdin()
+{
+#ifdef _WIN32
+  DWORD mode;
+  return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+#elif defined(__EMSCRIPTEN__)
+  return false;
+#else
+  return isatty(STDIN_FILENO) == 1;
+#endif
+}
+
 bool single_recording(const std::string &path)
 {
   return path == "." || globals::param.has("-fs")
@@ -303,6 +315,56 @@ std::vector<std::string> sample_row(const std::string &line)
   if (fields.size() < 2)
     Helper::halt("requires (ID) | EDF file | (optional ANNOT files)");
   return fields;
+}
+
+bool standalone_annotation(const std::string &path)
+{
+  for (const char *ext : {"annot", "eannot", "ameta", "stages", "xml", "annot.txt", "eannot.txt"})
+    if (Helper::file_extension(path, ext)) return true;
+
+  // Both sample lists and annotations can be tab-delimited .txt or .tsv.
+  if (!Helper::file_extension(path, "txt") && !Helper::file_extension(path, "tsv")) return false;
+  auto input = LunaIO::open_ifstream(path);
+  std::string line;
+  while (std::getline(input, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    const auto fields = Helper::parse(line, "\t");
+    if (fields.size() < 2) return true;
+    const auto file = Helper::unquote(fields[1]);
+    if (file != ".") return !single_recording(file);
+    if (fields.size() != 4 && fields.size() < 6) return false;
+    const auto &onset = fields[fields.size() == 4 ? 2 : 3];
+    double seconds;
+    return Helper::str2dbl(onset, &seconds) || onset.find(':') != std::string::npos;
+  }
+  return false;
+}
+
+void describe_sample_list(const std::string &path)
+{
+  auto input = LunaIO::open_ifstream(path);
+  if (!input) throw std::runtime_error("could not open sample list " + path);
+  size_t rows = 0, with_edf = 0, with_annots = 0, both = 0;
+  std::string line;
+  while (std::getline(input, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    const auto fields = sample_row(line);
+    const bool edf = Helper::unquote(fields[1]) != ".";
+    bool annots = false;
+    for (size_t i = 2; i < fields.size() && !annots; ++i)
+      for (const auto &name : Helper::parse(fields[i], globals::file_list_delimiter))
+        if (!name.empty() && Helper::unquote(name) != ".") annots = true;
+    ++rows;
+    with_edf += edf;
+    with_annots += annots;
+    both += edf && annots;
+  }
+  if (input.bad()) throw std::runtime_error("could not read sample list " + path);
+  std::cout << "Sample list: " << path << "\nRows: " << rows
+            << "\nWith EDF: " << with_edf << "\nWith annotation files: " << with_annots
+            << "\nWith both: " << both << "\n";
 }
 
 std::vector<int> selected_sample_rows()
@@ -542,6 +604,8 @@ int main(int argc , char ** argv ) try
 #endif
     "] [-s COMMANDS] [< command-file]\n"
     "\n"
+    "  Without a script, terminal input defaults to DESC for recordings or annotations,\n"
+    "  or a row summary for a sample list.\n\n"
     "                 url: http://zzz-luna.org/luna/\n\n"
     "                help: luna -h [domain|COMMAND]\n"
     "         search help: luna -hs term\n"
@@ -551,7 +615,7 @@ int main(int argc , char ** argv ) try
   // degenerate command line?
   //
   
-  if ( argc == 1 && isatty(STDIN_FILENO) )  
+  if ( argc == 1 && terminal_stdin() )
     {      
       logger << usage_msg << "\n";
       logger.off();
@@ -774,6 +838,17 @@ int main(int argc , char ** argv ) try
     }
 #endif
 
+  if (cmdline == NOPROC && argc >= 2 && !worker_signals && terminal_stdin()
+      && cmd_t::cmdline_cmds.empty() && !Helper::iequals(argv[argc-1], "-s")) {
+    if (!single_recording(cmd_t::input)) {
+      if (!standalone_annotation(cmd_t::input)) {
+        describe_sample_list(cmd_t::input);
+        return 0;
+      }
+    }
+    cmd_t::add_cmdline_cmd("DESC");
+  }
+
   const auto workers = cmd_t::vars.find("workers");
   if (worker_signals) {
     if (cmdline != NOPROC || worker_slice.first > worker_slice.last)
@@ -983,9 +1058,12 @@ void process_edfs( cmd_t & cmd )
   // Open sample-list, or working with single EDF (or ASCII file)?
   //
 
-  const bool single_edf = single_recording(cmd.data());
+  const bool recording = single_recording(cmd.data());
+  const bool single_annot = !recording && cmd.num_cmds() == 1 && cmd.is(0, "DESC")
+    && standalone_annotation(cmd.data());
+  const bool single_edf = recording || single_annot;
   const bool single_txt = globals::param.has("-fs");
-  const bool empty_edf = cmd.data() == ".";
+  const bool empty_edf = cmd.data() == "." || single_annot;
 
   // Read this once for the whole input, rather than once per EDF.  The
   // override is applied below after an EDF has been created/attached and
@@ -1163,6 +1241,10 @@ void process_edfs( cmd_t & cmd )
 	  tok.resize(2);
 	  tok[0] = rootname;
 	  tok[1] = edffile;
+          if (single_annot) {
+            tok.push_back(edffile);
+            tok[1] = edffile = ".";
+          }
 	}
 
 
@@ -1404,7 +1486,20 @@ void process_edfs( cmd_t & cmd )
 	  // Update start time/date from annots (if *no* parameters otherwise given)
 	  //
 	  
-	  if ( detect_times_enabled && ! has_specifics )
+	  if (single_annot && !has_specifics &&
+              (Helper::file_extension(cmd.data(), "eannot") || Helper::file_extension(cmd.data(), "stages")
+               || Helper::file_extension(cmd.data(), "eannot.txt"))) {
+            // Epoch label files have one nonempty line per epoch. Size the
+            // placeholder before the annotation loader checks its epoch count.
+            auto labels = LunaIO::open_ifstream(cmd.data());
+            if (!labels) Helper::halt("could not read epoch annotations " + cmd.data());
+            int epochs = 0;
+            std::string label;
+            while (std::getline(labels, label))
+              if (!label.empty() && label != "\r") ++epochs;
+            default_nr = std::max(1, static_cast<int>(std::ceil(epochs * globals::default_epoch_len)));
+          }
+          else if ( detect_times_enabled && ! has_specifics )
 	    annotation_set_t::detect_times( afiles ,
 					    &default_starttime, &default_startdate, &default_nr );
 	  	  

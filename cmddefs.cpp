@@ -212,7 +212,7 @@ void cmddefs_t::init()
 
   add_cmd( "summ" , "DESC" , "Simple description of an EDF, sent to the console" );
   add_verb( "DESC" ,
-	    "DESC prints a brief human-readable summary of the EDF to the console.\n"
+	    "DESC lists channel labels with sampling rates and annotation classes with instance counts.\n"
 	    "\n"
 	    "Use it for a quick sanity check of the file contents. With channels specified,\n"
 	    "it can also act as a simple channel-name dump." );

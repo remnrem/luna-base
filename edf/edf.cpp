@@ -578,6 +578,14 @@ void edf_t::description( const param_t & param , std::vector<std::string> * r )
 		      << "[" << header.sampling_freq( signals(s) ) << "]";
 	  if ( ++cnt >= 6 ) { cnt=0; std::cout << "\n                   "; } 
 	}
+      std::cout << "\nAnnotations       :";
+      cnt = 0;
+      for (const auto &name : annotations->names())
+        {
+          if (cnt && cnt % 6 == 0) std::cout << "\n                   ";
+          std::cout << " " << name << "[" << annotations->find(name)->interval_events.size() << "]";
+          ++cnt;
+        }
       std::cout << "\n\n";
       
       return;
