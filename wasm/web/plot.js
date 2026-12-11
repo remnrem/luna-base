@@ -2,12 +2,14 @@ const palettes = {
   light: {
     traces: ['#106477', '#8d3d56', '#355ca0', '#187451', '#854b16', '#653c85'],
     grid: '#dce5eb', label: '#4b6070', connector: '#b5c5d3', timeline: '#bccbd5',
+    segments: ['#386685', '#81a6be'], segmentEdge: '#24475d',
     event: '#126b74', eventLabel: '#78520a', eventFill: '#b78c3340',
     mask: '#6b778a', selection: '#2d839832', selectionLine: '#106476'
   },
   dark: {
     traces: ['#7cd5df', '#f2a1af', '#a2bdff', '#86d6ac', '#efbd82', '#d4a8f1'],
     grid: '#304354', label: '#aabfcf', connector: '#687e91', timeline: '#688296',
+    segments: ['#7ca8c7', '#afcada'], segmentEdge: '#243c4d',
     event: '#7cd5df', eventLabel: '#f1c77c', eventFill: '#e5ba6837',
     mask: '#a3b1cc', selection: '#7cd5df26', selectionLine: '#83d6e1'
   }
@@ -41,6 +43,13 @@ export function clock(seconds, compact = false, precision = 0) {
     part(Math.floor(value / 60) % 60) + ':' + part(value % 60) + fraction;
 }
 
+export function clockOffset(time) {
+  const parts = time?.split(/[.:]/).map(Number);
+  if (parts?.length !== 3 || !parts.every(Number.isFinite)) return;
+  const [hours, minutes, seconds] = parts;
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
 function context(canvas, height) {
   const width = Math.max(1, canvas.clientWidth);
   const ratio = window.devicePixelRatio || 1;
@@ -59,7 +68,7 @@ function context(canvas, height) {
   return { ctx, width, height };
 }
 
-function grid(ctx, left, top, width, height, start, stop) {
+function grid(ctx, left, top, width, height, start, stop, offset) {
   ctx.strokeStyle = colors.grid;
   ctx.fillStyle = colors.label;
   const precision = stop - start <= 5 ? 2 : 0;
@@ -71,12 +80,28 @@ function grid(ctx, left, top, width, height, start, stop) {
     ctx.lineTo(x, top + height);
     ctx.stroke();
     ctx.textAlign = i === 0 ? 'left' : i === steps ? 'right' : 'center';
-    ctx.fillText(clock(start + (stop - start) * i / steps, false, precision), x, top + height + 13);
+    const elapsed = start + (stop - start) * i / steps;
+    const time = offset === undefined ? elapsed : (offset + elapsed) % 86400;
+    ctx.fillText(clock(time, false, precision), x, top + height + 13);
   }
 }
 
 const overviewLeft = 36;
 const overviewRight = 6;
+
+function drawSelection(ctx, left, right, top, bottom) {
+  const width = right - left;
+  if (width < 4) {
+    ctx.fillStyle = colors.selectionLine;
+    ctx.fillRect((left + right) / 2 - .5, top, 1, bottom - top);
+    return;
+  }
+  ctx.fillStyle = colors.selection;
+  ctx.strokeStyle = colors.selectionLine;
+  ctx.fillRect(left, top, width, bottom - top);
+  ctx.strokeRect(left, top, width, bottom - top);
+}
+
 export function overviewFraction(canvas, event) {
   const bounds = canvas.getBoundingClientRect();
   return Math.max(0, Math.min(1, (event.clientX - bounds.left - overviewLeft) /
@@ -84,17 +109,21 @@ export function overviewFraction(canvas, event) {
 }
 
 export function drawOverview(canvas, info, start, stop) {
-  const { ctx, width, height } = context(canvas);
-  if (!info || !info.duration || width < 70) return;
+  const duration = info?.overviewDuration ?? info?.duration;
+  const showSegments = info && (!info.continuous || info.segments.length > 1 || duration > info.duration);
+  const coverageHeight = showSegments ? 22 : 0;
+  const { ctx, width, height } = context(canvas, 77 + coverageHeight);
+  if (!duration || width < 70) return;
   const plotWidth = width - overviewLeft - overviewRight;
-  const x = time => overviewLeft + plotWidth * Math.max(0, Math.min(1, time / info.duration));
+  const x = time => overviewLeft + plotWidth * Math.max(0, Math.min(1, time / duration));
   const bottom = height - 22;
-  grid(ctx, overviewLeft, 5, plotWidth, bottom - 5, 0, info.duration);
+  const annotationBottom = bottom - coverageHeight;
   const stages = info.events.filter(event => event[6] >= 0).sort((a, b) => a[1] - b[1]);
+  grid(ctx, overviewLeft, 5, plotWidth, bottom - 5, 0, duration, stages.length ? clockOffset(info.startTime) : undefined);
   if (stages.length) {
     const lanes = stageNames.map((name, index) => [name, index])
       .filter(([, index]) => index < 5 || stages.some(event => event[6] === index));
-    const pitch = (bottom - 8) / lanes.length;
+    const pitch = (annotationBottom - 8) / lanes.length;
     const yAt = lane => 5 + pitch * (lanes.findIndex(([, index]) => index === lane) + .5);
     ctx.fillStyle = colors.label;
     ctx.textAlign = 'left';
@@ -118,54 +147,160 @@ export function drawOverview(canvas, info, start, stop) {
     }
   } else {
     ctx.fillStyle = colors.timeline;
-    if (info.continuous) ctx.fillRect(overviewLeft, bottom / 2, plotWidth, 2);
-    else for (const [a, b] of info.segments) ctx.fillRect(x(a), bottom / 2, Math.max(1, x(b) - x(a)), 2);
+    if (!showSegments) ctx.fillRect(overviewLeft, annotationBottom / 2, plotWidth, 2);
     ctx.fillStyle = colors.event;
-    for (const event of info.events) ctx.fillRect(x(event[1]), bottom / 2 - 5, Math.max(2, x(event[2]) - x(event[1])), 12);
+    for (const event of info.events)
+      ctx.fillRect(x(event[1]), annotationBottom / 2 - 5, Math.max(2, x(event[2]) - x(event[1])), 12);
   }
   ctx.fillStyle = colors.mask + '38';
   for (const [, a, b, masked] of info.epochs) {
     if (masked) ctx.fillRect(x(a), 5, Math.max(1, x(b) - x(a)), bottom - 5);
   }
-  ctx.fillStyle = colors.selection;
-  ctx.strokeStyle = colors.selectionLine;
-  ctx.fillRect(x(start), 5, Math.max(2, x(stop) - x(start)), bottom - 5);
-  ctx.strokeRect(x(start), 5, Math.max(2, x(stop) - x(start)), bottom - 5);
+  drawSelection(ctx, x(start), x(stop), 5, bottom);
+  if (showSegments) {
+    const top = annotationBottom + 5;
+    ctx.fillStyle = colors.label;
+    ctx.textAlign = 'left';
+    ctx.fillText('Data', 1, top + 6);
+    const segments = info.continuous && !info.segments.length ? [[0, info.duration]] : info.segments;
+    for (const [index, [a, b]] of segments.entries()) {
+      const left = x(a), right = x(b);
+      const span = right - left;
+      if (span <= 0) continue;
+      ctx.fillStyle = colors.segments[index % colors.segments.length];
+      ctx.fillRect(left, top, span, 12);
+      ctx.fillStyle = colors.segmentEdge;
+      const capWidth = Math.min(1, span / 2);
+      ctx.fillRect(left, top, capWidth, 12);
+      ctx.fillRect(right - capWidth, top, capWidth, 12);
+    }
+  }
 }
 
-export function drawTraces(canvas, traces, channels, events, start, stop, epochs = [], annotationMode = 'overlay') {
+const timeScaleSteps = [.001, .002, .005, .01, .02, .05, .1, .2, .5, 1, 2, 5, 10, 15, 20, 30, 60, 120];
+
+export function drawTimeScale(canvas, duration) {
+  const { ctx, width } = context(canvas);
+  if (duration <= 0 || width < 80) return;
+  const left = 12;
+  const target = duration / 6;
+  const seconds = timeScaleSteps.filter(step => step <= duration).reduce((nearest, step) =>
+    Math.abs(step - target) < Math.abs(nearest - target) ? step : nearest, timeScaleSteps[0]);
+  if (seconds > duration) return;
+  const span = seconds / duration * (width - left - 7);
+  const label = seconds < 1 ? Math.round(seconds * 1000) + ' ms' :
+    seconds >= 60 ? seconds / 60 + ' min' : seconds + ' s';
+  ctx.fillStyle = ctx.strokeStyle = colors.label;
+  ctx.textAlign = 'left';
+  ctx.fillText(label, left, 7);
+  ctx.beginPath();
+  ctx.moveTo(left, 14.5);
+  ctx.lineTo(left, 19.5);
+  ctx.lineTo(left + span, 19.5);
+  ctx.lineTo(left + span, 14.5);
+  ctx.stroke();
+}
+
+function drawOverlayLabels(ctx, events, x, start, right, top) {
+  const rowHeight = 13;
+  const rowEnds = [0, 0];
+  const widths = new Map();
+  ctx.fillStyle = colors.eventLabel;
+  ctx.textAlign = 'left';
+  for (const [name, time] of [...events].sort((a, b) => a[1] - b[1])) {
+    const left = x(Math.max(time, start)) + 3;
+    const row = rowEnds.findIndex(end => end <= left);
+    if (row < 0) continue;
+    if (!widths.has(name)) widths.set(name, ctx.measureText(name).width);
+    const end = left + widths.get(name);
+    if (end > right) continue;
+    ctx.fillText(name, left, top + (rowEnds.length - row - .5) * rowHeight);
+    rowEnds[row] = end + 6;
+  }
+}
+
+function traceCoverageMarks(epochs, segments, start, stop) {
+  const marks = [];
+  for (const [, a, b, masked] of epochs) {
+    if (a >= stop) break;
+    if (!masked || b <= start) continue;
+    const from = Math.max(start, a), to = Math.min(stop, b);
+    const previous = marks.at(-1);
+    if (previous && from <= previous[1]) previous[1] = Math.max(previous[1], to);
+    else marks.push([from, to, 'Masked', colors.mask]);
+  }
+  if (segments) {
+    let coveredUntil = start;
+    for (const [a, b] of segments) {
+      if (b <= start) continue;
+      if (a >= stop) break;
+      if (a > coveredUntil) marks.push([coveredUntil, a, 'Excluded', colors.label]);
+      coveredUntil = Math.max(coveredUntil, b);
+    }
+    if (coveredUntil < stop) marks.push([coveredUntil, stop, 'Excluded', colors.label]);
+  }
+  return marks;
+}
+
+const coveragePatterns = new Map();
+
+function coveragePattern(ctx, label, color) {
+  const key = label + color;
+  if (!coveragePatterns.has(key)) {
+    const tile = document.createElement('canvas');
+    const size = label === 'Masked' ? 8 : 12;
+    tile.width = tile.height = size;
+    const pen = tile.getContext('2d');
+    pen.strokeStyle = color + (label === 'Masked' ? '58' : '22');
+    pen.beginPath();
+    pen.moveTo(0, 0);
+    pen.lineTo(size, size);
+    if (label === 'Excluded') {
+      pen.moveTo(0, size);
+      pen.lineTo(size, 0);
+    }
+    pen.stroke();
+    coveragePatterns.set(key, ctx.createPattern(tile, 'repeat'));
+  }
+  return coveragePatterns.get(key) ?? color + '0d';
+}
+
+export function drawTraces(canvas, traces, channels, events, start, stop, epochs = [], annotationMode = 'overlay', segments) {
   const lane = 94;
   const bodyHeight = channels.length * lane;
   const annotationNames = annotationMode === 'tracks' ? [...new Set(events.map(event => event[0]))].sort() : [];
   const trackHeight = 29;
   const left = 12;
   const trackTop = channels.length ? bodyHeight + 8 : 18;
-  const canvasHeight = Math.max(channels.length ? 2 * lane + 28 : 70,
-    trackTop + annotationNames.length * trackHeight + 28);
-  const { ctx, width } = context(canvas, canvasHeight);
-  if ((!channels.length && annotationMode !== 'tracks') || stop <= start || width < 80) return;
+  const axisBottom = annotationNames.length ? trackTop + annotationNames.length * trackHeight : bodyHeight;
+  const axisFooter = 21;
+  const canvasHeight = Math.max(channels.length ? 2 * lane + axisFooter : 70, axisBottom + axisFooter);
+  const labelHeight = stop > start && channels.length && annotationMode === 'overlay' ? 26 : 0;
+  const { ctx, width } = context(canvas, canvasHeight + labelHeight);
+  if (stop <= start || width < 80) return;
   const plotWidth = width - left - 7;
+  if (!channels.length && annotationMode !== 'tracks') return;
   const x = t => left + (t - start) / (stop - start) * plotWidth;
+  if (labelHeight) drawOverlayLabels(ctx, events, x, start, left + plotWidth, 0);
+  ctx.translate(0, labelHeight);
   if (channels.length) grid(ctx, left, 0, plotWidth, bodyHeight, start, stop);
   else grid(ctx, left, trackTop, plotWidth, annotationNames.length * trackHeight, start, stop);
   ctx.save();
   ctx.beginPath();
   ctx.rect(left, 0, plotWidth, bodyHeight);
   ctx.clip();
-  ctx.fillStyle = colors.mask + '16';
-  for (const [, a, b, masked] of epochs) {
-    if (masked && a < stop && b > start) ctx.fillRect(x(a), 0, x(b) - x(a), bodyHeight);
+  const coverageMarks = channels.length ? traceCoverageMarks(epochs, segments, start, stop) : [];
+  for (const [a, b, label, color] of coverageMarks) {
+    ctx.fillStyle = coveragePattern(ctx, label, color);
+    ctx.fillRect(x(a), 0, x(b) - x(a), bodyHeight);
   }
-  if (annotationMode === 'overlay') for (const [name, a, b, , channel, , stage] of events) {
+  if (annotationMode === 'overlay') for (const [, a, b, , channel, , stage] of events) {
     const from = x(Math.max(a, start)), to = x(Math.min(b, stop));
     ctx.fillStyle = stage >= 0 ? stageColors[stageNames[stage]].slice(0, 7) + '24' : colors.eventFill;
     for (const [index, item] of channels.entries()) {
       if (channel === '.' || channel === item.label)
         ctx.fillRect(from, lane * index, Math.max(2, to - from), lane);
     }
-    ctx.fillStyle = colors.eventLabel;
-    ctx.textAlign = 'left';
-    ctx.fillText(name, from + 3, 8);
   }
   for (const [index, channel] of channels.entries()) {
     const top = index * lane;
@@ -220,6 +355,12 @@ export function drawTraces(canvas, traces, channels, events, start, stop, epochs
     ctx.textAlign = 'right';
     ctx.fillText('±' + Number(scale.toPrecision(3)) + ' ' + channel.unit, width - 12, top + 9);
     ctx.restore();
+  }
+  ctx.textAlign = 'center';
+  for (const [a, b, label, color] of coverageMarks) {
+    const from = x(a), to = x(b);
+    ctx.fillStyle = color;
+    if (to - from >= 60) ctx.fillText(label, (from + to) / 2, lane - 10);
   }
   ctx.restore();
 
@@ -333,10 +474,7 @@ export function drawHypnodensity(canvas, series, duration, start, stop) {
     }
     first = next;
   }
-  ctx.fillStyle = colors.selection;
-  ctx.strokeStyle = colors.selectionLine;
-  ctx.fillRect(x(start), top, Math.max(2, x(stop) - x(start)), bottom - top);
-  ctx.strokeRect(x(start), top, Math.max(2, x(stop) - x(start)), bottom - top);
+  drawSelection(ctx, x(start), x(stop), top, bottom);
 }
 
 // Sample the Turbo palette used by LunaScope for the whole-night heatmap.
@@ -377,10 +515,7 @@ export function drawSpectrogram(canvas, data, duration, start, stop) {
   ctx.rect(overviewLeft, top, plotWidth, bottom - top);
   ctx.clip();
   ctx.drawImage(data.image, overviewLeft, top, plotWidth * data.duration / duration, bottom - top);
-  ctx.fillStyle = colors.selection;
-  ctx.strokeStyle = colors.selectionLine;
-  ctx.fillRect(x(start), top, Math.max(2, x(stop) - x(start)), bottom - top);
-  ctx.strokeRect(x(start), top, Math.max(2, x(stop) - x(start)), bottom - top);
+  drawSelection(ctx, x(start), x(stop), top, bottom);
   ctx.restore();
   ctx.fillStyle = colors.label;
   ctx.textAlign = 'left';

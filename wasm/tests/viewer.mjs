@@ -70,7 +70,7 @@ async function ready(page) {
   await page.waitForFunction(() => {
     const label = document.querySelector('#recording-info').textContent;
     const signal = document.querySelector('#trace-status').textContent;
-    return label.includes('Working recording') && !signal;
+    return label.includes(' · Start ') && !signal;
   });
 }
 
@@ -99,9 +99,9 @@ async function probe(page, gap = false) {
       const stop = gap ? 65 : 4.927;
       const signal = await probe.request('signal', { start, stop, pixels: 1200, channels: ['C3', 'C4'] });
       if (gap) return { info: opened.value, values: [...signal.value[0].data] };
-      const epoch = await probe.request('signal', { start: 0, stop: 30, pixels: 100, channels: ['C3'] });
-      const envelope = await probe.request('signal', { start: 0, stop: 60, pixels: 100, channels: ['C3'] });
-      assertNoError(epoch);
+      const rawLimit = await probe.request('signal', { start: 0, stop: 120, pixels: 100, channels: ['C3'] });
+      const envelope = await probe.request('signal', { start: 0, stop: 150, pixels: 100, channels: ['C3'] });
+      assertNoError(rawLimit);
       assertNoError(envelope);
       const analysis = await probe.request('run', { script: 'PSD spectrum sig=C3' });
       assertNoError(analysis);
@@ -115,7 +115,7 @@ async function probe(page, gap = false) {
       return { info: opened.value, values: signal.value.map(trace => [...trace.data]),
         filtered: [...filtered.value[0].data],
         detections: detected.value.info.events.filter(event => event[0] === 'Spindle'),
-        epoch: { envelope: epoch.value[0].envelope, length: epoch.value[0].data.length },
+        rawLimit: { envelope: rawLimit.value[0].envelope, length: rawLimit.value[0].data.length },
         compressed: envelope.value[0].envelope,
         envelope: [...envelope.value[0].data], rows: rows.value, columns: spectrum.columns,
         initMs: opened.initMs, openMs: opened.ms, signalMs: signal.ms, peak: analysis.memory,
@@ -130,7 +130,7 @@ async function probe(page, gap = false) {
 }
 
 function checkSignals(probe, matrix) {
-  assert.deepEqual(probe.epoch, { envelope: false, length: 30 * 128 * 2 });
+  assert.deepEqual(probe.rawLimit, { envelope: false, length: 30 * 512 * 2 });
   assert.equal(probe.compressed, true);
   for (const [index, label] of ['C3', 'C4'].entries()) {
     const channel = probe.info.channels.find(c => c.label === label);
@@ -300,6 +300,38 @@ try {
       await ready(page);
       assert.match(await page.locator('#log').textContent(), /Cancelled/);
 
+      await page.locator('#window').selectOption('30');
+      await page.locator('#position').fill('0');
+      await ready(page);
+      await command(page, 'EPOCH dur=30\nMASK epoch=3');
+      assert.equal(Number(await page.locator('#position').inputValue()), 0);
+      const slider = page.locator('#position');
+      const maskedBounds = await slider.boundingBox();
+      await slider.fill('60');
+      assert.deepEqual(await slider.boundingBox(), maskedBounds, 'Mask status must not move the slider under the pointer');
+      await page.locator('#position').fill('120');
+      await ready(page);
+      assert.equal(Number(await page.locator('#position').inputValue()), 120);
+      assert.match(await page.locator('#epoch-total').textContent(), /masked/);
+      await command(page, 'RE');
+      await ready(page);
+      assert.match(await page.locator('#recording-info').textContent(), /00:01:30 working duration · 00:06:00 original duration/);
+      assert.equal(Number(await page.locator('#position').inputValue()), 60);
+      assert.equal(await page.locator('#position').getAttribute('min'), '60');
+      assert.equal(await page.locator('#position').getAttribute('max'), '60');
+      await page.locator('#overview').click({ position: { x: 36, y: 20 } });
+      await ready(page);
+      assert.equal(Number(await page.locator('#position').inputValue()), 60);
+
+      await page.locator('#models').setInputFiles(annot);
+      await page.locator('#close').click();
+      for (const id of ['edf-file', 'annotations', 'models'])
+        assert.equal(await page.locator('#' + id).evaluate(input => input.files.length), 0);
+      await page.locator('#edf-file').setInputFiles(gapped);
+      await page.getByRole('button', { name: 'Open recording' }).click();
+      await ready(page);
+      assert.equal(await page.locator('#annotation-list').getByRole('checkbox', { name: 'External', exact: true }).count(), 0);
+
       await attach(page, malformed);
       await page.locator('#command-status').filter({ hasText: 'Could not open recording' }).waitFor();
       await attach(page, gapped);
@@ -309,6 +341,13 @@ try {
       assert.equal(gap.info.segments.length, 2);
       assert.ok(gap.values.filter((_, i) => i % 2 === 0).every(time => time < 30 || time >= 60));
       assert.ok(gap.values.some((value, i) => i % 2 === 0 && value >= 60));
+      await page.locator('#window').selectOption('30');
+      await page.locator('#position').fill('0');
+      await page.locator('#traces').focus();
+      await page.keyboard.press('Shift+ArrowRight');
+      assert.equal(Number(await page.locator('#position').inputValue()), 30);
+      await page.keyboard.press('ArrowRight');
+      assert.equal(Number(await page.locator('#position').inputValue()), 45);
       await page.reload();
       await page.locator('html[data-theme="dark"]').waitFor();
       assert.equal(await page.getByRole('checkbox', { name: 'Dark theme' }).isChecked(), true);

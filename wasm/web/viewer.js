@@ -3,13 +3,15 @@ import { resultDatabase } from './sql.js';
 import { annotationSuffix, edfSuffix } from './inputs.js';
 import { setupMoonbeam } from './moonbeam.js';
 import { bundledModels } from './models.js';
-import { channelColor, clock, drawHypnodensity, drawOverview, drawSpectrum, drawSpectrogram, drawTraces, makeSpectrogram,
+import { channelColor, clock, clockOffset, drawHypnodensity, drawOverview, drawSpectrum, drawSpectrogram, drawTimeScale, drawTraces, makeSpectrogram,
   isPosterior, overviewFraction, posteriorChannels, setPlotTheme } from './plot.js';
 
 const $ = id => document.getElementById(id);
+const recordingFileInputs = ['edf-file', 'annotations', 'models'].map($);
 const commandStatus = $('command-status');
 const log = $('log');
 const traceCanvas = $('traces');
+const timeScale = $('time-scale');
 const overview = $('overview');
 const densityPlot = $('density-plot');
 const spectrogramPlot = $('spectrogram-plot');
@@ -53,7 +55,7 @@ function controls() {
   const loaded = !!info;
   $('example').disabled = !!busy;
   $('reset').disabled = !source || !!busy;
-  $('close').disabled = !source || !!busy;
+  $('close').disabled = !!busy || (!source && !recordingFileInputs.some(input => input.files.length));
   $('cancel').disabled = busy !== 'command';
   for (const input of $('open-form').elements) input.disabled = !!busy;
   for (const id of ['run', 'summary', 'spectra', 'hypno', 'run-pops', 'spectrogram', 'spectrogram-channel']) $(id).disabled = !loaded || !!busy;
@@ -155,6 +157,7 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
   }
   $('trace-status').textContent = 'Opening recording…';
   drawOverview(overview, undefined);
+  drawTimeScale(timeScale, 0);
   drawTraces(traceCanvas, [], [], [], 0, 0);
   try {
     const response = await next.request('open', { ...files, variables });
@@ -196,6 +199,7 @@ $('open-form').addEventListener('submit', event => {
     recording: $('edf-file').files[0], annotations: [...$('annotations').files], models: [...$('models').files]
   });
 });
+$('open-form').addEventListener('change', controls);
 
 for (const eventName of ['dragover', 'drop']) {
   document.addEventListener(eventName, event => {
@@ -227,6 +231,7 @@ drop.addEventListener('drop', event => {
     assignInput($('edf-file'), edfs);
     drop.requestSubmit();
   } else {
+    controls();
     status('Annotations selected. Open the recording to attach them.');
   }
 });
@@ -254,6 +259,7 @@ $('reset').addEventListener('click', () => { if (source && !busy) void openRecor
 $('close').addEventListener('click', () => {
   session?.close();
   session = source = info = undefined;
+  for (const input of recordingFileInputs) input.value = '';
   updateMemory();
   requestVersion++; tableVersion++;
   traces = []; cache.clear();
@@ -263,9 +269,11 @@ $('close').addEventListener('click', () => {
   updateRuns();
   rebuildSidebar();
   $('recording-info').textContent = 'Open a recording or load the scored EEG example.';
+  $('overview-label').textContent = 'Recording timeline';
   $('trace-status').textContent = 'Signal traces appear here.';
   $('selection-summary').textContent = '';
-  $('epoch-total').textContent = '';
+  $('epoch-readout').textContent = '';
+  delete $('epoch-total').dataset.widthLabel;
   $('example-credit').hidden = true;
   paint();
   setBusy(undefined);
@@ -274,7 +282,12 @@ $('close').addEventListener('click', () => {
 
 function applyInfo(value) {
   const old = info;
-  info = { ...value, events: value.events.filter(([name]) => name !== 'SleepStage' && name !== 'SleepStages') };
+  info = {
+    ...value,
+    originalDuration: old?.originalDuration ?? value.duration,
+    overviewDuration: Math.max(value.duration, old?.overviewDuration ?? 0),
+    events: value.events.filter(([name]) => name !== 'SleepStage' && name !== 'SleepStages')
+  };
   const staged = new Map();
   const categories = new Set();
   for (const event of info.events) {
@@ -282,11 +295,17 @@ function applyInfo(value) {
     if (event[6] >= 0) staged.set(event[0], event[6]);
   }
   const masked = info.epochs.filter(e => e[3]).length;
+  // MASK changes analysis eligibility. Only removal of samples changes navigation bounds.
+  info.navigationStart = info.segments[0]?.[0] ?? 0;
+  info.navigationEnd = info.segments.at(-1)?.[1] ?? info.duration;
+  const durationChanged = info.duration !== info.originalDuration;
   $('recording-info').textContent = [
-    info.id, clock(info.duration) + ' duration', 'Start ' + info.startDate + ' ' + info.startTime.replaceAll('.', ':'),
+    info.id, clock(info.duration) + (durationChanged ? ' working duration' : ' duration'),
+    durationChanged ? clock(info.originalDuration) + ' original duration' : '',
+    'Start ' + info.startDate + ' ' + info.startTime.replaceAll('.', ':'),
     info.channels.length + ' channels', info.events.length + ' annotations',
     staged.size ? 'Stages available' : 'No stages', info.continuous ? '' : 'Discontinuous · ' + clock(info.sampleDuration) + ' recorded',
-    masked ? masked + ' masked epochs' : '', 'Working recording'
+    masked ? masked + ' masked epochs' : ''
   ].filter(Boolean).join(' · ');
   $('overview-label').textContent = staged.size ? 'Hypnogram' : 'Recording timeline';
   const scope = $('scope'), last = scope.value;
@@ -396,34 +415,37 @@ function rebuildSidebar(categories = new Set()) {
   }
 }
 
-const end = () => Math.min(info?.duration || 0, start + length);
+const end = () => Math.min(info?.navigationEnd ?? 0, start + length);
 
-function epochAt(time) {
-  if (!info.epochs.length) return Math.floor(time / 30);
-  const containing = info.epochs.findIndex(epoch => epoch[1] <= time && time < epoch[2]);
-  if (containing >= 0) return containing;
-  const next = info.epochs.findIndex(epoch => epoch[1] > time);
-  return next < 0 ? info.epochs.length - 1 : next;
+function windowStartAt(time) {
+  return Math.max(info.navigationStart, Math.min(time, info.navigationEnd - length));
+}
+
+function epochStep() {
+  const [first, second] = info.epochs;
+  if (second && second[0] === first[0] + 1 && second[1] > first[1]) return second[1] - first[1];
+  return first ? first[2] - first[1] : 30;
 }
 
 function navigate(time) {
   if (!info || !Number.isFinite(time)) return;
-  start = Math.max(0, Math.min(time, Math.max(0, info.duration - length)));
-  $('position').max = Math.max(0, info.duration - length);
+  start = windowStartAt(time);
+  $('position').min = info.navigationStart;
+  $('position').max = windowStartAt(info.navigationEnd);
   $('position').value = start;
-  const index = epochAt(start);
-  const epochs = info.epochs.length || Math.ceil(info.duration / 30);
-  $('epoch').value = info.epochs[index]?.[0] ?? index + 1;
-  $('epoch-total').textContent = 'of ' + (info.epochs.at(-1)?.[0] ?? epochs) +
-    (info.epochs.length ? (info.epochs[index]?.[3] ? ' · masked' : '') : ' · 30 s grid');
-  const date = info.startTime.split(/[.:]/).map(Number);
+  const epoch = info.epochs.find(([, a, b]) => a <= start && start < b);
+  const [firstNumber, firstStart] = info.epochs[0] ?? [1, 0];
+  $('epoch').value = epoch?.[0] ?? Math.max(1, firstNumber + Math.floor((start - firstStart) / epochStep()));
+  const total = 'of ' + (info.epochs.at(-1)?.[0] ?? Math.ceil(info.duration / 30));
+  $('epoch-total').dataset.widthLabel = total + (info.epochs.length ? ' · masked' : ' · 30 s grid');
+  $('epoch-readout').textContent = total +
+    (epoch?.[3] ? ' · masked' : info.epochs.length ? '' : ' · 30 s grid');
+  const offset = clockOffset(info.startTime);
   const precision = end() - start <= 5 ? 2 : 0;
   const timeLabel = time => clock(time, false, precision);
   let absolute = '';
-  if (date.length >= 3 && date.every(Number.isFinite)) {
-    const midnight = date[0] * 3600 + date[1] * 60 + date[2];
-    absolute = ' · Clock ' + timeLabel((midnight + start) % 86400) + '–' + timeLabel((midnight + end()) % 86400);
-  }
+  if (offset !== undefined)
+    absolute = ' · Clock ' + timeLabel((offset + start) % 86400) + '–' + timeLabel((offset + end()) % 86400);
   $('selection-summary').textContent = 'Elapsed ' + timeLabel(start) + '–' + timeLabel(end()) + absolute;
   // The current axes can move while the prior request is still queued.
   traces = [];
@@ -433,8 +455,7 @@ function navigate(time) {
 
 function goEpoch(delta) {
   if (!info) return;
-  const index = Math.max(0, Math.min((info.epochs.length || Math.ceil(info.duration / 30)) - 1, epochAt(start) + delta));
-  navigate(info.epochs[index]?.[1] ?? index * 30);
+  navigate(start + delta * epochStep());
 }
 
 $('previous').onclick = () => goEpoch(-1);
@@ -443,8 +464,8 @@ $('epoch').onchange = () => {
   if (!info) return;
   const wanted = +$('epoch').value;
   const interval = info.epochs.find(epoch => epoch[0] === wanted);
-  if (interval || !info.epochs.length) navigate(interval?.[1] ?? Math.max(0, (wanted - 1) * 30));
-  else navigate(start);
+  const [firstNumber, firstStart] = info.epochs[0] ?? [1, 0];
+  navigate(interval?.[1] ?? firstStart + (wanted - firstNumber) * epochStep());
 };
 $('position').oninput = () => navigate(+$('position').value);
 $('window').onchange = () => { length = +$('window').value; navigate(start); };
@@ -473,7 +494,10 @@ function zoom(step) {
 $('zoom-in').onclick = () => zoom(-1);
 $('zoom-out').onclick = () => zoom(1);
 for (const canvas of [overview, densityPlot, spectrogramPlot])
-  canvas.onclick = event => { if (info) navigate(overviewFraction(canvas, event) * info.duration - length / 2); };
+  canvas.onclick = event => {
+    if (!info) return;
+    navigate(overviewFraction(canvas, event) * info.overviewDuration - length / 2);
+  };
 
 document.addEventListener('keydown', event => {
   if (!info || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
@@ -568,18 +592,23 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
 function paintOverview() {
   drawOverview(overview, info, start, end());
   $('spectrogram-panel').hidden = !spectrogram;
-  if (spectrogram) drawSpectrogram(spectrogramPlot, spectrogram, info.duration, start, end());
+  if (spectrogram) drawSpectrogram(spectrogramPlot, spectrogram, info.overviewDuration, start, end());
   $('hypnodensity').hidden = !density.length;
-  if (density.length) drawHypnodensity(densityPlot, density, info.duration, start, end());
+  if (density.length) drawHypnodensity(densityPlot, density, info.overviewDuration, start, end());
 }
 
 function paint() {
+  paintOverview();
+  paintSignals();
+}
+
+function paintSignals() {
   const events = (info?.events || []).filter(event =>
     visibleEvents.get(event[0]) && event[1] < end() && (event[2] > start ||
      (event[1] === event[2] && event[2] >= start)));
-  paintOverview();
+  drawTimeScale(timeScale, end() - start);
   drawTraces(traceCanvas, traces, selectedChannels(), events, start, end(), info?.epochs,
-    $('annotation-display').value);
+    $('annotation-display').value, info && !info.continuous ? info.segments : undefined);
   $('events-title').textContent = 'Annotations in view' + (info ? ' (' + events.length + ')' : '');
   $('events').replaceChildren(...events.slice(0, 250).map(([name, a, b, id, channel, meta]) => {
     const item = document.createElement('li');
@@ -622,7 +651,7 @@ async function fetchSignals() {
         } catch (error) {
           if (session === active && request === navigation) {
             traces = [];
-            paint();
+            paintSignals();
             $('trace-status').textContent = error.message;
           }
           continue;
@@ -632,7 +661,7 @@ async function fetchSignals() {
       traces = data || [];
       $('trace-status').textContent = channels.length ? '' : 'Select a channel to display.';
       const t0 = performance.now();
-      paint();
+      paintSignals();
       performance.measure('luna-draw', { start: t0, end: performance.now() });
     }
   } finally {

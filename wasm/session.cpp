@@ -114,8 +114,8 @@ struct luna_web_session_t {
         if (begin > 0) --begin;
         if (end < ticks.size()) ++end;
       }
-      // Keep a 30-second, 128 Hz EEG epoch connected even on narrow plots.
-      const size_t raw_sample_limit = std::max<size_t>(4096, 4 * pixels);
+      // Keep 30 seconds at 512 Hz connected even on narrow plots.
+      constexpr size_t raw_sample_limit = 30 * 512;
       const bool envelope = end - begin > raw_sample_limit;
       auto &out = buffers.emplace_back();
       if (!envelope) {

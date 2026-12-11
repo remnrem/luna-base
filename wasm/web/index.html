@@ -103,6 +103,7 @@
           </details>
         </aside>
         <div class="signal-area">
+          <canvas id="time-scale" aria-label="Waveform time scale"></canvas>
           <label class="annotation-display" for="annotation-display">Annotation display
             <select id="annotation-display" aria-label="Annotation display mode">
               <option value="overlay">Overlay</option>
@@ -116,7 +117,7 @@
       <div class="tools">
         <button id="previous" type="button" title="Go back one epoch (Left Arrow)">Previous</button>
         <label>Epoch <input id="epoch" type="number" min="1" value="1" step="1"></label>
-        <span id="epoch-total"></span>
+        <span id="epoch-total"><span id="epoch-readout"></span></span>
         <button id="next" type="button" title="Go forward one epoch (Right Arrow)">Next</button>
         <label for="position">Elapsed time</label>
         <input id="position" type="range" min="0" max="0" step="0.01" value="0">
