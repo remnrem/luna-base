@@ -43,6 +43,16 @@ endif
 
 include Makefile.sources
 
+# Only the implementation depends on backend selection.
+FFT_MODE_STAMP := fftw/.backend-$(FFT_BACKEND)
+$(FFT_MODE_STAMP):
+	$(RM) fftw/.backend-*
+	touch $@
+fftw/transform.o: $(FFT_MODE_STAMP)
+ifeq ($(FFT_BACKEND),fftw3)
+fftw/transform.o: override CPPFLAGS += -DLUNA_USE_FFTW
+endif
+
 OBJS = $(SRCS:.cpp=.o) $(CSRCS:.c=.o) duckdb/reader_sqlite.o
 DEPS := $(OBJS:.o=.d) cli_workers.d
 
@@ -191,7 +201,7 @@ luna: main.o cli_workers.o $(OBJS)
 
 # Auto-generated header dependency files produced by `-MMD -MP`.
 -include main.d $(DEPS) tests/native-result-io-test.d
--include utils/reader2.d duckdb/writer.d duckdb/reader.d duckdb/reader_source.d duckdb/reader_sqlite.d duckdb/reader_typed.d duckdb/catalog.d
+-include utils/behead.d utils/reader2.d duckdb/writer.d duckdb/reader.d duckdb/reader_source.d duckdb/reader_sqlite.d duckdb/reader_typed.d duckdb/catalog.d
 
 .PHONY: hdstats-pc-schema
 
@@ -221,8 +231,8 @@ libluna.a: $(OBJS)
 # - These are intentionally not all part of TARGETS on every platform.
 ##############################################################################
 
-static: main.o cli_workers.o $(OBJS) $(FFTW)/lib/libfftw3.a
-	$(CXX) -static -static-libgcc -static-libstdc++ -o luna-static $^ $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
+static: main.o cli_workers.o $(OBJS) $(FFT_STATIC)
+	$(CXX) -static -static-libgcc -static-libstdc++ -o luna-static $^ -pthread $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
 
 # The original utils/reader.cpp is retained as reference source only.
 destrat-sqlite: utils/reader2.o libluna.a
@@ -285,7 +295,7 @@ test-write-names: luna
 clean:
 	-$(RM) $(TARGETS) destrat2 regional tocol cgi-mapper dmerge simassoc \
 		libluna.dylib libluna.so libluna.a luna-static main.o main.d cli_workers.o cli_workers.d tests/native-result-io-test tests/native-result-io-test.d \
-		$(OBJS) $(DEPS) $(addsuffix ~,$(SRCS) $(CSRCS))
+		fftw/.backend-* $(OBJS) $(DEPS) $(addsuffix ~,$(SRCS) $(CSRCS))
 	-$(RM) utils/*.o utils/*.d utils/*~ duckdb/*.o duckdb/*.d duckdb/.build-mode-* lgbm/.link-mode-* destrat-duckdb destrat-sqlite
 
 

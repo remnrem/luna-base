@@ -34,7 +34,7 @@
 #include <ctime>
 #include <memory>
 #include <cmath>
-#include <fftw3.h>
+#include "fftw/transform.h"
 
 #ifdef HAS_ORT
 #include <onnxruntime/core/session/onnxruntime_c_api.h>
@@ -568,7 +568,7 @@ int main(int argc , char ** argv ) try
 #ifdef HAS_DUCKDB
       std::cerr << "  DuckDB:        " << duckdb_library_version() << "\n";
 #endif
-      std::cerr << "  FFTW:          " << fftw_version << "\n";
+      std::cerr << "  FFT:           " << luna_fft::version() << "\n";
 #ifdef HAS_LGBM
       std::cerr << "  LightGBM:      enabled";
 #ifdef LUNA_LGBM_VERSION

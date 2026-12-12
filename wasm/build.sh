@@ -3,11 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 emscripten_version=$(cat wasm/emscripten-version)
-fftw_version=3.3.10
-fftw_sha256=56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467
 jobs=${JOBS:-4}
 dist=${DIST_DIR:-"$PWD/dist"}
-fftw_archive=${FFTW_ARCHIVE:-"$PWD/wasm/build/fftw-$fftw_version.tar.gz"}
 lightgbm_version=4.6.0
 lightgbm_commit=d02a01ac6f51d36c9e62388243bcb75c3b1b1774
 
@@ -61,30 +58,13 @@ case ${WASM_LIGHTGBM:-1} in
   *) echo 'WASM_LIGHTGBM must be 0 or 1.' >&2; exit 1 ;;
 esac
 build="$PWD/wasm/build/$variant"
-fftw="$PWD/wasm/build/fftw-$fftw_version-$emscripten_version"
-mkdir -p "$build" "$fftw" "$dist"
-
-if [[ ! -f "$fftw_archive" ]]; then
-  curl --fail --location --retry 3 "https://www.fftw.org/fftw-$fftw_version.tar.gz" -o "$fftw_archive.part"
-  mv "$fftw_archive.part" "$fftw_archive"
-fi
-printf '%s  %s\n' "$fftw_sha256" "$fftw_archive" | shasum -a 256 --check
-if [[ ! -f "$fftw/lib/libfftw3.a" ]]; then
-  tar -xzf "$fftw_archive" -C "$fftw"
-  emcmake cmake -S "$fftw/fftw-$fftw_version" -B "$fftw/obj" \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$fftw" \
-    -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF \
-    -DENABLE_THREADS=OFF -DENABLE_OPENMP=OFF -DENABLE_FORTRAN=OFF
-  cmake --build "$fftw/obj" --parallel "$jobs"
-  cmake --install "$fftw/obj"
-fi
+mkdir -p "$build" "$dist"
 
 # Use one path spelling in Make dependencies. This needs no quoting in Make's
 # target list, including when the source checkout is in a directory with spaces.
 make -f wasm/Makefile -j"$jobs" BUILD="wasm/build/$variant" \
-  FFTW="wasm/build/fftw-$fftw_version-$emscripten_version" \
   SIMD_FLAGS="$simd_flags" LIGHTGBM="$lightgbm" LIGHTGBM_VERSION="$lightgbm_version" CC=emcc CXX=em++
-cp "$build/luna.js" "$build/luna.wasm" wasm/web/* LICENSE.txt "$dist/"
+cp "$build/luna.js" "$build/luna.wasm" wasm/web/* LICENSE.txt fftw/pocketfft-LICENSE.md "$dist/"
 if [[ -n "$lightgbm" ]]; then cp "$lightgbm/LICENSE" "$dist/LIGHTGBM-LICENSE"; fi
 duckdb_label=
 case ${WASM_DUCKDB:-1} in

@@ -21,7 +21,7 @@
 
 #include "dynamics/motif-core.h"
 
-#include "fftw3.h"
+#include "fftw/transform.h"
 
 #include <cmath>
 #include <algorithm>
@@ -214,25 +214,11 @@ namespace motif {
   // ------------------------------------------------------------------
 
   struct fft_state_t {
-    int L;
-    double * in;
-    fftw_complex * out;
-    fftw_plan r2c;
-    fftw_plan c2r;
-    fft_state_t( int L_ ) : L(L_)
-    {
-      in  = (double*)fftw_malloc( sizeof(double) * L );
-      out = (fftw_complex*)fftw_malloc( sizeof(fftw_complex) * ( L/2 + 1 ) );
-      r2c = fftw_plan_dft_r2c_1d( L , in , out , FFTW_ESTIMATE );
-      c2r = fftw_plan_dft_c2r_1d( L , out , in , FFTW_ESTIMATE );
-    }
-    ~fft_state_t()
-    {
-      fftw_destroy_plan( r2c );
-      fftw_destroy_plan( c2r );
-      fftw_free( in );
-      fftw_free( out );
-    }
+    std::vector<double> in;
+    std::vector<luna_fft::complex> out;
+    explicit fft_state_t(int n) : in(n), out(n/2 + 1) {}
+    void forward() { luna_fft::r2c(in.size(), in, out); }
+    void inverse() { luna_fft::c2r(in.size(), out, in); }
   };
 
   static int next_pow2( int n )
@@ -365,10 +351,10 @@ namespace motif {
 		const size_t p = ch.start + i;
 		fs->in[i] = p < bend ? x[p] : 0.0;
 	      }
-	    fftw_execute_dft_r2c( fs->r2c , fs->in , fs->out );
+	    fs->forward();
 	    std::vector<double> & sp = spec[f][c];
 	    sp.resize( 2 * nb );
-	    for (int k=0; k<nb; k++) { sp[2*k] = fs->out[k][0]; sp[2*k+1] = fs->out[k][1]; }
+	    for (int k=0; k<nb; k++) { sp[2*k] = fs->out[k].real(); sp[2*k+1] = fs->out[k].imag(); }
 	  }
       }
   }
@@ -418,9 +404,9 @@ namespace motif {
 	for (int i=0; i<L; i++) fs->in[i] = i < m ? q.q[f][i] : 0.0;
 	for (int i=0; i<m; i++) e += q.q[f][i] * q.q[f][i];
 	qe += wt[f] * e;
-	fftw_execute_dft_r2c( fs->r2c , fs->in , fs->out );
+	fs->forward();
 	qs[f].resize( 2 * nb );
-	for (int k=0; k<nb; k++) { qs[f][2*k] = fs->out[k][0]; qs[f][2*k+1] = fs->out[k][1]; }
+	for (int k=0; k<nb; k++) { qs[f][2*k] = fs->out[k].real(); qs[f][2*k+1] = fs->out[k].imag(); }
       }
 
     // cross-correlation for every chunk: sum over features in the
@@ -450,8 +436,8 @@ namespace motif {
 		acc[2*k+1] += wf * ( xi * qr - xr * qi );
 	      }
 	  }
-	for (int k=0; k<nb; k++) { fs->out[k][0] = acc[2*k]; fs->out[k][1] = acc[2*k+1]; }
-	fftw_execute_dft_c2r( fs->c2r , fs->out , fs->in );
+	for (int k=0; k<nb; k++) { fs->out[k] = { acc[2*k], acc[2*k+1] }; }
+	fs->inverse();
 	while ( wi < w->size() && win_chunk[wi] == (int)c )
 	  {
 	    dot[wi] = fs->in[ win_off[wi] ] * invL;
@@ -492,29 +478,6 @@ namespace motif {
     return false;
   }
 
-  namespace {
-
-    struct block_fft_t {
-      int n;
-      double * x;
-      fftw_complex * X;
-      fftw_plan fwd, inv;
-      block_fft_t( int n_ ) : n(n_)
-      {
-	x = (double*)fftw_malloc( sizeof(double) * n );
-	X = (fftw_complex*)fftw_malloc( sizeof(fftw_complex) * ( n/2 + 1 ) );
-	fwd = fftw_plan_dft_r2c_1d( n , x , X , FFTW_ESTIMATE );
-	inv = fftw_plan_dft_c2r_1d( n , X , x , FFTW_ESTIMATE );
-      }
-      ~block_fft_t()
-      {
-	fftw_destroy_plan( fwd ); fftw_destroy_plan( inv );
-	fftw_free( x ); fftw_free( X );
-      }
-    };
-
-  }
-
   void make_surrogate( const series_t & obs , series_t & out ,
 		       null_method_t method , std::mt19937_64 & rng )
   {
@@ -532,7 +495,7 @@ namespace motif {
     for (int f=0; f<nf; f++) out.X[f].resize( obs.X[f].size() );
     if ( trace ) trace->disc.assign( obs.blocks.size() , std::vector<double>() );
 
-    std::map<int,block_fft_t*> plans;
+    std::map<int,fft_state_t*> plans;
 
     for (size_t b=0; b<obs.blocks.size(); b++)
       {
@@ -552,9 +515,9 @@ namespace motif {
 	    continue;
 	  }
 
-	block_fft_t * bf;
-	std::map<int,block_fft_t*>::iterator pi = plans.find( n );
-	if ( pi == plans.end() ) { bf = new block_fft_t( n ); plans[n] = bf; }
+	fft_state_t * bf;
+	std::map<int,fft_state_t*>::iterator pi = plans.find( n );
+	if ( pi == plans.end() ) { bf = new fft_state_t( n ); plans[n] = bf; }
 	else bf = pi->second;
 
 	// bins 1 .. (n-1)/2 are randomized; DC (0) and, for even n,
@@ -581,12 +544,12 @@ namespace motif {
 	for (int f=0; f<nf; f++)
 	  {
 	    const double * x = &obs.X[f][blk.start];
-	    for (int i=0; i<n; i++) bf->x[i] = x[i];
-	    fftw_execute( bf->fwd );
+	    for (int i=0; i<n; i++) bf->in[i] = x[i];
+	    bf->forward();
 	    if ( iaaft )
 	      {
 		ospec[f].resize( 2 * ( n/2 + 1 ) );
-		for (int k=0; k<=n/2; k++) { ospec[f][2*k] = bf->X[k][0]; ospec[f][2*k+1] = bf->X[k][1]; }
+		for (int k=0; k<=n/2; k++) { ospec[f][2*k] = bf->out[k].real(); ospec[f][2*k+1] = bf->out[k].imag(); }
 		osort[f].assign( x , x + n );
 		std::sort( osort[f].begin() , osort[f].end() );
 		double m = 0 , v = 0;
@@ -607,13 +570,12 @@ namespace motif {
 	      {
 		const double a = common ? phi[k] : 2.0 * M_PI * runif( rng );
 		const double c = std::cos( a ) , s = std::sin( a );
-		const double re = bf->X[k][0] , im = bf->X[k][1];
-		bf->X[k][0] = re * c - im * s;
-		bf->X[k][1] = re * s + im * c;
+		const double re = bf->out[k].real() , im = bf->out[k].imag();
+		bf->out[k] = { re * c - im * s, re * s + im * c };
 	      }
-	    fftw_execute( bf->inv );
+	    bf->inverse();
 	    const double inv = 1.0 / n;
-	    for (int i=0; i<n; i++) y[i] = bf->x[i] * inv;
+	    for (int i=0; i<n; i++) y[i] = bf->in[i] * inv;
 	  }
 
 	if ( ! iaaft ) continue;
@@ -663,9 +625,9 @@ namespace motif {
 	    for (int f=0; f<nf; f++)
 	      {
 		const double * y = &out.X[f][blk.start];
-		for (int i=0; i<n; i++) bf->x[i] = y[i];
-		fftw_execute( bf->fwd );
-		for (int k=0; k<=n/2; k++) { cur[f][2*k] = bf->X[k][0]; cur[f][2*k+1] = bf->X[k][1]; }
+		for (int i=0; i<n; i++) bf->in[i] = y[i];
+		bf->forward();
+		for (int k=0; k<=n/2; k++) { cur[f][2*k] = bf->out[k].real(); cur[f][2*k+1] = bf->out[k].imag(); }
 	      }
 
 	    std::vector<double> rot_c( n/2 + 1 , 1.0 ) , rot_s( n/2 + 1 , 0.0 );
@@ -699,18 +661,17 @@ namespace motif {
 		    const double or_ = ospec[f][2*k] , oi = ospec[f][2*k+1];
 		    if ( k >= 1 && k <= kmax )
 		      {
-			bf->X[k][0] = or_ * rot_c[k] - oi * rot_s[k];
-			bf->X[k][1] = or_ * rot_s[k] + oi * rot_c[k];
+			bf->out[k] = { or_ * rot_c[k] - oi * rot_s[k], or_ * rot_s[k] + oi * rot_c[k] };
 		      }
-		    else { bf->X[k][0] = or_; bf->X[k][1] = oi; }
+		    else { bf->out[k] = { or_, oi }; }
 		  }
-		fftw_execute( bf->inv );
+		bf->inverse();
 		double * y = &out.X[f][blk.start];
 		const double inv = 1.0 / n;
 		double df = 0;
 		for (int i=0; i<n; i++)
 		  {
-		    const double v = bf->x[i] * inv;
+		    const double v = bf->in[i] * inv;
 		    df += ( v - y[i] ) * ( v - y[i] );
 		    y[i] = v;
 		  }
@@ -734,7 +695,7 @@ namespace motif {
 	    for (int i=0; i<n; i++) out.X[f][blk.start+i] = ystage[f][i];
       }
 
-    for (std::map<int,block_fft_t*>::iterator pi = plans.begin(); pi != plans.end(); ++pi)
+    for (std::map<int,fft_state_t*>::iterator pi = plans.begin(); pi != plans.end(); ++pi)
       delete pi->second;
   }
 
@@ -1618,9 +1579,8 @@ namespace motif {
     std::vector<std::vector<std::vector<double> > > Pxy_re( nf ) , Pxy_im( nf );
     for (int i=0; i<nf; i++) { Pxy_re[i].assign( nf , std::vector<double>( nbin , 0 ) ); Pxy_im[i] = Pxy_re[i]; }
     {
-      double * in = (double*)fftw_malloc( sizeof(double) * seglen );
-      fftw_complex * out = (fftw_complex*)fftw_malloc( sizeof(fftw_complex) * nbin );
-      fftw_plan pl = fftw_plan_dft_r2c_1d( seglen , in , out , FFTW_ESTIMATE );
+      std::vector<double> in(seglen);
+      std::vector<luna_fft::complex> out(nbin);
       std::vector<double> w( seglen );
       for (int i=0; i<seglen; i++) w[i] = 0.5 - 0.5 * std::cos( 2 * M_PI * i / ( seglen - 1 ) );
       std::vector<std::vector<double> > Xr( nf , std::vector<double>( nbin ) ) , Xi = Xr;
@@ -1632,8 +1592,8 @@ namespace motif {
 	      for (int f=0; f<nf; f++)
 		{
 		  for (int i=0; i<seglen; i++) in[i] = ( s.X[f][B.start+o+i] - mu[f] ) * w[i];
-		  fftw_execute( pl );
-		  for (int k=0; k<nbin; k++) { Xr[f][k] = out[k][0]; Xi[f][k] = out[k][1]; Pxx[f][k] += out[k][0]*out[k][0] + out[k][1]*out[k][1]; }
+		  luna_fft::r2c(seglen, in, out);
+		  for (int k=0; k<nbin; k++) { Xr[f][k] = out[k].real(); Xi[f][k] = out[k].imag(); Pxx[f][k] += out[k].real()*out[k].real() + out[k].imag()*out[k].imag(); }
 		}
 	      for (int a=0; a<nf; a++)
 		for (int c=a+1; c<nf; c++)
@@ -1644,7 +1604,6 @@ namespace motif {
 		    }
 	    }
 	}
-      fftw_destroy_plan( pl ); fftw_free( in ); fftw_free( out );
     }
 
     auto in_band = [&]( int k , int bi ) {

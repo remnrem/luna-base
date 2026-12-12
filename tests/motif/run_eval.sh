@@ -7,9 +7,7 @@
 # Run from the luna-base directory after `make`.  Output goes to stdout.
 set -e
 OUT=${OUT:-./motif_sim}
-FFTW_INC=${FFTW_INC:-/opt/homebrew/include}
-FFTW_LIB=${FFTW_LIB:-/opt/homebrew/lib}
-g++ -O2 -std=gnu++17 -I. -I"$FFTW_INC" tests/motif_sim.cc dynamics/motif-core.o -L"$FFTW_LIB" -lfftw3 -o "$OUT"
+g++ -O2 -std=gnu++17 -pthread -I. tests/motif_sim.cc dynamics/motif-core.o fftw/transform.cpp -o "$OUT"
 
 "$OUT" score=soft                      # E1-E5: nulls x scores, seeds, sensitivity, blocks, transfer
 "$OUT" iaaft iaaft-hos iaaft-conv recur  # E7, E8, E10, E12 (synthetic parts)

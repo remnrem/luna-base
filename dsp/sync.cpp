@@ -99,7 +99,6 @@ void dsptools::sync( edf_t & edf , param_t & param )
       const std::vector<double> * d = slice.pdata();
       int index_length = d->size();
       real_FFT fftseg( index_length , index_length , sr , WINDOW_NONE );
-      fftseg.apply( &((*d)[0]) , index_length );
       int my_N = fftseg.cutoff;
       
       while ( 1 ) 
@@ -125,17 +124,9 @@ void dsptools::sync( edf_t & edf , param_t & param )
 	      
 	      if ( index_length != d->size() ) Helper::halt( "internal error in sync() " );
 	      
-	      fftseg.apply( &((*d)[0]) , index_length );
-	      
-	      // Extract the raw transform
-	      std::vector<std::complex<double> > t = fftseg.transform();
-
-	      if ( my_N != fftseg.cutoff ) Helper::halt( "internal error in sync() " );
-	      
-	      // Extract the raw transform scaled by 1/n
-	      //	  std::vector<std::complex<double> > t2 = fftseg.scaled_transform();
-	      
-	      for (int f=0;f<my_N;f++)
+              fftseg.execute(d->data(), index_length);
+              const auto &t = fftseg.coefficients();
+              for (int f=0;f<my_N;f++)
 		ekop( f , s ) = std::arg( t[f] );
 	      
 	      // next signal

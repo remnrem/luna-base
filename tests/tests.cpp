@@ -22,7 +22,7 @@
 // Luna integrated test suite
 // Invocation: luna __LUNA_TESTS__ [group] [verbose]
 //
-// Groups: all, signal, epoch, mask, filter, resample, psd, spindles,
+// Groups: all, signal, epoch, mask, fft, filter, resample, psd, spindles,
 //         hypno, annot, write, script, eval, lunapi, segsrv, plm, sigdyn, lgbm, dpp,
 //         dpp-fit (HAS_LGBM builds only)
 //
@@ -900,6 +900,117 @@ static void test_mask( lunapi_t * eng,
     m << "dur before=" << dur_before << " after=" << dur_after << " (exp≈3000s)";
     record(R,"mask/re-duration", dur_after < dur_before && approx_equal(dur_after,3000.0,60.0), m.str(), V);
   } catch(std::exception & e) { record(R,"mask/re-duration",false,e.what(),V); }
+}
+
+static void test_fft(lunapi_t *, std::vector<test_result_t> &R, bool V)
+{
+  using luna_fft::direction;
+  using complex_t = luna_fft::complex;
+  try {
+    double worst = 0;
+    auto compare = [&](complex_t a, complex_t b) {
+      const double error = std::abs(a - b);
+      if (!std::isfinite(error)) throw std::runtime_error("nonfinite transform");
+      worst = std::max(worst, error);
+    };
+    for (int n : {1, 2, 7, 16, 31, 64, 257})
+      {
+        const int bins = n/2 + 1;
+        const int batch = 17;
+        std::vector<double> x(n*batch), recovered(n*batch);
+        std::vector<complex_t> z(n*batch), spectrum(bins*batch), full(n*batch);
+        for (int i = 0; i < n*batch; ++i)
+          {
+            x[i] = std::sin(0.17*i) + 0.3;
+            z[i] = {x[i], std::cos(0.37*i)};
+          }
+        const auto original = x;
+        luna_fft::r2c(n, x, spectrum, batch);
+        luna_fft::c2c(n, z, full, direction::forward, batch);
+        for (int row : {0, 1, batch-1})
+          for (int k = 0; k < n; ++k)
+            {
+              complex_t real_sum{}, complex_sum{};
+              for (int j = 0; j < n; ++j)
+                {
+                  const auto w = std::polar(1., -2*M_PI*j*k/n);
+                  real_sum += x[row*n+j] * w;
+                  complex_sum += z[row*n+j] * w;
+                }
+              if (k < bins) compare(real_sum, spectrum[row*bins+k]);
+              compare(complex_sum, full[row*n+k]);
+            }
+        const auto saved = spectrum;
+        luna_fft::c2r(n, spectrum, recovered, batch);
+        luna_fft::c2c(n, full, full, direction::backward, batch);
+        if (x != original || spectrum != saved) throw std::runtime_error("FFT changed borrowed input");
+        for (int i = 0; i < n*batch; ++i)
+          {
+            compare(recovered[i] / n, x[i]);
+            compare(full[i] / double(n), z[i]);
+          }
+
+        real_FFT forward(n, n, 128);
+        forward.apply(x.data(), n);
+        const auto mirrored = forward.transform();
+        for (int k = bins; k < n; ++k) compare(mirrored[k], std::conj(mirrored[n-k]));
+        real_iFFT inverse(n, n, 128);
+        inverse.apply(forward.coefficients());
+        const auto restored = inverse.inverse();
+        for (int i = 0; i < n; ++i) compare(restored[i], x[i]);
+      }
+    record(R, "fft/direct-and-batched", worst < 1e-9, "direct DFT and inverse round trips", V);
+  } catch (const std::exception &e) { record(R, "fft/direct-and-batched", false, e.what(), V); }
+
+  try {
+    std::vector<complex_t> z(9);
+    bool short_buffer = false, overlap = false;
+    try { luna_fft::c2c(10, z, z, direction::forward); }
+    catch (const std::invalid_argument &) { short_buffer = true; }
+    try { luna_fft::c2c(8, z, {z.data()+1, 8}, direction::forward); }
+    catch (const std::invalid_argument &) { overlap = true; }
+    record(R, "fft/buffer-extents", short_buffer && overlap, "short and overlapping buffers", V);
+  } catch (const std::exception &e) { record(R, "fft/buffer-extents", false, e.what(), V); }
+
+  try {
+    // 35 windows force a partial final batch. Six raw bins leave one unpaired.
+    std::vector<double> x(180);
+    for (int i = 0; i < 180; ++i) x[i] = std::sin(i*0.13) + i*0.01;
+    PWELCH pw(x, 10, 1, 35, WINDOW_HANN, false, false, true);
+    real_FFT fft(10, 10, 10, WINDOW_HANN);
+    std::vector<double> expected(4);
+    for (int i = 0; i < 35; ++i)
+      {
+        fft.apply(x.data() + 5*i, 10);
+        expected[0] += fft.X[0];
+        expected[1] += (fft.X[1] + fft.X[2]) / 2;
+        expected[2] += (fft.X[3] + fft.X[4]) / 2;
+        expected[3] += fft.X[5];
+      }
+    bool ok = pw.freq == std::vector<double>({0, 2, 4, 5}) && pw.psd.size() == 4;
+    for (int f = 0; ok && f < 4; ++f) ok = std::abs(pw.psd[f] - expected[f]/35) < 1e-12;
+    record(R, "fft/welch-adjacent", ok, "adjacent bins and partial batch", V);
+  } catch (const std::exception &e) { record(R, "fft/welch-adjacent", false, e.what(), V); }
+
+  try {
+    const std::vector<double> taps{0.1, -0.3, 0.5, -0.3, 0.1};
+    fir_impl_t fir(taps);
+    std::vector<double> x(43);
+    for (int i = 0; i < 43; ++i) x[i] = std::cos(0.6*i) + (i == 10 ? 5. : 0.);
+    double worst = 0;
+    for (int block : {0, 1, 10, 43})
+      {
+        auto result = fir.blocked_fft_filter(x, block);
+        for (int i = 0; i < 43; ++i)
+          {
+            double expected = 0;
+            for (int j = 0; j < 5; ++j)
+              if (i+2-j >= 0 && i+2-j < 43) expected += taps[j] * x[i+2-j];
+            worst = std::max(worst, std::abs(result.at(i) - expected));
+          }
+      }
+    record(R, "fft/direct-fir", worst < 1e-12, "centered convolution and short blocks", V);
+  } catch (const std::exception &e) { record(R, "fft/direct-fir", false, e.what(), V); }
 }
 
 // ============================================================
@@ -8481,6 +8592,7 @@ void proc_tests( const std::string & group, const bool verbose )
   RUN("signal",   test_signal)
   RUN("epoch",    test_epoch)
   RUN("mask",     test_mask)
+  RUN("fft",      test_fft)
   RUN("filter",   test_filter)
   RUN("resample", test_resample)
   RUN("psd",      test_psd)

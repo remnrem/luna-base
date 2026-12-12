@@ -46,12 +46,9 @@ struct psi_t {
     if ( seglen > eplen )
       Helper::halt( "epoch length is smaller than segment length" );
 
-    // populate frequency index given fs and seglen
-    // windowing is done manually by PSI routine
-    fftseg.init( seglen , seglen , fs , WINDOW_NONE );
-    frqs.clear();
-    for (int i=0; i<fftseg.cutoff; i++)
-      frqs.push_back( fftseg.frq[i] );
+    if (seglen < 2 || fs <= 0) Helper::halt("invalid PSI segment or sampling rate");
+    const double duration = seglen / double(fs);
+    for (int i = 0; i <= seglen/2; ++i) frqs.push_back(i / duration);
   }
   
   int max_freq_idx()
@@ -122,7 +119,6 @@ struct psi_t {
 
   int nchan; // number of channels
 
-  real_FFT fftseg;
   
   qdynam_t * qd;
   int qe; // this epoch (as psi_t() is called per epoch)

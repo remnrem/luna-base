@@ -21,7 +21,7 @@
 
 #include "fftwrap.h"
 
-#include "fftw3.h"                                                                                                                                                                       
+#include <algorithm>
 
 #include "edf/edf.h"
 #include "timeline/timeline.h"
@@ -41,257 +41,141 @@ extern writer_t writer;
 // Complex FFT
 //
 
-void FFT::reset() 
+namespace {
+void check_sizes(int samples, int length, double rate)
 {
-  fftw_destroy_plan(p);
-  fftw_free(in);
-  fftw_free(out);
+  if (samples <= 0 || length < samples || rate <= 0)
+    Helper::halt("invalid FFT sample count, transform size or sampling rate");
 }
 
-FFT::~FFT() 
-{    
-  fftw_destroy_plan(p);
-  fftw_free(in);
-  fftw_free(out);
+std::vector<double> make_window(int n, window_function_t window)
+{
+  if (window == WINDOW_TUKEY50) return MiscMath::tukey_window(n, 0.5);
+  if (window == WINDOW_HANN) return MiscMath::hann_window(n);
+  if (window == WINDOW_HAMMING) return MiscMath::hamming_window(n);
+  return {};
 }
 
-
-void FFT::init( int Ndata_, int Nfft_, int Fs_ , fft_t type_ , window_function_t window_ )
+double power_scale(const std::vector<double> &weights, int samples, double rate)
 {
-  
-  Ndata = Ndata_;
-  Nfft = Nfft_;
-  Fs = Fs_;
-  type = type_;
-  window = window_;
-
-  if ( Ndata > Nfft ) Helper::halt( "Ndata cannot be larger than Nfft" );
-
-  // Allocate storage for input/output
-  in = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * Nfft);
-  if ( in == NULL ) Helper::halt( "FFT failed to allocate input buffer" );
-  
-  out = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * Nfft);
-  if ( out == NULL ) Helper::halt( "FFT failed to allociate output buffer" );
-
-  // Initialise (probably not necessary, but do anyway)
-  for (int i=0;i<Nfft;i++) { in[i][0] = in[i][1] = 0; }
-  
-  // Generate plan
-  p = fftw_plan_dft_1d( Nfft, in, out , type == FFT_FORWARD ? FFTW_FORWARD : FFTW_BACKWARD , FFTW_ESTIMATE );
-
-  //
-  // We want to return only the positive spectrum, so set the cut-off
-  //
-  
-  cutoff = Nfft % 2 == 0 ? Nfft/2+1 : (Nfft+1)/2 ;
-  X.resize(cutoff,0);
-  mag.resize(cutoff,0);
-  frq.resize(cutoff,0);
-
-  //
-  // Scale frequencies appropriately (not used in calculation, just for output)
-  //
-
-  double T = Nfft/(double)Fs;
-
-  for (int i=0;i<cutoff;i++) frq[i] = i/T;
-  
-  //
-  // Normalisation factor for PSD  (1/value)
-  // i.e. equiv. to 1/(N.Fs) in unweighted case, otherwise
-  // we take the window into account
-  //
-
-  w.resize( Ndata , 1 ); // i.e. default of no window
-
-  normalisation_factor = 0;  
-  if      ( window == WINDOW_TUKEY50 ) w = MiscMath::tukey_window(Ndata,0.5);
-  else if ( window == WINDOW_HANN )    w = MiscMath::hann_window(Ndata);
-  else if ( window == WINDOW_HAMMING ) w = MiscMath::hamming_window(Ndata);
-  
-  for (int i=0;i<Ndata;i++) normalisation_factor += w[i] * w[i];
-  normalisation_factor *= Fs;  
-  normalisation_factor = 1.0/normalisation_factor;
-  //std::cout << "normalisation_factor = " << normalisation_factor << "\n";
-    
-} 
-
-bool FFT::apply( const std::vector<double> & x )
-{
-  return apply( &(x[0]) , x.size() );
+  double energy = weights.empty() ? samples : 0;
+  for (double weight : weights) energy += weight * weight;
+  return 1. / (energy * rate);
 }
-  
 
-bool FFT::apply( const double * x , const int n )
+template<typename Spectrum>
+void init_bins(Spectrum &fft, int length, double rate)
 {
+  fft.cutoff = length / 2 + 1;
+  fft.X.assign(fft.cutoff, 0);
+  fft.mag.assign(fft.cutoff, 0);
+  fft.frq.resize(fft.cutoff);
+  const double duration = length / rate;
+  for (int i = 0; i < fft.cutoff; ++i) fft.frq[i] = i / duration;
+}
 
-  //
-  // Load up (windowed) input buffer
-  //
-  
-  if ( window == WINDOW_NONE )
-    for (int i=0;i<Ndata;i++) { in[i][0] = x[i];  in[i][1] = 0; } 
-  else
-    for (int i=0;i<Ndata;i++) { in[i][0] = x[i] * w[i]; in[i][1] = 0; } 
-
-  for (int i=Ndata;i<Nfft;i++) { in[i][0] = 0;  in[i][1] = 0;  } 
-  
-  //
-  // Execute actual FFT
-  // 
-  
-  fftw_execute(p);
-  
-
-  //
-  // Calculate PSD
-  //
-
-  //
-  // psdx = (1/(Fs*N)) * abs(xdft).^2;
-  // where abs() is complex sqrt(a^2+b^2)
-  //
-
-  for (int i=0;i<cutoff;i++)
+template<typename Spectrum>
+void summarize(Spectrum &fft, const std::vector<luna_fft::complex> &out, double scale,
+               int length, double rate)
+{
+  if (fft.cutoff != length / 2 + 1) init_bins(fft, length, rate);
+  for (int i = 0; i < fft.cutoff; ++i)
     {
-      
-      double a = out[i][0];
-      double b = out[i][1];
-      
-      X[i] =  ( a*a + b*b ) * normalisation_factor;
-      mag[i] = sqrt( a*a + b*b );
- 
-      // not for DC and Nyquist, but otherwise
-      // double all entries (i.e. to preserve
-      // total power, as here we have the one-
-      // sided PSD
-      
-      if ( i > 0 && i < cutoff-1 ) X[i] *= 2;
-      
-      //      std::cout << "det " << mag[i] << "\t" << X[i] << "\t" << ( a*a + b*b ) << "\n";
-      
+      const double power = std::norm(out[i]);
+      fft.mag[i] = std::sqrt(power);
+      fft.X[i] = power * scale;
+      // Preserve Luna's existing one-sided convention, including odd lengths.
+      if (i > 0 && i < fft.cutoff - 1) fft.X[i] *= 2;
     }
-  
+}
+
+template<typename Spectrum>
+void merge_bins(Spectrum &fft)
+{
+  // Keep DC, use the upper frequency for each pair, retain a trailing singleton.
+  int dst = 1;
+  for (int i = 1; i < fft.cutoff; i += 2)
+    {
+      const int last = std::min(i + 1, fft.cutoff - 1);
+      fft.frq[dst] = fft.frq[last];
+      fft.X[dst++] = (fft.X[i] + fft.X[last]) * 0.5;
+    }
+  fft.frq.resize(dst);
+  fft.X.resize(dst);
+  fft.cutoff = dst;
+}
+}
+
+void FFT::reset() { *this = FFT(); }
+
+void FFT::init(int samples, int length, int rate, fft_t kind, window_function_t taper)
+{
+  check_sizes(samples, length, rate);
+  Ndata = samples;
+  Nfft = length;
+  Fs = rate;
+  type = kind;
+  w = make_window(samples, taper);
+  normalisation_factor = power_scale(w, samples, rate);
+  out.resize(length);
+  init_bins(*this, length, rate);
+}
+
+bool FFT::apply(const std::vector<double> &x)
+{
+  return apply(x.data(), x.size());
+}
+
+bool FFT::apply(const double *x, int n)
+{
+  if (!x || n < Ndata) Helper::halt("short FFT input");
+  in.resize(Nfft);
+  for (int i = 0; i < Ndata; ++i) in[i] = w.empty() ? x[i] : x[i] * w[i];
+  std::fill(in.begin() + Ndata, in.end(), 0.);
+  return apply(in);
+}
+
+bool FFT::apply(const std::vector<luna_fft::complex> &x)
+{
+  if (x.size() < Ndata || x.size() > Nfft) Helper::halt("invalid complex FFT input");
+  const auto *src = &x;
+  if (Ndata < Nfft && &x != &in)
+    {
+      in.resize(Nfft);
+      std::copy_n(x.begin(), Ndata, in.begin());
+      std::fill(in.begin() + Ndata, in.end(), 0.);
+      src = &in;
+    }
+  const auto dir = type == FFT_FORWARD ? luna_fft::direction::forward : luna_fft::direction::backward;
+  luna_fft::c2c(Nfft, *src, out, dir);
+  summarize(*this, out, normalisation_factor, Nfft, Fs);
   return true;
-
 }
 
+std::vector<luna_fft::complex> FFT::transform() const { return out; }
 
-bool FFT::apply( const std::vector<std::complex<double> > & x )
+std::vector<luna_fft::complex> FFT::scaled_transform() const
 {
-
-  const int n = x.size();
-  
-  if ( n > Nfft ) Helper::halt( "error in FFT" );
-  
-  for (int i=0;i<Ndata;i++)
-    {
-      in[i][0] = std::real( x[i] );
-      in[i][1] = std::imag( x[i] );	
-    }    
-
-  // zero-pad any remainder
-  for (int i=Ndata;i<Nfft;i++)
-    {
-      in[i][0] =  in[i][1] = 0;
-    }
-
-  fftw_execute(p);
-
-  //
-  // Calculate PSD
-  //
-
-  //
-  // psdx = (1/(Fs*N)) * abs(xdft).^2;
-  // where abs() is complex sqrt(a^2+b^2)
-  //
-
-  for (int i=0;i<cutoff;i++)
-    {
-      
-      double a = out[i][0];
-      double b = out[i][1];
-      
-      X[i] =  ( a*a + b*b ) * normalisation_factor;
-      mag[i] = sqrt( a*a + b*b );
-
-      // not for DC and Nyquist, but otherwise
-      // double all entries (i.e. to preserve
-      // total power, as here we have the one-
-      // sided PSD
-      
-      if ( i > 0 && i < cutoff-1 ) X[i] *= 2;
-      
-    }
-  
-  return true;
-
-}
-
-
-std::vector<std::complex<double> > FFT::transform() const
-{
-  std::vector<std::complex<double> > r(Nfft);
-  for (int i=0;i<Nfft;i++) 
-    r[i] = std::complex<double>( out[i][0] , out[i][1] );
-  return r;
-}
-
-std::vector<std::complex<double> > FFT::scaled_transform() const
-{
-  // or Ndata?  check
-  const double fac = 1.0 / (double)Nfft;
-  std::vector<std::complex<double> > r(Nfft);
-  for (int i=0;i<Nfft;i++) 
-    r[i] = std::complex<double>( out[i][0] * fac , out[i][1] * fac );
-  return r;
+  auto result = out;
+  for (auto &value : result) value *= 1. / Nfft;
+  return result;
 }
 
 std::vector<double> FFT::inverse() const
 {
-  // from an IFFT, get the REAL values and divide by N, i.e. this
-  // should mirror the input data when the input data are REAL  
-  std::vector<double> r(Nfft);
-  for (int i=0;i<Nfft;i++) r[i] = out[i][0] / (double)Nfft;
-  return r;
+  auto result = unscaled_inverse();
+  for (auto &value : result) value /= Nfft;
+  return result;
 }
 
 std::vector<double> FFT::unscaled_inverse() const
 {
-  std::vector<double> r(Nfft);
-  for (int i=0;i<Nfft;i++) r[i] = out[i][0] ;
-  return r;
+  std::vector<double> result(Nfft);
+  for (int i = 0; i < Nfft; ++i) result[i] = out[i].real();
+  return result;
 }
 
-
-void FFT::average_adjacent()
-{
-  
-  // nb. SpectralTrainFig does not average the frequency values but
-  // rather gives the higer one of each pair (except DC)
-  
-  // need to reset 'cut-off' also 
-  std::vector<double> frq2;
-  std::vector<double> X2;
-  
-  // keep first (DC/0Hz) value
-  frq2.push_back( frq[0] );
-  X2.push_back( X[0] );
-  
-  for (int i=1;i<cutoff;i+=2)
-    {
-      frq2.push_back( frq[i+1] );  // Note: not average; this mirrors DD
-      X2.push_back( ( X[i] + X[i+1] ) / 2.0 );
-    }
-
-  X = X2;
-  frq = frq2;
-  cutoff = X.size();
-
-}
-
+void FFT::average_adjacent() { merge_bins(*this); }
 
 bool FFT::add( frequency_band_t band , double f )
 {
@@ -314,201 +198,115 @@ double FFT::width( frequency_band_t band )
 //
 // --------------------------------------------------------------------------
 
-void real_FFT::reset() 
+void real_FFT::reset() { *this = real_FFT(); }
+
+void real_FFT::init(int samples, int length, double rate, window_function_t taper)
 {
-  fftw_destroy_plan(p);
-  fftw_free(in);
-  fftw_free(out);
+  check_sizes(samples, length, rate);
+  Ndata = samples;
+  Nfft = length;
+  Fs = rate;
+  w = make_window(samples, taper);
+  normalisation_factor = power_scale(w, samples, rate);
+  init_bins(*this, length, rate);
+  out.resize(cutoff);
 }
 
-real_FFT::~real_FFT() 
-{    
-  fftw_destroy_plan(p);
-  fftw_free(in);
-  fftw_free(out);
+bool real_FFT::apply(const std::vector<double> &x)
+{
+  return apply(x.data(), x.size());
 }
 
-
-void real_FFT::init( int Ndata_, int Nfft_, double Fs_ , window_function_t window_ )
+void real_FFT::execute(const double *x, int n)
 {
-  
-  Ndata = Ndata_;
-  Nfft = Nfft_;
-  Fs = Fs_;
-  window = window_;
-
-  if ( Ndata > Nfft ) Helper::halt( "Ndata cannot be larger than Nfft" );
-  if ( Fs <= 0 ) Helper::halt( "sample rate must be > 0 in real_FFT::init()" );
-
-  // Allocate storage for input/output
-  in = (double*) fftw_malloc(sizeof(double) * Nfft);
-  if ( in == NULL ) Helper::halt( "FFT failed to allocate input buffer" );
-  
-  out = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * Nfft);
-  if ( out == NULL ) Helper::halt( "FFT failed to allociate output buffer" );
-
-  // Initialise (probably not necessary, but do anyway)
-  for (int i=0;i<Nfft;i++) { in[i] = 0; }
-  
-  // Generate plan: nb. r2c 1D plan
-  p = fftw_plan_dft_r2c_1d( Nfft, in, out , FFTW_ESTIMATE ) ;
-
-  // We want to return only the positive spectrum, so set the cut-off  
-  cutoff = Nfft % 2 == 0 ? Nfft/2+1 : (Nfft+1)/2 ;
-  X.resize(cutoff,0);
-  mag.resize(cutoff,0);
-  frq.resize(cutoff,0);
-
-  //
-  // Scale frequencies appropriately (not used in calculation, just for output)
-  //
-
-  double T = Nfft/(double)Fs;
-
-  for (int i=0;i<cutoff;i++) frq[i] = i/T;
-  
-  //
-  // Normalisation factor for PSD  (1/value)
-  // i.e. equiv. to 1/(N.Fs) in unweighted case, otherwise
-  // we take the window into account
-  //
-
-  w.resize( Ndata , 1 ); // i.e. default of no window
-  
-  normalisation_factor = 0;  
-  if      ( window == WINDOW_TUKEY50 ) w = MiscMath::tukey_window(Ndata,0.5);
-  else if ( window == WINDOW_HANN )    w = MiscMath::hann_window(Ndata);
-  else if ( window == WINDOW_HAMMING ) w = MiscMath::hamming_window(Ndata);
-  
-  for (int i=0;i<Ndata;i++) normalisation_factor += w[i] * w[i];
-  normalisation_factor *= Fs;  
-  normalisation_factor = 1.0/normalisation_factor;
-  
-}
-
-bool real_FFT::apply( const std::vector<double> & x )
-{
-  return apply( &(x[0]) , x.size() );
-}
-  
-
-bool real_FFT::apply( const double * x , const int n )
-{
-
-  //
-  // Load up (windowed) input buffer
-  //
-  
-  if ( window == WINDOW_NONE )
-    for (int i=0;i<Ndata;i++) in[i] = x[i];  
-  else
-    for (int i=0;i<Ndata;i++) in[i] = x[i] * w[i];
-
-  // zero-padding
-  for (int i=Ndata;i<Nfft;i++) in[i] = 0;  
-
-
-  //
-  // Temp output
-  //
-
-  // if ( 1 )
-  //   for (int i=0;i<Ndata; i++) std::cout << w[i] << "\n";
-
-  //
-  // Execute actual FFT
-  // 
-  
-  fftw_execute(p);
-  
-
-  //
-  // Calculate PSD
-  //
-
-  //
-  // psdx = (1/(Fs*N)) * abs(xdft).^2;
-  // where abs() is complex sqrt(a^2+b^2)
-  //
-
-  for (int i=0;i<cutoff;i++)
+  if (!x || n < Ndata) Helper::halt("short real FFT input");
+  if (w.empty() && Ndata == Nfft)
     {
-      
-      double a = out[i][0];
-      double b = out[i][1];
-      
-      X[i] =  ( a*a + b*b ) * normalisation_factor;
-      mag[i] = sqrt( a*a + b*b );
- 
-      // not for DC and Nyquist, but otherwise
-      // double all entries (i.e. to preserve
-      // total power, as here we have the one-
-      // sided PSD
-      
-      if ( i > 0 && i < cutoff-1 ) X[i] *= 2;
-       
-      
+      luna_fft::r2c(Nfft, {x, std::size_t(n)}, out);
+      return;
     }
-  
+  in.resize(Nfft);
+  for (int i = 0; i < Ndata; ++i) in[i] = w.empty() ? x[i] : x[i] * w[i];
+  std::fill(in.begin() + Ndata, in.end(), 0.);
+  luna_fft::r2c(Nfft, in, out);
+}
+
+int real_FFT::batch_size(int rows) const
+{
+  // Up to 4 MiB of real+complex scratch, or one transform if larger.
+  if (Nfft <= 0) Helper::halt("uninitialized real FFT");
+  return std::min(rows, std::min(32, std::max(1, 262144 / Nfft)));
+}
+
+void real_FFT::power_batch(const double *samples, int step, int rows, double *power,
+                           const double *tapers)
+{
+  const int bins = Nfft/2 + 1;
+  if (!samples || !power || rows <= 0 || step < 0 || rows > batch_size(rows))
+    Helper::halt("invalid spectral batch");
+  const auto size = std::size_t(rows) * Nfft;
+  const double *src = samples;
+  if (tapers || !w.empty() || Ndata != Nfft || (rows > 1 && step != Nfft))
+    {
+      in.resize(size);
+      for (int r = 0; r < rows; ++r)
+        {
+          const auto *x = samples + std::size_t(r) * step;
+          auto *dst = in.data() + std::size_t(r) * Nfft;
+          const auto *weights = tapers ? tapers + std::size_t(r) * Ndata : w.data();
+          if (tapers || !w.empty())
+            for (int i = 0; i < Ndata; ++i) dst[i] = x[i] * weights[i];
+          else std::copy_n(x, Ndata, dst);
+          std::fill(dst + Ndata, dst + Nfft, 0.);
+        }
+      src = in.data();
+    }
+  out.resize(std::size_t(rows) * bins);
+  luna_fft::r2c(Nfft, {src, size}, out, rows);
+  for (int row = 0; row < rows; ++row)
+    {
+      const auto offset = std::size_t(row) * bins;
+      for (int f = 0; f < bins; ++f)
+        {
+          const auto index = offset + f;
+          power[index] = std::norm(out[index]) * normalisation_factor;
+          if (f > 0 && f < bins-1) power[index] *= 2;
+        }
+    }
+  out.resize(bins);
+}
+
+bool real_FFT::apply(const double *x, int n)
+{
+  execute(x, n);
+  summarize(*this, out, normalisation_factor, Nfft, Fs);
   return true;
-
 }
 
-
-std::vector<std::complex<double> > real_FFT::transform() const
+std::vector<luna_fft::complex> real_FFT::transform() const
 {
-  std::vector<std::complex<double> > r(Nfft);
-  for (int i=0;i<Nfft;i++) 
-    r[i] = std::complex<double>( out[i][0] , out[i][1] );
-  return r;
+  // Legacy callers expect N values. Only the nonnegative bins are stored.
+  std::vector<luna_fft::complex> result(Nfft);
+  std::copy(out.begin(), out.end(), result.begin());
+  for (int i = out.size(); i < Nfft; ++i) result[i] = std::conj(out[Nfft-i]);
+  return result;
 }
 
-std::vector<std::complex<double> > real_FFT::scaled_transform() const
+std::vector<luna_fft::complex> real_FFT::scaled_transform() const
 {
-  // or Ndata?  check
-  const double fac = 1.0 / (double)Nfft;
-  std::vector<std::complex<double> > r(Nfft);
-  for (int i=0;i<Nfft;i++) 
-    r[i] = std::complex<double>( out[i][0] * fac , out[i][1] * fac );
-  return r;
+  auto result = transform();
+  for (auto &value : result) value *= 1. / Nfft;
+  return result;
 }
 
 std::vector<double> real_FFT::inverse() const
 {
-  // from an IFFT, get the REAL values and divide by N, i.e. this
-  // should mirror the input data when the input data are REAL  
-  std::vector<double> r(Nfft);
-  for (int i=0;i<Nfft;i++) r[i] = out[i][0] / (double)Nfft;
-  return r;
+  std::vector<double> result(Nfft);
+  for (int i = 0; i < Nfft; ++i) result[i] = out[std::min(i, Nfft-i)].real() / Nfft;
+  return result;
 }
 
-
-void real_FFT::average_adjacent()
-{
-  
-  // nb. SpectralTrainFig does not average the frequency values but
-  // rather gives the higer one of each pair (except DC)
-  
-  // need to reset 'cut-off' also 
-  std::vector<double> frq2;
-  std::vector<double> X2;
-  
-  // keep first (DC/0Hz) value
-  frq2.push_back( frq[0] );
-  X2.push_back( X[0] );
-  
-  for (int i=1;i<cutoff;i+=2)
-    {
-      frq2.push_back( frq[i+1] );  // Note: not average; this mirrors DD
-      X2.push_back( ( X[i] + X[i+1] ) / 2.0 );
-    }
-
-  X = X2;
-  frq = frq2;
-  cutoff = X.size();
-
-}
-
+void real_FFT::average_adjacent() { merge_bins(*this); }
 
 bool real_FFT::add( frequency_band_t band , double f )
 {
@@ -531,153 +329,41 @@ double real_FFT::width( frequency_band_t band )
 //
 // --------------------------------------------------------------------------
 
-void real_iFFT::reset() 
+void real_iFFT::reset() { *this = real_iFFT(); }
+
+void real_iFFT::init(int samples, int length, int rate, window_function_t)
 {
-  fftw_destroy_plan(p);
-  fftw_free(in);
-  fftw_free(out);
+  check_sizes(samples, length, rate);
+  Ndata = samples;
+  Nfft = length;
+  out.resize(length);
+  init_bins(*this, length, rate);
 }
 
-real_iFFT::~real_iFFT() 
-{    
-  fftw_destroy_plan(p);
-  fftw_free(in);
-  fftw_free(out);
-}
-
-void real_iFFT::init( int Ndata_, int Nfft_, int Fs_ , window_function_t window_ )
+bool real_iFFT::apply(const std::vector<luna_fft::complex> &x)
 {
-  
-  Ndata = Ndata_;
-  Nfft = Nfft_;
-  Fs = Fs_;
-  window = window_;
-
-  if ( Ndata > Nfft ) Helper::halt( "Ndata cannot be larger than Nfft" );
-
-  // Allocate storage for input/output
-  in = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * Nfft);
-  if ( in == NULL ) Helper::halt( "FFT failed to allociate output buffer" );
-
-  out = (double*) fftw_malloc(sizeof(double) * Nfft);
-  if ( out == NULL ) Helper::halt( "FFT failed to allocate input buffer" );
-  
-  // Initialise (probably not necessary, but do anyway)
-  for (int i=0;i<Nfft;i++) { in[i][0] = in[i][1] = 0; }
-  
-  // Generate plan: nb. c2r 1D plan  
-  p = fftw_plan_dft_c2r_1d( Nfft, in, out , FFTW_ESTIMATE );
-
-  // We want to return only the positive spectrum, so set the cut-off  
-  cutoff = Nfft % 2 == 0 ? Nfft/2+1 : (Nfft+1)/2 ;
-  X.resize(cutoff,0);
-  mag.resize(cutoff,0);
-  frq.resize(cutoff,0);
-
-  //
-  // Scale frequencies appropriately (not used in calculation, just for output)
-  //
-
-  double T = Nfft/(double)Fs;
-
-  for (int i=0;i<cutoff;i++) frq[i] = i/T;
-  
-  //
-  // Normalisation factor for PSD  (1/value)
-  // i.e. equiv. to 1/(N.Fs) in unweighted case, otherwise
-  // we take the window into account
-  //
-
-  w.resize( Ndata , 1 ); // i.e. default of no window
-  
-  normalisation_factor = 0;  
-  if      ( window == WINDOW_TUKEY50 ) w = MiscMath::tukey_window(Ndata,0.5);
-  else if ( window == WINDOW_HANN )    w = MiscMath::hann_window(Ndata);
-  else if ( window == WINDOW_HAMMING ) w = MiscMath::hamming_window(Ndata);
-  
-  for (int i=0;i<Ndata;i++) normalisation_factor += w[i] * w[i];
-  normalisation_factor *= Fs;  
-  normalisation_factor = 1.0/normalisation_factor;
-    
-} 
-
-
-bool real_iFFT::apply( const std::vector<std::complex<double> > & x )
-{
-
-  const int n = x.size();
-  
-  if ( n > Nfft ) Helper::halt( "error in FFT" );
-  
-  for (int i=0;i<Ndata;i++)
+  const int bins = Nfft / 2 + 1;
+  const int needed = std::min(Ndata, bins);
+  if (x.size() < needed || x.size() > Nfft) Helper::halt("invalid inverse FFT input");
+  if (needed < bins)
     {
-      in[i][0] = std::real( x[i] );
-      in[i][1] = std::imag( x[i] );	
-    }    
-
-  // zero-pad any remainder
-  for (int i=Ndata;i<Nfft;i++)
-    {
-      in[i][0] =  in[i][1] = 0;
+      std::vector<luna_fft::complex> padded(bins);
+      std::copy_n(x.begin(), needed, padded.begin());
+      luna_fft::c2r(Nfft, padded, out);
     }
-
-  fftw_execute(p);
-
-  //
-  // Calculate PSD
-  //
-
-  //
-  // psdx = (1/(Fs*N)) * abs(xdft).^2;
-  // where abs() is complex sqrt(a^2+b^2)
-  //
-
-  // for (int i=0;i<cutoff;i++)
-  //   {
-      
-  //     double a = out[i][0];
-  //     double b = out[i][1];
-      
-  //     X[i] =  ( a*a + b*b ) * normalisation_factor;
-  //     mag[i] = sqrt( a*a + b*b );
-
-  //     // not for DC and Nyquist, but otherwise
-  //     // double all entries (i.e. to preserve
-  //     // total power, as here we have the one-
-  //     // sided PSD
-      
-  //     if ( i > 0 && i < cutoff-1 ) X[i] *= 2;
-      
-  //    }
-
+  else luna_fft::c2r(Nfft, x, out);
   return true;
-
 }
-
-
-
 
 std::vector<double> real_iFFT::inverse() const
 {
-  // from an IFFT, get the REAL values and divide by N, i.e. this
-  // should mirror the input data when the input data are REAL  
-  std::vector<double> r(Nfft);
-  for (int i=0;i<Nfft;i++) r[i] = out[i] / (double)Nfft;
-  return r;
+  auto result = out;
+  for (auto &value : result) value /= Nfft;
+  return result;
 }
 
-std::vector<double> real_iFFT::unscaled_inverse() const
-{
-  std::vector<double> r(Nfft);
-  for (int i=0;i<Nfft;i++) r[i] = out[i] ;
-  return r;
-}
+std::vector<double> real_iFFT::unscaled_inverse() const { return out; }
 
-
-
-
-// --------------------------------------------------------------------------
-//
 // Welch algorithm
 //
 // --------------------------------------------------------------------------
@@ -785,187 +471,48 @@ void PWELCH::process()
   if ( segment_increment_points <= 0 )
     Helper::halt( "Welch segment increment is zero/negative; ensure overlap is less than segment size" );
   
-  // std::cout << "segment_size_points = " << segment_size_points << "\n"
-  // 	    << "noverlap_points = " << noverlap_points << "\n"
-  //   	    << "segment_increment_points = " << segment_increment_points << "\n";
-  
+  if (!data || segment_size_points > total_points)
+    Helper::halt("Welch requires at least one complete segment");
+  const int segments = 1 + (total_points - segment_size_points) / segment_increment_points;
+  const int length = use_nextpow2 ? MiscMath::nextpow2(segment_size_points) : segment_size_points;
+  real_FFT fft(segment_size_points, length, Fs, window);
+  if (!do_normalization) fft.norm_fac(1.0);
+  const int bins = fft.cutoff;
+  if (average_adj) fft.average_adjacent();
+  N = fft.cutoff;
+  freq = fft.frq;
+  psd.assign(N, 0);
 
-  //
-  // Check segment coverage: by default, all points must be covered
-  //  
-    
-  int seg_cnt = 1;
-  int last_point_plus_one = 0;
-  for (int p = 0; p <= total_points - segment_size_points ; p += segment_increment_points )
+  std::vector<std::vector<double>> tracker, lntracker;
+  if (use_median) tracker.assign(N, std::vector<double>(segments));
+  if (calc_seg_sd)
     {
-      //std::cout << "segment " << seg_cnt << "; p = " << p << " .. " << segment_size_points + p << "\n"; 
-      last_point_plus_one = p + segment_size_points;
-      ++seg_cnt;
-    }
-    
-
-  if ( last_point_plus_one > total_points )
-    //      if ( last_point_plus_one != total_points ) // i.e. allow if slightly shorter
-    {
-      
-      logger << "  specified Welch segment parameters:\n"
-	     << "     - segment size    = " << segment_size_points << " sample points\n"
-	     << "     - segment overlap = " << noverlap_points << " sample points\n"
-	     << "     - implied increment = " << segment_increment_points << " sample points\n"
-	     << "     - last covered point = " << last_point_plus_one << " (of " << total_points << ")\n";
-      
-      logger << " implied segments (in sample points): nb: overlap/increment may have been altered to fit\n"
-	     << " which is fine - Luna just requires an increment of an *integer* number of samples\n"
-	     << " (for a fixed total signal length, number of segments and segment length) can span the\n"
-	     << " whole region\n";
-      
-      int seg_cnt = 1;
-      int last_point_plus_one = 0;
-      for (int p = 0; p <= total_points - segment_size_points ; p += segment_increment_points )
-	{
-	  logger << "segment " << seg_cnt << "; p = " << p << " .. " << segment_size_points + p << "\n"; 
-	  last_point_plus_one = p + segment_size_points;
-	  ++seg_cnt;
-	}
-      
-      Helper::halt( "Welch segment size/increment does not span epoch fully" );
-      
+      lntracker.assign(N, std::vector<double>(segments));
+      psdsd.resize(N);
     }
 
-
-  
-  //
-  // Initial FFT
-  //
-  
-  real_FFT fft0( segment_size_points , use_nextpow2 ? MiscMath::nextpow2( segment_size_points ) : segment_size_points , Fs , window );
-      
-  if ( average_adj ) 
-    fft0.average_adjacent();
-
-  if ( ! do_normalization )
-    fft0.norm_fac( 1.0 );
-  
-  psd.resize( fft0.cutoff , 0 );
-  N = fft0.cutoff;
-  
-  freq.resize(N);
-  for (int f=0;f<N;f++)
-    freq[f] = fft0.frq[f];
-  
-  //
-  // Median/SD 
-  //
-  
-  std::vector<std::vector<double> > tracker;
-  std::vector<std::vector<double> > lntracker;
-
-  if ( calc_seg_sd || use_median )
+  const int batch = fft.batch_size(segments);
+  std::vector<double> powers(std::size_t(batch) * bins);
+  for (int start = 0; start < segments; start += batch)
     {
-      int segments = 0;
-      for (int p = 0; p <= total_points - segment_size_points ; p += segment_increment_points )
-	++segments;
-      
-      // freq x segment
-      if ( use_median ) 
-	{
-	  tracker.resize(N);
-	  for (int i=0; i<N; i++)
-	    tracker[i].resize( segments );
-	}
-      
-      // for CV, tracker natural log of segment power
-      if ( calc_seg_sd )
-	{
-	  lntracker.resize(N);
-          for (int i=0; i<N; i++)
-            lntracker[i].resize( segments );
-	  psdsd.resize( N );
-	}
+      const int count = std::min(batch, segments - start);
+      fft.power_batch(data + start * segment_increment_points, segment_increment_points,
+                      count, powers.data());
+      for (int row = 0; row < count; ++row)
+        {
+          const auto *p = powers.data() + std::size_t(row) * bins;
+          for (int i = 0; i < N; ++i)
+            {
+              double value = p[i];
+              if (average_adj && i)
+                value = (p[2*i-1] + p[std::min(2*i, bins-1)]) * 0.5;
+              psd[i] += value;
+              if (use_median) tracker[i][start+row] = value;
+              if (calc_seg_sd) lntracker[i][start+row] = std::log(value);
+            }
+        }
     }
 
-  
-  //
-  // Iterate over segments, performing individual FFT in each
-  //
-  
-  int segments = 0;
-  
-  //    std::cout << "total_points = " << total_points << "\n"
-  //    	    << "segment_size_points (NFFT) = " << segment_size_points << "\n"
-  //    	    << "segment_increment_points = " << segment_increment_points << "\n"
-  //     	    << "total_points - segment_size_points = " << total_points - segment_size_points << "\n";
-  
-  for (int p = 0; p <= total_points - segment_size_points ; p += segment_increment_points )
-    {
-      
-      ++segments;
-      
-      // std::cout << "seg " << segments << "\t" 
-      // 		<< p << " -- " << p + segment_size_points - 1 << "\n";
-      
-      // note -- this assumes no zero-padding will be applied, 
-      // and all segments passed must be of exactly size segment_size_points
-      
-      
-      //      FFT fft( nfft , Fs , FFT_FORWARD , window );
-      
-      if ( p + segment_size_points > total_points )
-	Helper::halt( "internal error in pwelch()" );
-      
-      const bool detrend = false;
-
-      const bool zerocentre = false;
-
-      if ( detrend )
-	{
-	  std::vector<double> y( segment_size_points );
-	  for (int j=0;j<segment_size_points;j++) y[j] = data[p+j];
-	  MiscMath::detrend(&y);      
-	  fft0.apply( y ); //wass fft.apply()
-	}
-      else if ( zerocentre )
-	{
-	  std::vector<double> y( segment_size_points );
-	  for (int j=0;j<segment_size_points;j++) y[j] = data[p+j];
-	  MiscMath::centre(&y);      
-	  fft0.apply( y ); //wass fft.apply()
-	}
-      else
-	{
-	  fft0.apply( &(data[p]) , segment_size_points ); //wass fft.apply()
-	}
-
-      //      std::cout << " average_adj = " << average_adj << "\n";
-      
-      if ( average_adj )
-	fft0.average_adjacent(); //wass fft.apply()
-      
-      int cutoff = fft0.cutoff;
-      
-      for (int i=0;i<fft0.cutoff;i++)
-	{
-	  //	  std::cout << "\n seg " << p << " " << i << " " << " " << fft0.frq[i] << " " << fft0.X[i] << "\n";
-	  psd[i] += fft0.X[i];
-	}
-      
-      if ( use_median ) 
-	{
-	  for (int i=0;i<fft0.cutoff;i++)
-	    tracker[i][segments-1] = fft0.X[i];
-	}
-
-      if ( calc_seg_sd )
-	{
-	  for (int i=0;i<fft0.cutoff;i++)
-            lntracker[i][segments-1] = log( fft0.X[i] ); // natural log
-	}
-
-      
-    } // next segment
-  
-
-  //
   // take average (mean or median) over segments
   //
 

@@ -28,7 +28,7 @@
 #include <cstdlib>
 #include <complex>
 
-#include "fftw3.h"
+
 #include "helper/helper.h"
 #include "eval.h"
 

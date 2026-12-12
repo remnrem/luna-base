@@ -366,7 +366,7 @@ void dsptools::design_ngaus( const double fs , const double f , const double fwh
   real_FFT fft;
   fft.init( n , n , fs );
   fft.apply( xx );
-  const std::vector<dcomp> X = fft.transform();
+  const auto &X = fft.coefficients();
 
   for (int i = 0; i < fft.cutoff; ++i)
     {
@@ -1360,49 +1360,20 @@ double fir_t::modZeroBessel(double x)
    writer.value( "FS" , sampFreq );
    writer.value( "NTAPS" , windowLength );
 
-   double *in;
-   fftw_complex *out;
-   fftw_plan plan;
-   int result = 0;
-
-   // If the window length is short, zero padding will be used
-   int fftSize = (windowLength < 2048) ? 2048 : windowLength;
-
-   // Calculate size of result data
-   int resultSize = (fftSize / 2) + 1;
-
-   // Allocate memory to hold input and output data
-   in = (double *) fftw_malloc(fftSize * sizeof(double));
-   out = (fftw_complex *) fftw_malloc(resultSize * sizeof(fftw_complex));
-   if (in == NULL || out == NULL) {
-     result = 1;
-     Helper::halt( "fir_t: could not allocate input/output data");
-     goto finalise;
-   }
-
-   // Create the plan and check for success
-   plan = fftw_plan_dft_r2c_1d(fftSize, in, out, FFTW_MEASURE); 
-   if (plan == NULL) {
-     result = 1;
-     Helper::halt( "fir_t: could not create plan" );
-     goto finalise;
-   }
-
-   // Copy window and add zero padding (if required)
-   int i;
-   for (i=0 ; i<windowLength ; i++) in[i] = window[i];
-   for ( ; i<fftSize ; i++) in[i] = 0;
-
-   // Perform fft
-   fftw_execute(plan);
+   const int fftSize = std::max(2048, windowLength);
+   const int resultSize = fftSize / 2 + 1;
+   std::vector<double> in(window);
+   in.resize(fftSize);
+   std::vector<dcomp> out(resultSize);
+   luna_fft::r2c(fftSize, in, out);
 
    // Output result
-   for (i=0 ; i<resultSize ; i++)
+   for (int i=0 ; i<resultSize ; i++)
      {
        double freq = sampFreq * i / fftSize;
-       double mag = sqrt(out[i][0] * out[i][0] + out[i][1] * out[i][1]);
+       double mag = std::abs(out[i]);
        double magdB = 20 * log10(mag);
-       double phase = atan2(out[i][1], out[i][0]);
+       double phase = std::arg(out[i]);
 
        writer.level( freq , globals::freq_strat );
        writer.value( "MAG" , mag );
@@ -1413,15 +1384,8 @@ double fir_t::modZeroBessel(double x)
 
    writer.unlevel( globals::freq_strat );
 
-   // Perform any cleaning up
-  finalise:
-   if (plan != NULL) fftw_destroy_plan(plan);
-   if (in != NULL) fftw_free(in);
-   if (out != NULL) fftw_free(out);
-
    writer.unlevel( "FIR" );
-   
-   return result;
+   return 0;
    
  }
 
@@ -1461,81 +1425,40 @@ std::vector<double> fir_impl_t::filter( const std::vector<double> * x )
 
 
 
-std::vector<double> fir_impl_t::fft_filter( const std::vector<double> * px )
+std::vector<double> fir_impl_t::fft_filter(const std::vector<double> *x)
 {
-  
-  std::vector<double> x = *px;
-  std::vector<double> h = coefs;
-  
-  // signal length
-  const int M = x.size();
-  
-  // filter length
-  const int L = h.size();
-  
-  // next power of 2 greater than M+L-1
-  long int Nfft = MiscMath::nextpow2( M + L - 1 );
-  
-  // zero-padding
-  x.resize( Nfft , 0 );
-  h.resize( Nfft , 0 );
-
-  // FFT
-  FFT fftx( Nfft , Nfft , 1 );
-  fftx.apply( x );
-  std::vector<dcomp> rfftx = fftx.transform();
-  
-  FFT ffth( Nfft , Nfft , 1 );
-  ffth.apply( h );
-  std::vector<dcomp> rffth = ffth.transform();
-  
-  // convolution in the frequency domain
-  std::vector<dcomp> y( Nfft );
-  for (int i=0;i<rfftx.size();i++) y[i] = rfftx[i] * rffth[i]; 
-  
-  // inverse FFT
-
-  FFT ifft( Nfft , Nfft , 1 , FFT_INVERSE );
-  ifft.apply( y );
-  std::vector<dcomp> conv_tmp = ifft.transform();
-  
-  dcomp denom( 1.0/(double)Nfft , 0 );
-  
-  // Normalize
-  for (int i=0;i<Nfft;i++) conv_tmp[i] *= denom;
-
-  // Trim and return read component
-  std::vector<double> conv;
-  const int delay_idx = (length-1)/2;
-  int j = delay_idx;
-  for (int i=0;i<M;i++)
-    conv.push_back( std::real( conv_tmp[j++] ) );
-
-  return conv;
-  
+  return blocked_fft_filter(*x, 0);
 }
 
-std::vector<double> fir_impl_t::blocked_fft_filter( const std::vector<double> & x ,
-                                                   std::size_t block_size )
+std::vector<double> fir_impl_t::blocked_fft_filter(const std::vector<double> &x,
+                                                   std::size_t block_size)
 {
-  if ( block_size == 0 || block_size >= x.size() ) return fft_filter( &x );
+  if (x.empty()) return {};
+  if (block_size == 0 || block_size > x.size()) block_size = x.size();
 
-  // Keep the neighboring samples needed by the centered FIR. The same
-  // zero padding as the whole-recording FFT applies at the recording ends.
-  const std::size_t overlap = (length - 1) / 2;
-  std::vector<double> result;
-  result.reserve( x.size() );
-  for ( std::size_t start = 0; start < x.size(); )
+  // One padded geometry for all blocks, including the shorter edge blocks.
+  const std::size_t delay = (length - 1) / 2;
+  const auto longest = std::min(x.size(), block_size + 2 * delay);
+  const auto padded = longest + coefs.size() - 1;
+  if (padded > (1u << 30)) Helper::halt("FIR FFT length exceeds supported range");
+  const int n = MiscMath::nextpow2(padded);
+  std::vector<double> scratch(n);
+  std::copy(coefs.begin(), coefs.end(), scratch.begin());
+  std::vector<dcomp> kernel(n/2 + 1), spectrum(n/2 + 1);
+  luna_fft::r2c(n, scratch, kernel);
+
+  std::vector<double> result(x.size());
+  for (std::size_t start = 0; start < x.size(); start += block_size)
     {
-      const std::size_t stop = start + std::min( block_size, x.size() - start );
-      const std::size_t first = start - std::min( overlap, start );
-      const std::size_t last = stop + std::min( overlap, x.size() - stop );
-      const std::vector<double> block( x.begin() + first, x.begin() + last );
-      const auto filtered = fft_filter( &block );
-      result.insert( result.end(), filtered.begin() + (start - first),
-                     filtered.begin() + (stop - first) );
-      start = stop;
+      const auto stop = std::min(x.size(), start + block_size);
+      const auto first = start - std::min(delay, start);
+      const auto last = std::min(x.size(), stop + delay);
+      std::copy(x.begin() + first, x.begin() + last, scratch.begin());
+      std::fill(scratch.begin() + (last - first), scratch.end(), 0.);
+      luna_fft::r2c(n, scratch, spectrum);
+      for (std::size_t k = 0; k < spectrum.size(); ++k) spectrum[k] *= kernel[k];
+      luna_fft::c2r(n, spectrum, scratch);
+      for (auto i = start; i < stop; ++i) result[i] = scratch[i - first + delay] / n;
     }
   return result;
 }
- 

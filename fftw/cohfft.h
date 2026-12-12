@@ -22,7 +22,7 @@
 #ifndef __COHFFT_H__
 #define __COHFFT_H__
 
-//#include "fftw3.h"
+
 
 #include <iostream>
 #include <vector>
@@ -158,7 +158,7 @@ public:
 
   int N;
 
-  static precoh_t precoh;
+  precoh_t precoh;
 
   
 public:

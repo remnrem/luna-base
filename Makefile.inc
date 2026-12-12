@@ -67,6 +67,8 @@ DEP_INCLUDES += -I$(ZLIB)/include
 DEP_LIB += -L$(ZLIB)/lib
 endif
 
+FFT_BACKEND ?= pocketfft
+ifeq ($(FFT_BACKEND),fftw3)
 ifdef FFTW
 DEP_INCLUDES += -I$(FFTW)/include
 DEP_LIB += -L$(FFTW)/lib
@@ -77,8 +79,12 @@ endif
 endif
 endif
 
-# FFTW is treated as a standard dependency for normal builds.
 DEP_LIB += -lfftw3
+FFT_STATIC = $(FFTW)/lib/libfftw3.a
+else ifneq ($(FFT_BACKEND),pocketfft)
+$(error FFT_BACKEND must be pocketfft or fftw3)
+endif
+DEP_LIB += -pthread
 
 ifeq ($(LGBM),1)
 ifdef LGBM_PATH

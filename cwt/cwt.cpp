@@ -120,6 +120,31 @@ double CWT::alt_empirical_fwhm( const int fi )
 
 
 
+namespace {
+std::vector<dcomp> data_spectrum(const std::vector<double> &signal, int length)
+{
+  if (signal.size() > length) Helper::halt("CWT data exceeds convolution length");
+  std::vector<dcomp> spectrum(length);
+  std::copy(signal.begin(), signal.end(), spectrum.begin());
+  luna_fft::c2c(length, spectrum, spectrum, luna_fft::direction::forward);
+  return spectrum;
+}
+
+// Reuse the padded wavelet storage for its spectrum and the inverse product.
+void convolve_wavelet(const std::vector<dcomp> &spectrum, std::vector<dcomp> &wavelet)
+{
+  const int n = spectrum.size();
+  if (wavelet.size() > n) Helper::halt("wavelet exceeds convolution length");
+  wavelet.resize(n);
+  luna_fft::c2c(n, wavelet, wavelet, luna_fft::direction::forward);
+  const auto peak = MiscMath::max(wavelet);
+  for (int i = 0; i < n; ++i)
+    wavelet[i] = spectrum[i] * ((dcomp(2, 0) * wavelet[i]) / peak);
+  luna_fft::c2c(n, wavelet, wavelet, luna_fft::direction::backward);
+  for (auto &value : wavelet) value *= 1. / n;
+}
+}
+
 void CWT::run()
 {
 
@@ -152,36 +177,11 @@ void CWT::run()
       conv_complex.resize( num_frex );
     }
   
-  const double SQRT_PI = sqrt(M_PI);
 
 
   //
-  // Does the timeframe vary for different wavlets?  If not, precompute FFT of data just once
-  //
-
-  std::set<double> tf;
-  for (int i=0;i<wlen.size();i++) tf.insert(wlen[i]);
-  bool fixed_wlen = alt_spec && tf.size() == 1;
-    
-  //
-  // Initial FFT of data 
-  //
-
-  FFT eegfft;
+  // Frequencies with different kernel widths can share a padded length.
   std::vector<dcomp> eegfftX;
-
-  if ( fixed_wlen ) 
-    {
-      set_timeframe( 50.0 / wlen[0] );      
-      eegfft.init( data->size() , n_conv_pow2 , srate );
-      eegfft.apply( *data );
-      eegfftX = eegfft.transform();
-    }
-
-  //
-  // loop through frequencies and compute synchronization
-  //
-
   for (int fi=0;fi<num_frex;fi++)
     {
       
@@ -198,91 +198,15 @@ void CWT::run()
 
       
       //
-      // Do we need FFT of data?
-      //
+      if (eegfftX.size() != n_conv_pow2)
+        eegfftX = data_spectrum(*data, n_conv_pow2);
+      auto convolution = alt_spec ? alt_wavelet(fi) : wavelet(fi);
+      convolve_wavelet(eegfftX, convolution);
+      const int offset = half_of_wavelet_size - 1;
+      if (offset < 0 || std::size_t(offset) + data->size() > convolution.size())
+        Helper::halt("invalid CWT convolution geometry");
+      const auto *eegconv = convolution.data() + offset;
 
-      if ( ! fixed_wlen ) 
-	{
-	  if ( fi != 0 ) eegfft.reset();
-	  eegfft.init( data->size() ,  n_conv_pow2 , srate );
-	  eegfft.apply( *data );	  
-	  eegfftX = eegfft.transform();	  
-	}
-
-      
-      //
-      // Generate wavelet 
-      //
-
-      std::vector<dcomp> w = alt_spec ? alt_wavelet(fi) : wavelet(fi);
-      
-      // std::cerr << "n_conv_pow2 = " << n_conv_pow2 << "\n"
-      // 		<< "n_data = " << n_data << "\n"
-      // 		<< "n_convolution " << n_convolution << "\n"
-      // 		<< "half_of_wavelet_size " << half_of_wavelet_size << "\n"
-      // 		<< "n_wavelet " << n_wavelet << "\n";
-      
-      
-      //
-      // First FFT
-      //
-      
-      
-      FFT fft1( w.size() , n_conv_pow2 , 1 );
-      
-      fft1.apply( w );
-      
-      std::vector<dcomp> wt = fft1.transform();
-      
-
-      //
-      // Scaling factor to ensure similar amplitudes of original traces and wavelet-filtered signal
-      // kernelFFT = 2*kernelFFT./max(kernelFFT);
-      //
-      
-      const bool rescale_wavelet = true;
-
-      if ( rescale_wavelet ) 
-	{
-	  dcomp max = MiscMath::max( wt );
-	  
-	  for ( int i = 0 ; i < wt.size() ; i++ )
-	    wt[i] = ( dcomp( 2, 0 ) * wt[i] ) / max;
-	}
-
-
-      
-      //
-      // Convolution in the frequency domain 
-      //
-      std::vector<dcomp> y( n_conv_pow2 );
-
-      for (int i=0;i<eegfftX.size();i++) y[i] = eegfftX[i] * wt[i]; 
-
-      //
-      // Inverse FFT, normalized by 1/Nfft, back to time-domain
-      //
-
-      FFT ifft( n_conv_pow2 , n_conv_pow2 , 1 , FFT_INVERSE );
-
-      ifft.apply( y );
-
-      std::vector<dcomp> eegconv_tmp = ifft.scaled_transform() ;
-      
-      
-      //
-      // Trim
-      //
-      
-      eegconv_tmp.resize( n_convolution );      
-      std::vector<dcomp> eegconv;
-      for (int i=half_of_wavelet_size-1;
-	   i < ( n_convolution - half_of_wavelet_size ); 
-	   i++ ) 
-	eegconv.push_back( eegconv_tmp[i] );
-
-
-      //
       // extract phase from the convolution
       //
 
@@ -379,7 +303,6 @@ void CWT::run_wrapped()
       conv_complex.resize( num_frex );
     }
 
-  const double SQRT_PI = sqrt(M_PI);
  
   int Ldata = data->size();
 
@@ -407,14 +330,7 @@ void CWT::run_wrapped()
   // Initial FFT of data 
   //
       
-  FFT eegfft( data->size() , Lconv , srate );
-  eegfft.apply( *data );
-  std::vector<dcomp> eegfftX = eegfft.transform();
-
-  //
-  // loop through frequencies and compute synchronization
-  //
-
+  const auto eegfftX = data_spectrum(*data, Lconv);
   for (int fi=0;fi<num_frex;fi++)
     {
       
@@ -437,64 +353,10 @@ void CWT::run_wrapped()
       cc += middlePaddingLength;
       for (int i= 0; i <= half1_idx ; i++ ) w[ cc++ ] = w0[ i ];
       
-      // padded, unwrapped
-      // std::vector<dcomp> w( Lconv , dcomp(0,0) );
-      // for (int i= 0; i <= w0.size() ; i++ ) w[ i ] = w0[i];
-      
-      
-      
-      //
-      // FFT of wrapped wavelet
-      //
-      
-      FFT kernelFFT( w.size() , Lconv , 1 , FFT_FORWARD );
+      convolve_wavelet(eegfftX, w);
+      w.resize(Ldata);
+      const auto &eegconv = w;
 
-      kernelFFT.apply( w );
-
-      std::vector<dcomp> wt = kernelFFT.transform();
-
-      //
-      // Scaling factor to ensure similar amplitudes of original traces and wavelet-filtered signal
-      // kernelFFT = 2*kernelFFT./max(kernelFFT);
-      //
-
-      dcomp max = MiscMath::max( wt );
-
-      for ( int i = 0 ; i < wt.size() ; i++ )
-       	wt[i] = ( dcomp( 2, 0 ) * wt[i] ) / max;
-
-
-      //
-      // Convolution in the frequency domain 
-      //
-      
-      std::vector<dcomp> y( Lconv );
-      for (int i=0; i<Lconv; i++)
-	y[i] = eegfftX[i] * wt[i]; 
-      
-               
-      //
-      // Inverse FFT back to time-domain
-      //
-
-      FFT ifft( y.size() , Lconv , 1 , FFT_INVERSE );
-      ifft.apply( y );
-
-      // nb. using scaled transform here
-      std::vector<dcomp> eegconv = ifft.scaled_transform();
-      
-      //
-      // Trim
-      // 
-
-      //  m = m(1:Lconv1);
-      eegconv.resize( Lconv1 );
-      
-      // m = m(1:end-Ltapr+1);  
-      eegconv.resize( Lconv1 - Ltapr + 1 ); 
-	
-
-      //
       // extract phase from the convolution
       //
 

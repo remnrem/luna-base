@@ -28,7 +28,7 @@ Set `LSL` to the absolute path of a prebuilt liblsl SDK with headers in
 alongside `LSL`.
 
 ```sh
-make ARCH=MAC FFTW=/opt/homebrew LSL=/Library/Frameworks/lsl.framework luna
+make ARCH=MAC LSL=/Library/Frameworks/lsl.framework luna
 ./luna --senddata recording.edf sig=C3,C4
 ```
 

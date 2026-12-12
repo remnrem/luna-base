@@ -15,22 +15,12 @@ python3 --version
 g++ --version
 cmake --version
 
-: "${FFTW_VERSION:?}" "${FFTW_SHA256:?}" "${LIGHTGBM_REF:?}" "${LINUX_BUILD_IMAGE:?}"
+: "${LIGHTGBM_REF:?}" "${LINUX_BUILD_IMAGE:?}"
 deps="${PWD}/.ci-deps/linux-manylinux228"
 mkdir -p "${deps}"
 
-if [[ "${NATIVE_DEPS_MODE:-luna}" == all || ! -f "${deps}/fftw/lib/libfftw3.a" || ! -f "${deps}/lightgbm/lib_lightgbm.a" ]]; then
+if [[ "${NATIVE_DEPS_MODE:-luna}" == all || ! -f "${deps}/lightgbm/lib_lightgbm.a" ]]; then
   work="$(mktemp -d "${deps}/native-build.XXXXXX")"
-  curl --fail --location --retry 3 "https://www.fftw.org/fftw-${FFTW_VERSION}.tar.gz" -o "${work}/fftw.tar.gz"
-  echo "${FFTW_SHA256}  ${work}/fftw.tar.gz" | sha256sum -c -
-  tar -xzf "${work}/fftw.tar.gz" -C "${work}"
-  (
-    cd "${work}/fftw-${FFTW_VERSION}"
-    ./configure --disable-shared --enable-static --with-pic --prefix="${deps}/fftw"
-    make -j"$(nproc)"
-    make install
-    cp COPYING "${deps}/FFTW-LICENSE"
-  )
   git clone --recursive --branch "${LIGHTGBM_REF}" --depth 1 https://github.com/microsoft/LightGBM "${work}/LightGBM"
   cmake -S "${work}/LightGBM" -B "${work}/lgbm-build" -DBUILD_STATIC_LIB=ON -DUSE_OPENMP=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_BUILD_TYPE=Release
   cmake --build "${work}/lgbm-build" --parallel "$(nproc)"
@@ -51,7 +41,7 @@ fi
 make ARCH=LINUX DUCKDB=0 LGBM=0 clean
 make -j"$(nproc)" ARCH=LINUX PORTABLE_LINUX=1 \
   CC='gcc -march=x86-64 -mtune=generic' CXX='g++ -march=x86-64 -mtune=generic' \
-  DUCKDB=1 DUCKDB_PATH="${deps}/duckdb" FFTW="${deps}/fftw" \
+  DUCKDB=1 DUCKDB_PATH="${deps}/duckdb" \
   LGBM=1 LGBM_LINK=static LGBM_PATH="${deps}/lightgbm" ORT=0 \
   luna destrat destrat-sqlite behead
 
@@ -66,7 +56,7 @@ package="$(mktemp -d)"
 mkdir "${package}/luna-${version}"
 cp luna destrat destrat-sqlite behead "${package}/luna-${version}/"
 cp "${deps}/duckdb/DUCKDB-LICENSE" "${deps}/duckdb/DUCKDB-THIRD-PARTY-NOTICES.txt" "${deps}/duckdb/manifest.json" "${package}/luna-${version}/"
-cp "${deps}/LIGHTGBM-LICENSE" "${deps}/FFTW-LICENSE" "${package}/luna-${version}/"
+cp "${deps}/LIGHTGBM-LICENSE" fftw/pocketfft-LICENSE.md "${package}/luna-${version}/"
 python3 - "${package}/luna-${version}/LINUX-BUILD.json" <<'PYTHON'
 import json, os, platform, subprocess, sys
 from pathlib import Path
@@ -74,7 +64,7 @@ Path(sys.argv[1]).write_text(json.dumps({
     'image': os.environ['LINUX_BUILD_IMAGE'], 'glibc_baseline': '2.28',
     'architecture': platform.machine(), 'static_gcc_runtime': True,
     'compiler': subprocess.check_output(['g++', '--version'], text=True),
-    'lightgbm': os.environ['LIGHTGBM_REF'], 'fftw': os.environ['FFTW_VERSION'],
+    'lightgbm': os.environ['LIGHTGBM_REF'], 'pocketfft': 'ea778e3',
 }, indent=2) + '\n', encoding='utf-8')
 PYTHON
 tar -czf linux-luna.tar.gz -C "${package}" "luna-${version}"

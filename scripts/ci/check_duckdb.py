@@ -38,7 +38,7 @@ def check_static_lightgbm(binary_dir):
     for name in ("luna", "destrat", "destrat-sqlite", "behead"):
         binary = Path(binary_dir) / name
         dependencies = subprocess.check_output([*command, str(binary)], text=True)
-        # OpenMP-disabled LightGBM and FFTW must not resolve from the runner.
+        # Reject runtime dependencies on LightGBM, OpenMP or FFTW.
         if re.search(r"(?:lib_lightgbm|libomp|libgomp|libiomp|libfftw)[^\s/]*\.(?:dylib|so)", dependencies, re.IGNORECASE):
             raise RuntimeError(f"Unexpected shared native dependency in {binary}: {dependencies}")
 
@@ -75,7 +75,7 @@ def check(binary_dir, home=None, static_lightgbm=False, linux_baseline=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", default=".")
-    parser.add_argument("--static-lightgbm", action="store_true", help="Require static LightGBM/FFTW and no OpenMP runtime")
+    parser.add_argument("--static-lightgbm", action="store_true", help="Require static LightGBM and reject FFTW and OpenMP runtimes")
     parser.add_argument("--linux-baseline", action="store_true", help="Require glibc <= 2.28 and static GCC/C++ runtimes")
     parser.add_argument("--archive", help="Extract and test a freshly packaged release")
     args = parser.parse_args()

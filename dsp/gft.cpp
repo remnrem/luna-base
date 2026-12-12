@@ -21,32 +21,39 @@
 
 #include "dsp/gft.h"
 
-#include "fftw3.h"
+#include "fftw/transform.h"
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
 
 #define PI 3.1415926535897931
 
-void gft_fft(int N, double *in, int stride) {
-  fftw_plan p;
-  p = fftw_plan_many_dft(1,&N, 1, (fftw_complex *)in, NULL, stride, 0, (fftw_complex *)in, NULL, stride, 0, FFTW_FORWARD, FFTW_ESTIMATE);
-  fftw_execute(p);
-  fftw_destroy_plan(p);	
+// GFT stores interleaved doubles, including strided columns. Gather into
+// actual complex objects before invoking the in-place transform.
+static void gft_transform(int n, double *in, int stride, luna_fft::direction dir)
+{
+  if (n <= 0) return;
+  std::vector<luna_fft::complex> values(n);
+  for (int i = 0; i < n; ++i)
+    values[i] = {in[2*i*stride], in[2*i*stride+1]};
+  luna_fft::c2c(n, values, values, dir);
+  const double divisor = dir == luna_fft::direction::forward ? 1. : n;
+  for (int i = 0; i < n; ++i)
+    {
+      in[2*i*stride] = values[i].real() / divisor;
+      in[2*i*stride+1] = values[i].imag() / divisor;
+    }
 }
 
-void gft_ifft(int N, double *in, int stride) {
-  int i;
-  fftw_plan p;
-  p = fftw_plan_many_dft(1,&N, 1, (fftw_complex *)in, NULL, stride, 0, (fftw_complex *)in, NULL, stride, 0, FFTW_BACKWARD, FFTW_ESTIMATE);
-  fftw_execute(p);
-  fftw_destroy_plan(p);
-  for (i=0; i<N; i++) {
-    in[i*2*stride] /= N+0.0;
-    in[i*2*stride+1] /= N+0.0;
-  }
-}	
+void gft_fft(int n, double *in, int stride)
+{
+  gft_transform(n, in, stride, luna_fft::direction::forward);
+}
 
+void gft_ifft(int n, double *in, int stride)
+{
+  gft_transform(n, in, stride, luna_fft::direction::backward);
+}
 
 void gft_cmul(double *x, double *y) {
   double ac, bd, abcd;

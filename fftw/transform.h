@@ -1,0 +1,32 @@
+#pragma once
+
+#include <complex>
+#include <cstddef>
+#include <vector>
+
+namespace luna_fft {
+
+using complex = std::complex<double>;
+
+// Borrowed, contiguous storage. All extents are in elements, including for
+// complex buffers. A batch consists of consecutive, independent signals.
+template<typename T>
+struct buffer {
+  T *data;
+  std::size_t size;
+  buffer(T *p, std::size_t n) : data(p), size(n) {}
+  template<typename U> buffer(std::vector<U> &v) : buffer(v.data(), v.size()) {}
+  template<typename U> buffer(const std::vector<U> &v) : buffer(v.data(), v.size()) {}
+};
+
+enum class direction { forward, backward };
+
+const char *version();
+
+// All transforms are unnormalized. Real transforms use n/2+1 complex
+// coefficients per signal. Inputs are preserved except for exact C2C aliasing.
+void r2c(int n, buffer<const double> in, buffer<complex> out, int count = 1);
+void c2r(int n, buffer<const complex> in, buffer<double> out, int count = 1);
+void c2c(int n, buffer<const complex> in, buffer<complex> out, direction dir, int count = 1);
+
+}

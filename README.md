@@ -61,7 +61,7 @@ disabled optional dependencies, for example:
 Libraries:
   Eigen:         v3.4.0
   SQLite:        v3.41.2
-  FFTW:          fftw-3.3.10
+  FFT:           PocketFFT ea778e3
   LightGBM:      enabled (v4.6.0)
   ONNX Runtime:  disabled
 ```
@@ -77,12 +77,20 @@ and configure their paths separately. `luna -v` does not check model availabilit
 
 ```bash
 python3 scripts/download_duckdb.py     # optional: pinned DuckDB SDK into ./duckdb-sdk
-make -j8                               # macOS with Homebrew FFTW: make -j8 FFTW=/opt/homebrew
+make -j8
 make install                           # to /usr/local/bin; or make install PREFIX=$HOME/.local
 ```
 
 Add `LGBM=1 LGBM_PATH=...` to `make` for LightGBM support (e.g. POPS). The
 platform (`ARCH=LINUX`, `MAC` or `WINDOWS`) is detected; pass `ARCH=...` to override.
+
+**FFT backend.** Luna bundles PocketFFT and uses one FFT thread by default.
+Set `LUNA_FFT_THREADS=4` before starting Luna to allow up to four threads
+per process on sufficiently large batches of Welch windows, MTM tapers or PSI
+channels. When using `workers=N`, budget threads across all processes.
+For numerical comparisons, `make -j8 FFT_BACKEND=fftw3 FFTW=/opt/homebrew`
+selects an installed FFTW3 library. Omit `FFTW=` for a system installation.
+Run `make -j8 FFT_BACKEND=pocketfft` to switch back. `luna -v` reports the backend.
 
 **DuckDB.** If `./duckdb-sdk` exists, `make` builds with DuckDB automatically:
 Luna can write typed result databases (`-d results.duckdb`), `destrat` reads

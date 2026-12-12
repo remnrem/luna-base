@@ -4,11 +4,11 @@ include Makefile.sources
 # Match the source inventory to version control so local experiments cannot
 # enter the browser build through the native Makefile's directory wildcards.
 TRACKED := $(shell git ls-files '*.cpp' '*.c')
-SOURCES_CXX = main.cpp wasm/cli_workers.cpp wasm/session.cpp $(filter $(TRACKED),$(SRCS)) duckdb/reader_sqlite.cpp
+SOURCES_CXX = main.cpp wasm/cli_workers.cpp wasm/session.cpp $(filter $(TRACKED) fftw/transform.cpp,$(SRCS)) duckdb/reader_sqlite.cpp
 SOURCES_C = $(filter $(TRACKED),$(CSRCS))
 OBJECTS = $(addprefix $(BUILD)/obj/,$(SOURCES_CXX:.cpp=.o) $(SOURCES_C:.c=.o))
 
-COMMON = -O3 $(SIMD_FLAGS) -MMD -MP -I. -I"$(FFTW)/include"
+COMMON = -O3 $(SIMD_FLAGS) -MMD -MP -I.
 CXXFLAGS = $(COMMON) -std=gnu++17 -fexceptions -DEIGEN_DONT_VECTORIZE
 ifneq ($(LIGHTGBM),)
 CXXFLAGS += -I"$(LIGHTGBM)/include" -DHAS_LGBM -DLUNA_LGBM_VERSION='"$(LIGHTGBM_VERSION)"'
@@ -27,8 +27,8 @@ LINK_FLAGS = -O1 $(SIMD_FLAGS) -fexceptions -sMODULARIZE=1 -sEXPORT_ES6=1 \
 .PHONY: all
 all: $(BUILD)/luna.js
 
-$(BUILD)/luna.js: $(OBJECTS) $(FFTW)/lib/libfftw3.a $(LIGHTGBM_LIB) wasm/Makefile
-	$(CXX) $(LINK_FLAGS) -o "$@" $(OBJECTS) "$(FFTW)/lib/libfftw3.a" $(LIGHTGBM_LIB)
+$(BUILD)/luna.js: $(OBJECTS) $(LIGHTGBM_LIB) wasm/Makefile
+	$(CXX) $(LINK_FLAGS) -o "$@" $(OBJECTS) $(LIGHTGBM_LIB)
 
 $(BUILD)/obj/%.o: %.cpp wasm/Makefile
 	@mkdir -p "$(@D)"

@@ -455,28 +455,10 @@ void dsptools::simul( edf_t & edf , param_t & param )
   for (int i=0; i<z.size(); i++)
     z[i] = amps[i] * exp( dcomp( 0 , phases[i] ) ); 
   
-  // mirror negative freqs (complex conjugate)
-  const bool even = n % 2 == 0 ;
-  for (int p = even ? amps.size() - 2 : amps.size() - 1 ; p != 0;  p-- )
-    z.push_back( std::conj( z[p] ) );
-  
-  if ( z.size() != n )
-    Helper::halt( "internal error in dsptools::simul()" );
-  
-  // inverse FFT to get time-domain signal     
-  real_iFFT ifft( n , n , fs );
-  ifft.apply( z );
-  std::vector<double> rdat = ifft.inverse();
-
-  // check back: do FFT on this result
-
-  real_FFT fft( n , n , fs );
-  fft.apply( rdat );
-  std::vector<dcomp> ft = fft.transform();
-  
-  // for (int j=0;j<fft.frq.size();j++)
-  //   std::cout << " RET\t" << fft.frq[j] << "\t" << ft[j] << "\t z = " << z[j] << " PSD " << psds[j] << "  vs  " << fft.X[j] << "\n";
-  
+  if (z.size() != n/2 + 1) Helper::halt("invalid SIMUL half-spectrum");
+  std::vector<double> rdat(n);
+  luna_fft::c2r(n, z, rdat);
+  for (auto &sample : rdat) sample /= n;
 
   //
   // Simulate pulses (i.e. blank out everything that is *not* a signal
@@ -866,19 +848,10 @@ void dsptools::simul_cached( edf_t & edf , param_t & param )
       for (int i=0; i<z.size(); i++)
 	z[i] = amps[i] * exp( dcomp( 0 , phases[i] ) ); 
       
-      // mirror negative freqs (complex conjugate)
-      const bool even = n % 2 == 0 ;
-      for (int p = even ? amps.size() - 2 : amps.size() - 1 ; p != 0;  p-- )
-	z.push_back( std::conj( z[p] ) );
-      
-      if ( z.size() != n )
-	Helper::halt( "internal error in dsptools::simul()" );
-  
-      // inverse FFT to get time-domain signal     
-      real_iFFT ifft( n , n , fs );
-      ifft.apply( z );
-      std::vector<double> rdat = ifft.inverse();
-      
+      if (z.size() != n/2 + 1) Helper::halt("invalid SIMUL half-spectrum");
+      std::vector<double> rdat(n);
+      luna_fft::c2r(n, z, rdat);
+      for (auto &sample : rdat) sample /= n;
 
       if ( psmps->size() != rdat.size() )
 	{
@@ -890,8 +863,6 @@ void dsptools::simul_cached( edf_t & edf , param_t & param )
       for (int i=0; i<rdat.size();i++)
 	nsig[ (*psmps)[i] ] = rdat[i] ;
       
-      // for (int j=0;j<fft.frq.size();j++)
-      //   std::cout << " RET\t" << fft.frq[j] << "\t" << ft[j] << "\t z = " << z[j] << " PSD " << psds[j] << "  vs  " << fft.X[j] << "\n";
       
       //
       // Next epoch

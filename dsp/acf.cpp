@@ -96,14 +96,12 @@ void acf_t::calc(const std::vector<double> & d, int maxlag)
   dz.resize(2 * (size_t)N, 0.0);
   const int nfft = (int)dz.size();
 
-  FFT fft(nfft, nfft, 1, FFT_FORWARD, WINDOW_NONE);
-  fft.apply(dz);
-  std::vector<dcomp> f = fft.transform();
-  for (size_t i = 0; i < f.size(); ++i) f[i] = f[i] * conj(f[i]);
-
-  FFT ifft(nfft, nfft, 1, FFT_INVERSE);
-  ifft.apply(f);
-  std::vector<double> xx = ifft.inverse();
+  std::vector<dcomp> spectrum(N + 1);
+  luna_fft::r2c(nfft, dz, spectrum);
+  for (auto &bin : spectrum) bin = std::norm(bin);
+  luna_fft::c2r(nfft, spectrum, dz);
+  // The common inverse scale cancels in the ratio to lag zero.
+  const auto &xx = dz;
 
   if (xx.empty() || xx[0] == 0.0 || std::isnan(xx[0])) {
     r.assign(1, std::numeric_limits<double>::quiet_NaN());

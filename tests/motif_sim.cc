@@ -3,8 +3,8 @@
 // synthetic 1 Hz multivariate data.
 //
 // Build (from luna-base, after `make`):
-//   g++ -O2 -std=gnu++17 -I. -I/opt/homebrew/include tests/motif_sim.cc \
-//       dynamics/motif-core.o -L/opt/homebrew/lib -lfftw3 -o motif_sim
+//   g++ -O2 -std=gnu++17 -I. tests/motif_sim.cc \
+//       dynamics/motif-core.o fftw/transform.cpp -pthread -o motif_sim
 // Run:
 //   ./motif_sim [score=kl|cdf|excess|logfold|soft] [experiment ...]
 //   experiments: nulls seeds sens block transfer (default all)
@@ -31,7 +31,7 @@
 #include <chrono>
 #include <complex>
 #include <map>
-#include <fftw3.h>
+#include "fftw/transform.h"
 
 using namespace motif;
 
@@ -553,17 +553,12 @@ namespace {
     for (size_t b=0; b<s.blocks.size(); b++)
       {
 	const int n = s.blocks[b].len;
-	double * x = (double*)fftw_malloc( sizeof(double) * n );
-	fftw_complex * X = (fftw_complex*)fftw_malloc( sizeof(fftw_complex) * ( n/2 + 1 ) );
-	fftw_plan pl = fftw_plan_dft_r2c_1d( n , x , X , FFTW_ESTIMATE );
-	for (int f=0; f<s.nf(); f++)
-	  {
-	    for (int i=0; i<n; i++) x[i] = s.X[f][ s.blocks[b].start + i ];
-	    fftw_execute( pl );
-	    out[b][f].resize( n/2 + 1 );
-	    for (int k=0; k<=n/2; k++) out[b][f][k] = std::complex<double>( X[k][0] , X[k][1] );
-	  }
-	fftw_destroy_plan( pl ); fftw_free( x ); fftw_free( X );
+        for (int f=0; f<s.nf(); ++f)
+          {
+            out[b][f].resize(n/2 + 1);
+            const auto *input = s.X[f].data() + s.blocks[b].start;
+            luna_fft::r2c(n, {input, std::size_t(n)}, out[b][f]);
+          }
       }
     return out;
   }

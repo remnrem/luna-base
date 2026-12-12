@@ -583,42 +583,17 @@ void  mtm_t::do_mtap_spec( real_FFT * fftseg ,
   // Apply the taper in the loop, nwin times
   //
 
-  std::vector<double> b( npoints , 0 );
-  std::vector<double> amu( num_freqs , 0 );
-  std::vector<double> sqr_spec( num_freq_tap , 0 );
-  // std::vector<double> ReSpec( num_freq_tap , 0 );
-  // std::vector<double> ImSpec( num_freq_tap , 0 );
-  
-  for (int iwin = 0; iwin < nwin; iwin++)
-    {
-      const int kk = iwin * npoints;
-      const int kf = iwin * num_freqs;
-  
-      for (int j = 0; j < npoints; j++)
-	b[j] = data[j] * tapers( j , iwin );  /*  application of  iwin-th taper   */
-  
-      std::vector<double> amp( klen , 0 );
-  
-      //
-      // do FFT
-      //
+  std::vector<double> amu(num_freqs, 0);
+  std::vector<double> sqr_spec(num_freq_tap);
+  // Eigen stores each DPSS taper in a contiguous column. power_batch() reads
+  // npoints samples per taper and writes num_freqs bins per taper.
+  if ( tapers.rows() != npoints || tapers.cols() < nwin || fftseg->cutoff != num_freqs )
+    Helper::halt( "mtm_t: taper or FFT geometry does not match the segment" );
+  const int batch = fftseg->batch_size(nwin);
+  for (int first = 0; first < nwin; first += batch)
+    fftseg->power_batch(data, 0, std::min(batch, nwin - first),
+                        sqr_spec.data() + first * num_freqs, tapers.col(first).data());
 
-      fftseg->apply( &(b)[0] , npoints );
-      
-      //
-      // get spectrum from real fourier transform: populate sqr_spec
-      //
-      
-      for (int f=0; f<fftseg->cutoff; f++)	
-	sqr_spec[ f + kf ] = fftseg->X[f];
-	  
-      if( num_freqs-1+kf > num_freq_tap )
-	Helper::halt( "mtm_t error in index");
-      
-      // next taper
-    }
-
-  
   std::vector<double> fv( num_freqs , 0 );
   
   //

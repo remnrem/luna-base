@@ -15,11 +15,10 @@ cd "$HOME/luna-base"
 source "$HOME/Dropbox (Personal)/emsdk/emsdk_env.sh"
 
 EM_CACHE="$PWD/wasm/build/em-cache" \
-FFTW_ARCHIVE="$HOME/luna-api/depends/fftw-3.3.10.tar.gz" \
 ./wasm/build.sh
 ```
 
-The Wasm build writes the complete site to `dist/`, including LightGBM, DuckDB, the learn-02 EDF and annotations, and the s2a, CODA, and HDPC model files. Run the activation line again when you build from a new terminal. If your SDK lives elsewhere, change that path. If you don't have the local FFTW archive, omit the `FFTW_ARCHIVE` line and the build will download and verify it.
+The Wasm build writes the complete site to `dist/`, including LightGBM, DuckDB, the learn-02 EDF and annotations, and the s2a, CODA, and HDPC model files. Run the activation line again when you build from a new terminal. If your SDK lives elsewhere, change that path.
 
 ### 2. Start the app
 
@@ -69,10 +68,10 @@ Set `POPS_MODEL_DIR="$HOME/pops"` when building to package a different set of `s
 
 ## Build options and deployment
 
-The build checks FFTW 3.3.10 and cross-compiles it as a static, single-threaded double-precision library. It builds LightGBM 4.6.0 without OpenMP and stages DuckDB-Wasm 1.32.0 from the lockfile. Luna uses `-O3`, GNU C++17, and portable Eigen, and links at `-O1` with a 2 MiB stack for command registration. SQLite, zlib, and other signal-processing dependencies come from the source tree.
+The build uses the bundled double-precision PocketFFT header with multithreading disabled. It builds LightGBM 4.6.0 without OpenMP and stages DuckDB-Wasm 1.32.0 from the lockfile. Luna uses `-O3`, GNU C++17, and portable Eigen, and links at `-O1` with a 2 MiB stack for command registration. SQLite, zlib, and other signal-processing dependencies come from the source tree.
 
 - Set `WASM_EXAMPLE=0` to skip preparing the bundled example.
-- For an experimental SIMD build, run `WASM_SIMD=1 DIST_DIR="$PWD/wasm/build/dist-simd" ./wasm/build.sh`. FFTW remains scalar.
+- For an experimental SIMD build, run `WASM_SIMD=1 DIST_DIR="$PWD/wasm/build/dist-simd" ./wasm/build.sh`.
 - For a smaller build, run `WASM_LIGHTGBM=0 WASM_DUCKDB=0 DIST_DIR="$PWD/wasm/build/dist-lite" ./wasm/build.sh`. In the default build, DuckDB loads when you load result tables.
 
 Host the distribution as a directory on any static HTTPS server with `application/wasm` for the WASM binary and a JavaScript MIME type for the modules. The worker uses the same origin as the page. A site-level Content Security Policy must allow same-origin scripts, workers and fetches, and WebAssembly compilation via `'wasm-unsafe-eval'`. There is no cross-origin isolation requirement. Use a recent Chromium, Firefox, or Safari browser. Gzip previews require `DecompressionStream`. The raw download remains available if previewing fails.
@@ -101,7 +100,7 @@ WORKERFS mounts recordings read-only. A 256 KiB read-ahead buffer keeps sequenti
 
 ## Run validation and benchmarks
 
-Build the native binary from the same checkout using your platform's FFTW location if needed.
+Build the native binary from the same checkout.
 
 ```sh
 make -j4 LGBM=0 DUCKDB=0 ORT=0 test

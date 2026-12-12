@@ -76,18 +76,13 @@ std::vector<double> freq_sampl_t::generate( const std::vector<double> & d , int 
   for (int i=0; i<n; i++) 
     z[i] = Statistics::ltqnorm( CRandom::rand() ); 
 
-  real_FFT fft2;
-  fft2.init( n , n , sr );
-  fft2.apply( z );
-  std::vector<dcomp> Zt = fft2.transform();
-  
-  for (int i=0; i<nf; i++)
-    Zt[i] = Zt[i] * fx[i];
-  
-  real_iFFT ifft( n, n , sr );
-  ifft.apply( Zt );
-  std::vector<double> rdat = ifft.inverse();
-  
+  std::vector<dcomp> noise(n/2 + 1);
+  luna_fft::r2c(n, z, noise);
+  for (std::size_t i = 0; i < noise.size(); ++i) noise[i] *= fx[i];
+  std::vector<double> rdat(n);
+  luna_fft::c2r(n, noise, rdat);
+  for (auto &sample : rdat) sample /= n;
+
   // scale to same as original, mean & SD
   // doubtless super inefficient here and we could 
   // get scaling upfront but there you go...
@@ -103,18 +98,6 @@ std::vector<double> freq_sampl_t::generate( const std::vector<double> & d , int 
 
   std::cout << " checks " << smean << " " << sdev << " --> " << smean2 << " " << sdev2 << "  fin " << MiscMath::mean( rdat ) << " " << MiscMath::sdev( rdat  ) << "\n";
 
-
-  // check
-  // do FFT of signal back again
-  //
-  real_FFT fftc;
-  fftc.init( n , n , sr );
-  fftc.apply( rdat );
-  std::vector<dcomp> Xc = fftc.transform();
-  
-  // for (int i=0; i<nf; i++)
-  //   std::cout << " hz[" << i << "] = " << hz[i] << "\t" << fx[i] << "\txx " << fftc.mag[i] << " " << std::real( Xc[i] ) << "\n";
-  // std::cout << "\n\n";
 
   return rdat;
   

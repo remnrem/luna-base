@@ -134,7 +134,7 @@ std::vector<double> line_denosier( const std::vector<double> * x ,
   real_FFT eegfft;
   eegfft.init( n , n , Fs );
   eegfft.apply( *x );
-  std::vector<dcomp> eegfftX = eegfft.transform();
+  std::vector<dcomp> eegfftX = eegfft.coefficients();
   
   // frqs: eegfft.apply
   std::vector<double> frq = eegfft.frq;

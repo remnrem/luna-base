@@ -650,18 +650,10 @@ std::vector<Data::Matrix<std::complex<double> > > psi_t::data2cs_event( const Da
 									int maxfreqbin )
 {
 
-  // from main: 
-  //  para.segave=1;   YES : AVERAGE ACROSS SEGMENTS
-  //  para.subave=0;   NO  : SUBTRACTION OF AVERAGE ACROSS EPOCHS
-  
-  const bool segave = true;   
-  const bool subave = false; 
-
   // ensure maxfreqbin is valid
   if ( maxfreqbin > floor(seglen/2)+1 )
     maxfreqbin =  floor(seglen/2)+1;
   
-  const bool mydetrend = false; // no detrending  
   
   const int ndat = mydata->dim1();
 
@@ -676,119 +668,39 @@ std::vector<Data::Matrix<std::complex<double> > > psi_t::data2cs_event( const Da
   std::vector<Data::Matrix<std::complex<double> > > cs( maxfreqbin );
   for (int f=0;f<maxfreqbin;f++) cs[f].resize( nchan , nchan );
 
-  // not needed(?) for now, if no epoch subtraction
-  // av=zeros(nchan,maxfreqbin);
-  
-  // get Hanning window of seglen, in mywindow
-  std::vector<double> window = MiscMath::hanning_window( seglen );
+  const auto window = MiscMath::hanning_window(seglen);
+  const int bins = seglen / 2 + 1;
+  std::vector<double> input(std::size_t(nchan) * seglen);
+  std::vector<dcomp> spectra(std::size_t(nchan) * bins);
+  for (int epoch = 0; epoch < nep; ++epoch)
+    for (int seg = 0; seg < nseg; ++seg)
+      {
+        const int start = epoch * eplen + seg * segshift;
+        for (int ch = 0; ch < nchan; ++ch)
+          for (int t = 0; t < seglen; ++t)
+            input[std::size_t(ch)*seglen + t] = (*mydata)(start+t, ch) * window[t];
 
-  // for (int i=0;i<window.size(); i++)
-  //   std::cout << "window " << i << " " << window[i] << "\n";
-  
-  // for each epoch
-  int nave = 0;
+        luna_fft::r2c(seglen, input, spectra, nchan);
+        // X_i conj(X_j) is Hermitian. Accumulate one triangle in segment order.
+        for (int f = 0; f < maxfreqbin; ++f)
+          for (int j = 0; j < nchan; ++j)
+            {
+              const auto y = std::conj(spectra[std::size_t(j)*bins + f]);
+              for (int i = 0; i <= j; ++i)
+                cs[f](i,j) += spectra[std::size_t(i)*bins + f] * y;
+            }
+      }
 
-  // nb. ML useds j in 1-based encoding
-  for (int j=0; j<nep; j++) 
-    {
-      // get epoch slice of 'mydata'  -- horrible recopying but keeping for now
-      //     dataep=data((j-1)*epleng+1:j*epleng,:);
-      // rows : j * epleng
-      //  to  : (j+1)*epleng-1 
-      Data::Matrix<double> dataep( eplen , nchan );
-      int start = j*eplen;
-      int stop =  (j+1)*eplen-1;
-      //      std::cout << "eplen " << eplen << " from start , stop = " << start << " " << stop << "\n";
-      int r = 0;
-      for (int i=start;i<=stop;i++)
-	{
-	  for (int j=0;j<nchan;j++)
-	    dataep(r,j) = (*mydata)(i,j) ;
-	  ++r;
-	}
+  const double nave = double(nep) * nseg;
+  for (auto &matrix : cs)
+    for (int j = 0; j < nchan; ++j)
+      for (int i = 0; i <= j; ++i)
+        {
+          matrix(i,j) /= nave;
+          if (i != j) matrix(j,i) = std::conj(matrix(i,j));
+        }
 
-      // average over each segment 
-      for (int i=0; i<nseg; i++) 
-	{
-
-	  // get data
-	  //	 dataloc=dataep((i-1)*segshift+1:(i-1)*segshift+segleng,:);
-	  int start = i*segshift;
-	  int stop =  i*segshift+seglen-1;
-	  //std::cout << "seglen " << seglen << " from start , stop = " << start << " " << stop << "\n";
-	  
-	  Data::Matrix<double> dataloc( seglen , nchan );
-	  int r = 0;
-	  for (int i=start;i<=stop;i++)
-	    {
-	      for (int j=0;j<nchan;j++)
-		dataloc(r,j) = dataep(i,j) * window[r];
-	      ++r;
-	    }
-
-	 // get FFT (w/ window on data)
-	 // datalocfft=fft(dataloc.*mywindow);
-
-	  // have to do channels separately... windowing done above
-	  std::vector<std::vector<dcomp> > datalocfft;
-	  for (int j=0; j<nchan; j++)
-	    {
-	      const std::vector<double> * pd = dataloc.col(j).data_pointer();
-
-	      fftseg.apply( &((*pd)[0]) , seglen );
-
-	      // Extract the raw transform
-	      datalocfft.push_back( fftseg.transform() );
-	      
-	    }
-	  
-	  // std::cout << "FFT\n";
-	  // for (int f=0; f<maxfreqbin; f++)
-	  //   for (int j=0; j<nchan;j++)
-	  //     std::cout << "FFT\t" << f+1 << "\t" << j+1 << "\t" << datalocfft[j][f] << "\n";
-	  
-	  // OR.. optionally, detrend segment
-	  //datalocfft=fft(detrend(dataloc,0).*mywindow);
-	  
-	  // for each frequency
-	  for (int f=0; f<maxfreqbin; f++) 
-	    {
-	      
-	      // for (int ff=0; ff < fftseg.cutoff ; ff++)
-	      //   std::cout << "adding F\t" << fftseg.frq[ff] << "\n";
-	      
-	      // cs(:,:,f)= cs(:,:,f)+conj(datalocfft(f,:)'*datalocfft(f,:));
-	      for (int i=0; i<nchan; i++)
-		for (int j=0; j<nchan; j++)
-		  cs[f](i,j) += conj( conj(datalocfft[i][f] ) * datalocfft[j][f] ) ;
-	      
-
-	      // av(:,f)=av(:,f)+conj(datalocfft(f,:)');
-	    }
-	  
-	} // next segment
-      
-      nave=nave+1;
-
-    } // next epoch
-  
-  
-  // averageing 
-  nave = nave * nseg;  
-  
- // std::cout << " nave = " << nave << "\n";
-
- for (int f=0;f<maxfreqbin;f++)   
-   {
-     for (int i=0;i<nchan;i++)
-       {
-	 //av[f][i] /= (double)nave; // not needed if not epoch averaging
-	 for (int j=0;j<nchan;j++)
-	   cs[f](i,j) /= (double)nave;
-       }
-   }
-
- return cs;
+  return cs;
 
 }
 

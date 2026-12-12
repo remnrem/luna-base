@@ -63,16 +63,11 @@ std::vector<double> narrow_gaussian_t::filter( const std::vector<double> & d , i
     fx[i] /= max_fx;
   
   // filtdat = 2*real( ifft( bsxfun(@times,fft(data,[],2),fx) ,[],2) );
-  real_FFT fft;
-  fft.init( n , n , sr );
-  fft.apply( d );
-  std::vector<dcomp> X = fft.transform();
-
-  for (int i=0; i<nf; i++)
-    X[i] = X[i] * fx[i];
-
-  real_iFFT ifft( n, n , sr );
-  ifft.apply( X );
-  return ifft.inverse();
-
+  std::vector<dcomp> spectrum(n/2 + 1);
+  luna_fft::r2c(n, d, spectrum);
+  for (std::size_t i = 0; i < spectrum.size(); ++i) spectrum[i] *= fx[i];
+  std::vector<double> result(n);
+  luna_fft::c2r(n, spectrum, result);
+  for (auto &sample : result) sample /= n;
+  return result;
 }

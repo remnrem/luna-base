@@ -267,60 +267,18 @@ xcorr_t::xcorr_t( std::vector<double> a ,
 
   const int nm = na > nb ? na : nb ;
   
-  // need to zero padded?
+  if (nm == 0) Helper::halt("XCORR requires nonempty input");
+  const int np2 = MiscMath::nextpow2(2 * nm - 1);
+  a.resize(np2, 0);
+  b.resize(np2, 0);
+  std::vector<luna_fft::complex> x(np2/2 + 1), y(np2/2 + 1);
+  luna_fft::r2c(np2, a, x);
+  luna_fft::r2c(np2, b, y);
+  for (std::size_t i = 0; i < x.size(); ++i) x[i] *= std::conj(y[i]);
+  luna_fft::c2r(np2, x, a);
+  for (auto &value : a) value /= np2;
+  const auto &C0 = a;
 
-  if ( na != nm ) a.resize( nm , 0 );
-  if ( nb != nm ) b.resize( nm , 0 );
-  
-  // transform both vectors
-  const int Fs = 100; // arb;
-
-  long int np2 = MiscMath::nextpow2( 2 * nm - 1 );
-  
-  FFT ffta( nm , np2 , Fs , FFT_FORWARD, WINDOW_NONE );
-  FFT fftb( nm , np2 , Fs , FFT_FORWARD, WINDOW_NONE );
-  ffta.apply( a );
-  fftb.apply( b );
-  
-  // Extract the raw transform
-  std::vector<std::complex<double> > At = ffta.transform();
-  std::vector<std::complex<double> > Bt = fftb.transform();
-
-  // std::cout << "A(t)\n";
-  // for (int i=0; i<At.size() ; i++)
-  //   std::cout << " A " << At[i] << "\n";
-  
-  // std::cout << "B(t)\n";
-  // for (int i=0; i<Bt.size() ; i++)
-  //   std::cout << " B " << Bt[i] << "\n";
-  
-  // compute cross-correlation
-  //c = ifft(X.*conj(Y));
-  const int nt = At.size();
-  
-  std::vector<std::complex<double> > I( nt );
-  for (int i=0; i<nt; i++)
-    I[i] = At[i] * std::conj( Bt[i] );
-  
-  
-  // std::cout << "I(t)\n";
-  // for (int i=0; i<I.size() ; i++)
-  //   std::cout << " I " << I[i]	<< "\n";
-  
-  // iFFT
-  //  FFT ifft( n_conv_pow2 , n_conv_pow2 , 1 , FFT_INVERSE );
-  //std::cout << " I sx " << I.size() << " " << np2 << "\n";
-  FFT ifft( np2, np2 , Fs , FFT_INVERSE );
-  ifft.apply( I );
-  
-  std::vector<double> C0 = ifft.inverse();
-  
-  // std::cout << "C0(t)\n";
-  // for (int i=0; i<C0.size() ; i++)
-  //   std::cout << " C0 " << C0[i]  << "\n";
-
-
-  
   // lags
   const int maxlag = nm - 1 ; // M-1
   const int nl = maxlag * 2 + 1 ;

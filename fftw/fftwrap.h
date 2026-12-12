@@ -22,7 +22,7 @@
 #ifndef __FFTWRAP_H__
 #define __FFTWRAP_H__
 
-#include "fftw3.h"
+#include "fftw/transform.h"
 
 #include <iostream>
 #include <vector>
@@ -87,13 +87,10 @@ bool modal_freq_helper( const std::vector<double> & p ,
 
 class FFT
 {
-  
-  friend struct coherence_t;
-  friend struct precoh_t;
 
  public:
 
-  FFT() { } 
+  FFT() = default;
 
   FFT( int Ndata , int Nfft , int Fs , fft_t type = FFT_FORWARD , window_function_t window = WINDOW_NONE ) 
     {
@@ -103,39 +100,28 @@ class FFT
   void init( int Ndata , int Nfft , int Fs , fft_t type = FFT_FORWARD , window_function_t window = WINDOW_NONE );
 
   void reset();
-  
-  ~FFT();
-  
+
  private:
 
   // Size of data 
-  int Ndata;
+  int Ndata = 0;
   
   // Sampling rate, so we can construct the appropriate Hz for the PSD
-  int Fs;
+  int Fs = 0;
 
   // Forward or inverse FFT?
-  fft_t type;
+  fft_t type = FFT_FORWARD;
   
   // Optional windowing function
-  window_function_t window;
   std::vector<double> w;
 
-  // Input signal
-  fftw_complex *in;
-
-  // Output signal
-  fftw_complex *out;
-  
-  // FFT plan from FFTW3
-  fftw_plan p;
+  std::vector<luna_fft::complex> in, out;
 
   // Size (NFFT)
-  int Nfft;
+  int Nfft = 0;
   
   // Normalisation factor given the window
-  double normalisation_factor;
-
+  double normalisation_factor = 0;
 
   //
   // Power band helper functions
@@ -147,7 +133,7 @@ class FFT
 
  public:
   
-  int cutoff;
+  int cutoff = 0;
   std::vector<double> X;
   std::vector<double> mag;
   std::vector<double> frq;
@@ -174,8 +160,6 @@ class FFT
 
   void average_adjacent();
 
-  
-
   std::vector<double> power_bands( const std::vector<double> & lwr , const std::vector<double> & upr ) 
     { 
       // Sum power over band intervals 
@@ -192,23 +176,16 @@ class FFT
     
 };
 
-
-
-
-
 //
 // Real 1D DFT
 //
 
 class real_FFT
 {
-  
-  friend struct coherence_t;
-  friend struct precoh_t;
-  
+
  public:
   
-  real_FFT() { } 
+  real_FFT() = default;
 
   real_FFT( int Ndata , int Nfft , double Fs , window_function_t window = WINDOW_NONE ) 
     {
@@ -217,42 +194,36 @@ class real_FFT
   
   void init( int Ndata , int Nfft , double Fs , window_function_t window = WINDOW_NONE );
 
+  const std::vector<luna_fft::complex> & coefficients() const { return out; }
+  double scale() const { return normalisation_factor; }
+  void execute( const double * x, int n );
+  // Each row is one window or taper. Bound temporary memory for long FFTs.
+  int batch_size(int rows) const;
+  void power_batch(const double *samples, int step, int rows, double *power,
+                   const double *tapers = nullptr);
   void norm_fac( const double f ) { normalisation_factor = f; } 
 
   void reset() ;
-  
-  ~real_FFT();
-  
+
  private:
 
   // Size of data 
-  int Ndata;
+  int Ndata = 0;
   
   // Sampling rate, so we can construct the appropriate Hz for the PSD
-  double Fs;
+  double Fs = 0;
 
-  // Forward or inverse FFT?
-  fft_t type;
-  
   // Optional windowing function
-  window_function_t window;
   std::vector<double> w;
 
-  // Input signal (real)
-  double * in;
+  std::vector<double> in;
+  std::vector<luna_fft::complex> out;
 
-  // Output signal
-  fftw_complex *out;
-  
-  // FFT plan from FFTW3
-  fftw_plan p;
-  
   // Size (NFFT)
-  int Nfft;
+  int Nfft = 0;
   
   // Normalisation factor given the window
-  double normalisation_factor;
-
+  double normalisation_factor = 0;
 
   //
   // Power band helper functions
@@ -264,7 +235,7 @@ class real_FFT
   
  public:
   
-  int cutoff;
+  int cutoff = 0;
   std::vector<double> X;
   std::vector<double> mag;
   std::vector<double> frq;
@@ -302,7 +273,6 @@ class real_FFT
     
 };
 
-
 //
 // 1D C->R inverse DFT
 //
@@ -316,7 +286,7 @@ class real_iFFT
   
  public:
   
-  real_iFFT() { } 
+  real_iFFT() = default;
 
   real_iFFT( int Ndata , int Nfft , int Fs , window_function_t window = WINDOW_NONE ) 
   {
@@ -326,39 +296,18 @@ class real_iFFT
   void init( int Ndata , int Nfft , int Fs , window_function_t window = WINDOW_NONE );
   
   void reset();
-  
-  ~real_iFFT();
 
  private:
   
   // Size of data 
-  int Ndata;
+  int Ndata = 0;
   
-  // Sampling rate, so we can construct the appropriate Hz for the PSD
-  int Fs;
-  
-  // Optional windowing function
-  window_function_t window;
-  std::vector<double> w;
-
-  // Input signal (complex)
-  fftw_complex *in;
-
-  // Output signal (real)
-  double *out;
-  
-  // FFT plan from FFTW3
-  fftw_plan p;
-  
-  // Size (NFFT)
-  int Nfft;
-  
-  // Normalisation factor given the window
-  double normalisation_factor;
+  int Nfft = 0;
+  std::vector<double> out;
 
  public:
   
-  int cutoff;
+  int cutoff = 0;
   std::vector<double> X;
   std::vector<double> mag;
   std::vector<double> frq;
@@ -370,9 +319,6 @@ class real_iFFT
   std::vector<double> unscaled_inverse() const;
     
 };
-
-
-
 
 //
 // Helper 'bin' class

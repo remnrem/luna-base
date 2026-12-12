@@ -105,34 +105,13 @@ void hilbert_t::proc()
 
   int n = input.size();
 
-  // 1) take FFT
-  real_FFT fft( n , n , 1 );
-  fft.apply( input );
-  std::vector<dcomp> f = fft.transform();
-  if ( f.size() != n ) Helper::halt( "internal error in hilbert()" );
-
-  // 2) Adjusted postive/negative frequencies
-  
-  int pos_idx = floor(n/2.0) + ( n % 2 ) - 1;
-  int neg_idx = ceil(n/2.0) + ( ! ( n % 2 ) );
-  
-  for (int i = 1 ; i <= pos_idx ; i++ ) f[i] *= 2;
-  for (int i = neg_idx ; i < n ; i++ ) f[i] = 0;
-
-  // equivalent to rotating Fourier coefficients by computing the
-  // iAsin(2pft) component, i.e., the phase quadrature) positive
-  // frequencies are rotated counter-clockwise; negative frequencies
-  // are rotated clockwise)
-
-  // f(posF) = f(posF) + -1i*complexf(posF);
-  // f(negF) = f(negF) +  1i*complexf(negF);
-  
-  // 3) Inverse FFT of the rotated coefficients 
-  FFT ifft( n , n , 1 , FFT_INVERSE );
-  ifft.apply( f );
-  std::vector<dcomp> ht = ifft.scaled_transform();
-  
-  if ( ht.size() != n ) Helper::halt( "problem in hilbert()" );
+  // Analytic signal: leave DC and even Nyquist unscaled. Negative
+  // frequencies in the zero-initialized full spectrum stay zero.
+  std::vector<dcomp> ht(n);
+  luna_fft::r2c(n, input, ht);
+  for (int i = 1; i <= (n-1)/2; ++i) ht[i] *= 2;
+  luna_fft::c2c(n, ht, ht, luna_fft::direction::backward);
+  for (auto &value : ht) value *= 1. / n;
 
   // 4) Store phase, magnitude
 
