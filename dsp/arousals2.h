@@ -25,12 +25,14 @@
 #include "stats/Eigen/Dense"
 #include "intervals/intervals.h"
 
+#include <array>
 #include <map>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+struct annot_t;
 struct edf_t;
 struct param_t;
 struct signal_list_t;
@@ -54,6 +56,7 @@ struct arousals2_params_t {
   double eeg_fast_rise_th_nrem = 2.5;
   double eeg_fast_rise_th_rem = 2.5;
   double eeg_active_th = 0.20;
+  double eeg_sustained_th = 0;
   double emg_rise_th = 1.0;
   double emg_active_th = 0.5;
   double active_gap_sec = 1.0;
@@ -110,7 +113,8 @@ struct arousals2_t {
     NFTR = 9
   };
 
-  void build_ftr_matrix( edf_t & edf ,
+  bool build_ftr_matrix( edf_t & edf ,
+                         annot_t & staging ,
                          const signal_list_t & eeg_signals ,
                          const signal_list_t & emg_signals ,
                          Eigen::MatrixXd & Xeeg ,
@@ -120,7 +124,8 @@ struct arousals2_t {
                          std::vector<double> * sec ,
                          std::vector<double> * wake_bridge_start ,
                          const bool wake_bridge ,
-                         const double epoch_inc );
+                         const double epoch_inc ,
+                         const bool sustained_eeg );
 
   Eigen::VectorXd calc_eeg_ftrs( const Eigen::MatrixXd & X , FFT & fftseg );
   Eigen::VectorXd calc_emg_ftrs( const Eigen::MatrixXd & X , const std::vector<double> & thr );
@@ -159,6 +164,7 @@ struct arousals2_t {
                    const std::vector<std::vector<std::vector<double> > > & bridge_tt ,
                    const std::vector<std::vector<std::vector<double> > > & eeg_artifact ,
                    const std::set<interval_t> & spindles ,
+                   const std::array<double,2> & scored_stage_sec ,
                    const arousals2_params_t & p );
 
   void add_channels( const std::vector<std::vector<std::vector<Eigen::VectorXd> > > & X ,

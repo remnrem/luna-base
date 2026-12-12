@@ -72,7 +72,8 @@ std::string arousals2_verbose_label( const std::string & label )
     "rem_emg_rise",
     "rem_emg_rise_duration_ok",
     "rem_emg_confirmed",
-    "rem_emg_rejected"
+    "rem_emg_rejected",
+    "eeg_sustained_seed"
   };
 
   for ( size_t i = 0; i < labels.size(); ++i )
@@ -99,9 +100,9 @@ bool arousals2_true_token( const std::string & s )
     s == "1" || s == "true" || s == "TRUE";
 }
 
-struct arousals2_manual_stage_t {
-  std::set<interval_t> events;
+struct arousals2_scored_stage_t {
   std::vector<interval_t> stage_intervals;
+  std::vector<interval_t> wake_onsets;
   double stage_sec = 0;
 };
 
@@ -135,44 +136,78 @@ uint64_t arousals2_set_union_tp( const std::set<interval_t> & events )
   return total + stop - start;
 }
 
-std::map<std::string,arousals2_manual_stage_t>
-arousals2_collect_manual( edf_t & edf , const std::string & label )
+std::map<std::string,arousals2_scored_stage_t>
+arousals2_collect_scored( const annot_t & staging , const bool wake_bridge , const double pre_sleep_sec )
 {
-  std::map<std::string,arousals2_manual_stage_t> out;
-  annot_t * manual = edf.annotations->find( label );
-  if ( manual == NULL ) Helper::halt( "AROUSALS manual annotation not found: " + label );
+  std::map<std::string,arousals2_scored_stage_t> out;
+  const uint64_t pre_sleep = std::llround( pre_sleep_sec * globals::tp_1sec );
+  const uint64_t bridge_length = globals::default_epoch_len * globals::tp_1sec;
+  std::string prior_stage;
+  uint64_t sleep_start = 0;
+  uint64_t sleep_stop = 0;
 
-  edf.annotations->make_sleep_stage( edf.timeline );
-  annot_t * staging = edf.annotations->find( "SleepStage" );
-  if ( staging == NULL ) Helper::halt( "AROUSALS manual mode requires sleep staging" );
-
-  for ( annot_map_t::const_iterator i = staging->interval_events.begin();
-        i != staging->interval_events.end(); ++i )
+  for ( const auto & entry : staging.interval_events )
     {
+      const interval_t & interval = entry.first.interval;
+      if ( interval.stop <= interval.start ) continue;
       std::string stage;
-      if ( arousals2_stage_label( i->first.id , &stage ) )
+      if ( arousals2_stage_label( entry.first.id , &stage ) )
         {
-          out[ stage ].stage_intervals.push_back( i->first.interval );
-          out[ stage ].stage_sec += i->first.interval.duration_sec();
+          out[ stage ].stage_intervals.push_back( interval );
+          out[ stage ].stage_sec += interval.duration_sec();
+          if ( prior_stage.empty() || interval.start != sleep_stop )
+            sleep_start = interval.start;
+          sleep_stop = interval.stop;
+          prior_stage = stage;
         }
-    }
-
-  for ( annot_map_t::const_iterator i = manual->interval_events.begin();
-        i != manual->interval_events.end(); ++i )
-    {
-      std::string best_stage;
-      uint64_t best_overlap = 0;
-      for ( annot_map_t::const_iterator s = staging->interval_events.begin();
-            s != staging->interval_events.end(); ++s )
+      else
         {
-          std::string stage;
-          if ( ! arousals2_stage_label( s->first.id , &stage ) ) continue;
-          const uint64_t overlap = arousals2_overlap_tp( i->first.interval , s->first.interval );
-          if ( overlap > best_overlap ) { best_overlap = overlap; best_stage = stage; }
+          if ( wake_bridge && ! prior_stage.empty() && entry.first.id == "W" &&
+               interval.start == sleep_stop && sleep_stop - sleep_start >= pre_sleep )
+            {
+              // Only the onset needs to be in this window. The arousal may
+              // continue into wake. These intervals never add scored sleep time.
+              const uint64_t onset_length = std::min( bridge_length , pre_sleep + 1 );
+              const uint64_t stop = interval.start + std::min( interval.stop - interval.start , onset_length );
+              out[ prior_stage ].wake_onsets.emplace_back( interval.start , stop );
+            }
+          prior_stage.clear();
         }
-      if ( best_overlap > 0 ) out[ best_stage ].events.insert( i->first.interval );
     }
   return out;
+}
+
+std::map<std::string,std::set<interval_t> >
+arousals2_assign_stages( const std::set<interval_t> & events ,
+                        const std::map<std::string,arousals2_scored_stage_t> & scored )
+{
+  std::map<std::string,std::set<interval_t> > assigned;
+  for ( const interval_t & event : events )
+    {
+      std::string best_stage, wake_stage;
+      uint64_t best_overlap = 0, best_start = 0;
+      for ( const auto & entry : scored )
+        {
+          for ( const interval_t & interval : entry.second.wake_onsets )
+            if ( event.start >= interval.start && event.start < interval.stop )
+              { wake_stage = entry.first; break; }
+
+          for ( const interval_t & interval : entry.second.stage_intervals )
+            {
+              const uint64_t overlap = arousals2_overlap_tp( event , interval );
+              if ( overlap > best_overlap ||
+                   ( overlap > 0 && overlap == best_overlap && interval.start < best_start ) )
+                {
+                  best_overlap = overlap;
+                  best_start = interval.start;
+                  best_stage = entry.first;
+                }
+            }
+        }
+      if ( ! wake_stage.empty() ) assigned[ wake_stage ].insert( event );
+      else if ( best_overlap > 0 ) assigned[ best_stage ].insert( event );
+    }
+  return assigned;
 }
 
 struct arousals2_bin_metrics_t {
@@ -181,7 +216,7 @@ struct arousals2_bin_metrics_t {
 };
 
 arousals2_bin_metrics_t arousals2_bin_compare(
-    const std::vector<interval_t> & stage_intervals,
+    const arousals2_scored_stage_t & scored,
     const std::set<interval_t> & automated,
     const std::set<interval_t> & manual )
 {
@@ -217,7 +252,8 @@ arousals2_bin_metrics_t arousals2_bin_compare(
         }
     };
 
-  for ( const interval_t & e : stage_intervals ) add_stage_bins( e );
+  for ( const interval_t & e : scored.stage_intervals ) add_stage_bins( e );
+  for ( const interval_t & e : scored.wake_onsets ) add_stage_bins( e );
   for ( const interval_t & e : automated ) add_event_bin( e , &auto_bins );
   for ( const interval_t & e : manual ) add_event_bin( e , &manual_bins );
 
@@ -257,17 +293,25 @@ bool arousals2_manual_match( const interval_t & automated ,
   return true;
 }
 
-void arousals2_write_manual( const std::map<std::string,arousals2_manual_stage_t> & manual ,
-                             const std::map<std::string,std::set<interval_t> > & automated ,
+void arousals2_write_manual( const std::map<std::string,arousals2_scored_stage_t> & scored ,
+                             const annot_t & manual ,
+                             const std::set<interval_t> & automated ,
                              const uint64_t min_overlap_tp ,
                              const bool eval_by_bin )
 {
+  std::set<interval_t> manual_events;
+  for ( const auto & entry : manual.interval_events )
+    manual_events.insert( entry.first.interval );
+  auto manual_stages = arousals2_assign_stages( manual_events , scored );
+  auto auto_stages = arousals2_assign_stages( automated , scored );
+  const arousals2_scored_stage_t empty;
   for ( const std::string stage : { std::string( "NR" ) , std::string( "R" ) } )
     {
-      const std::map<std::string,arousals2_manual_stage_t>::const_iterator m = manual.find( stage );
-      const std::set<interval_t> empty;
-      const std::set<interval_t> & me = m == manual.end() ? empty : m->second.events;
-      const double stage_sec = m == manual.end() ? 0 : m->second.stage_sec;
+      const auto it = scored.find( stage );
+      const arousals2_scored_stage_t & stage_data = it == scored.end() ? empty : it->second;
+      const std::set<interval_t> & me = manual_stages[ stage ];
+      const std::set<interval_t> & ae = auto_stages[ stage ];
+      const double stage_sec = stage_data.stage_sec;
       double duration = 0, duration_long = 0, duration_std = 0;
       int n_long = 0, n_std = 0;
       for ( std::set<interval_t>::const_iterator e = me.begin(); e != me.end(); ++e )
@@ -298,9 +342,6 @@ void arousals2_write_manual( const std::map<std::string,arousals2_manual_stage_t
       writer.unlevel( "CLS" );
       writer.unlevel( "SS" );
 
-      const std::string auto_label = stage == "NR" ? "arousal_nrem" : "arousal_rem";
-      const std::map<std::string,std::set<interval_t> >::const_iterator a = automated.find( auto_label );
-      const std::set<interval_t> & ae = a == automated.end() ? empty : a->second;
       struct candidate_t { uint64_t overlap; int ai; int mi; };
       std::vector<interval_t> av( ae.begin() , ae.end() ), mv( me.begin() , me.end() );
       std::vector<candidate_t> candidates;
@@ -349,9 +390,7 @@ void arousals2_write_manual( const std::map<std::string,arousals2_manual_stage_t
       writer.value( "F1" , f1 );
       if ( eval_by_bin )
         {
-          const arousals2_bin_metrics_t bm = arousals2_bin_compare(
-            m == manual.end() ? std::vector<interval_t>() : m->second.stage_intervals,
-            ae , me );
+          const arousals2_bin_metrics_t bm = arousals2_bin_compare( stage_data , ae , me );
           writer.value( "BIN_SEC" , 30 );
           writer.value( "BIN_N" , (int)bm.n );
           writer.value( "BIN_TP" , (int)bm.tp );
@@ -405,11 +444,32 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   signal_list_t emg_signals = edf.header.signal_list( emg_signal_label , NO_ANNOTS );
   const int ns_eeg = eeg_signals.size();
   const int ns_emg = emg_signals.size();
-  std::map<std::string,arousals2_manual_stage_t> manual;
-  if ( have_manual ) manual = arousals2_collect_manual( edf , manual_label );
+  const annot_t * manual_annot = have_manual ? edf.annotations->find( manual_label ) : NULL;
+  if ( have_manual && manual_annot == NULL )
+    Helper::halt( "AROUSALS manual annotation not found: " + manual_label );
+
+  edf.annotations->make_sleep_stage( edf.timeline );
+  annot_t * staging = edf.annotations->find( "SleepStage" );
+  if ( staging == NULL ) Helper::halt( "AROUSALS requires sleep staging" );
+
+  const double pre_sleep_sec = param.has( "pre-sleep" ) ? param.requires_dbl( "pre-sleep" ) : 10.0;
+  if ( ! std::isfinite( pre_sleep_sec ) || pre_sleep_sec < 0 )
+    Helper::halt( "AROUSALS pre-sleep must be finite and non-negative" );
+
+  bool wake_bridge = true;
+  if ( param.has( "wake-bridge" ) && ! param.empty( "wake-bridge" ) )
+    {
+      const std::string v = param.value( "wake-bridge" );
+      if ( ! arousals2_bool_token( v ) )
+        Helper::halt( "wake-bridge must be T/F (or Y/N, 1/0)" );
+      wake_bridge = arousals2_true_token( v );
+    }
+
+  std::map<std::string,arousals2_scored_stage_t> scored =
+    arousals2_collect_scored( *staging , have_manual && wake_bridge , pre_sleep_sec );
   if ( have_manual && ns_eeg == 0 && ns_emg == 0 )
     {
-      arousals2_write_manual( manual , std::map<std::string,std::set<interval_t> >() ,
+      arousals2_write_manual( scored , *manual_annot , {} ,
                               (uint64_t)std::llround( manual_min_overlap * globals::tp_1sec ) ,
                               eval_by_bin );
       logger << "  no valid EEG or EMG signals; summarized manual annotation " << manual_label << "\n";
@@ -483,6 +543,7 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   if ( param.has( "eeg-fast-rise-th-rem" ) )
     hp.eeg_fast_rise_th_rem = param.requires_dbl( "eeg-fast-rise-th-rem" );
   if ( param.has( "eeg-active-th" )    ) hp.eeg_active_th    = param.requires_dbl( "eeg-active-th" );
+  if ( param.has( "eeg-sustained-th" ) ) hp.eeg_sustained_th = param.requires_dbl( "eeg-sustained-th" );
   if ( param.has( "emg-rise-th" )      ) hp.emg_rise_th      = param.requires_dbl( "emg-rise-th" );
   if ( param.has( "emg-active-th" )    ) hp.emg_active_th    = param.requires_dbl( "emg-active-th" );
   if ( param.has( "active-gap" )       ) hp.active_gap_sec   = param.requires_dbl( "active-gap" );
@@ -498,7 +559,7 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   if ( param.has( "arousal-dur" )      ) hp.arousal_dur      = param.requires_dbl( "arousal-dur" );
   if ( param.has( "duration-level-frac" ) ) hp.duration_level_frac = param.requires_dbl( "duration-level-frac" );
   if ( param.has( "merge-gap" )        ) hp.merge_gap_sec    = param.requires_dbl( "merge-gap" );
-  if ( param.has( "pre-sleep" )        ) hp.pre_sleep_sec    = param.requires_dbl( "pre-sleep" );
+  hp.pre_sleep_sec = pre_sleep_sec;
   if ( param.has( "emg-rise-min-dur" ) ) hp.emg_rise_min_dur = param.requires_dbl( "emg-rise-min-dur" );
   if ( param.has( "emg-rise-buffer" )  ) hp.emg_rise_buffer  = param.requires_dbl( "emg-rise-buffer" );
 
@@ -547,7 +608,8 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   if ( ! std::isfinite( hp.eeg_tilt_rise_th ) || ! std::isfinite( hp.eeg_fast_rise_th ) ||
        ! std::isfinite( hp.eeg_tilt_rise_th_nrem ) || ! std::isfinite( hp.eeg_tilt_rise_th_rem ) ||
        ! std::isfinite( hp.eeg_fast_rise_th_nrem ) || ! std::isfinite( hp.eeg_fast_rise_th_rem ) ||
-       ! std::isfinite( hp.eeg_active_th ) || ! std::isfinite( hp.emg_rise_th ) ||
+       ! std::isfinite( hp.eeg_active_th ) || ! std::isfinite( hp.eeg_sustained_th ) ||
+       ! std::isfinite( hp.emg_rise_th ) ||
        ! std::isfinite( hp.emg_active_th ) || ! std::isfinite( hp.active_gap_sec ) ||
        ! std::isfinite( hp.delta_artifact_th ) || ! std::isfinite( hp.artifact_frac ) ||
        ! std::isfinite( hp.eeg_artifact_th ) ||
@@ -565,6 +627,8 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   if ( hp.min_dur <= 0 || hp.arousal_dur < hp.min_dur ||
        hp.max_dur < hp.arousal_dur || hp.long_dur <= hp.max_dur )
     Helper::halt( "invalid arousal-detection duration parameter ordering" );
+  if ( hp.eeg_sustained_th < 0 )
+    Helper::halt( "eeg-sustained-th must be non-negative" );
   if ( hp.duration_level_frac <= 0 || hp.duration_level_frac > 1 )
     Helper::halt( "duration-level-frac must be > 0 and <= 1" );
   if ( hp.merge_gap_sec < 0 || hp.pre_sleep_sec < 0 ||
@@ -574,15 +638,6 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
     Helper::halt( "artifact-frac must be between 0 and 1" );
   if ( hp.eeg_artifact_th < 0 || hp.eeg_artifact_th > 1 )
     Helper::halt( "eeg-artifact-th must be between 0 and 1" );
-
-  bool wake_bridge = true;
-  if ( param.has( "wake-bridge" ) && ! param.empty( "wake-bridge" ) )
-    {
-      const std::string v = param.value( "wake-bridge" );
-      if ( ! arousals2_bool_token( v ) )
-        Helper::halt( "wake-bridge must be T/F (or Y/N, 1/0)" );
-      wake_bridge = arousals2_true_token( v );
-    }
 
   if ( ns_eeg == 0 && ns_emg == 0 )
     {
@@ -621,8 +676,10 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   std::vector<double> sec;
   std::vector<double> wake_bridge_start;
   Eigen::MatrixXd Xeeg, Xemg;
-  build_ftr_matrix( edf , eeg_signals , emg_signals , Xeeg , Xemg ,
-                    &state , &seq , &sec , &wake_bridge_start , wake_bridge , epoch_inc );
+  if ( ! build_ftr_matrix( edf , *staging , eeg_signals , emg_signals , Xeeg , Xemg ,
+                           &state , &seq , &sec , &wake_bridge_start ,
+                           wake_bridge , epoch_inc , hp.eeg_sustained_th > 0 ) )
+    return;
 
   // Standalone NR spindle detector: run before the arousal candidate pipeline
   // since it operates directly on the raw EEG and the NR/REM state sequence,
@@ -655,9 +712,18 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   // when no derived channels were requested.
   add_channels( X , tt , add_chs ? ch_prefix : "" , eeg_signals , epoch_win , &eeg_artifact );
 
+  const std::array<double,2> scored_stage_sec = { scored[ "NR" ].stage_sec , scored[ "R" ].stage_sec };
   std::map<std::string,std::set<interval_t> > anns =
     event_heuristic( X , tt , bridge_tt , eeg_artifact ,
-                     hp.spindle_veto ? spindles : std::set<interval_t>() , hp );
+                     hp.spindle_veto ? spindles : std::set<interval_t>() , scored_stage_sec , hp );
+  if ( have_manual )
+    {
+      const auto detected = anns.find( "arousal" );
+      const std::set<interval_t> empty;
+      arousals2_write_manual( scored , *manual_annot , detected == anns.end() ? empty : detected->second ,
+                              (uint64_t)std::llround( manual_min_overlap * globals::tp_1sec ) ,
+                              eval_by_bin );
+    }
   if ( event_root != "arousal" )
     {
       std::map<std::string,std::set<interval_t> > renamed;
@@ -670,10 +736,6 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
         }
       anns.swap( renamed );
     }
-  if ( have_manual )
-    arousals2_write_manual( manual , anns ,
-                            (uint64_t)std::llround( manual_min_overlap * globals::tp_1sec ) ,
-                            eval_by_bin );
   std::map<std::string,std::set<interval_t> >::const_iterator aa = anns.begin();
   while ( aa != anns.end() )
     {
@@ -699,7 +761,8 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
 
 }
 
-void arousals2_t::build_ftr_matrix( edf_t & edf ,
+bool arousals2_t::build_ftr_matrix( edf_t & edf ,
+                                    annot_t & staging ,
                                     const signal_list_t & eeg_signals ,
                                     const signal_list_t & emg_signals ,
                                     Eigen::MatrixXd & Xeeg ,
@@ -709,7 +772,8 @@ void arousals2_t::build_ftr_matrix( edf_t & edf ,
                                     std::vector<double> * sec ,
                                     std::vector<double> * wake_bridge_start ,
                                     const bool wake_bridge ,
-                                    const double epoch_inc )
+                                    const double epoch_inc ,
+                                    const bool sustained_eeg )
 {
   const int ns_eeg = eeg_signals.size();
   const int ns_emg = emg_signals.size();
@@ -720,23 +784,27 @@ void arousals2_t::build_ftr_matrix( edf_t & edf ,
   wake_bridge_start->clear();
 
   int ne = edf.timeline.first_epoch();
-  Xeeg = Eigen::MatrixXd::Zero( ne , ns_eeg * 4 );
+  Xeeg = Eigen::MatrixXd::Zero( ne , ns_eeg * ( sustained_eeg ? 8 : 4 ) );
   Xemg = Eigen::MatrixXd::Zero( ne , ns_emg );
 
   int eeg_index_length = 0;
-  std::unique_ptr<FFT> eeg_fft;
+  int short_eeg_length = 0;
+  std::unique_ptr<FFT> eeg_fft, short_eeg_fft;
   if ( ns_eeg )
     {
       eeg_index_length = std::lround( sr * edf.timeline.epoch_length() );
       if ( eeg_index_length < 1 )
         Helper::halt( "invalid EEG FFT window length" );
       eeg_fft.reset( new FFT( eeg_index_length , eeg_index_length , sr , FFT_FORWARD , WINDOW_TUKEY50 ) );
+      if ( sustained_eeg )
+        {
+          // Use one-second spectra for persistence so a short burst cannot
+          // occupy several seconds merely because it appears in long windows.
+          short_eeg_length = std::min( sr , eeg_index_length );
+          short_eeg_fft.reset( new FFT( short_eeg_length , short_eeg_length , sr ,
+                                        FFT_FORWARD , WINDOW_TUKEY50 ) );
+        }
     }
-
-  edf.annotations->make_sleep_stage( edf.timeline );
-  annot_t * staging = edf.annotations->find( "SleepStage" );
-  if ( staging == NULL )
-    Helper::halt( "no staging information present" );
 
   int prior_state = 2;
   int seq_nr = -1;
@@ -757,12 +825,20 @@ void arousals2_t::build_ftr_matrix( edf_t & edf ,
       slice_t slice( edf , emg_signals(s) , edf.timeline.wholetrace() );
       const std::vector<double> * d = slice.pdata();
       const int n = d->size();
-      const double median = MiscMath::median( *d );
-      std::vector<double> dd( n );
-      for (int i=0; i<n; i++) dd[i] = fabs( (*d)[i] - median );
-      const double MAD = MiscMath::median( dd );
-      const double sigma = 1.4826 * MAD;
-      if ( sigma < 1e-6 ) Helper::halt( "low EMG amplitude" );
+      double sigma = 0;
+      if ( n > 0 )
+        {
+          const double median = MiscMath::median( *d );
+          std::vector<double> dd( n );
+          for (int i=0; i<n; i++) dd[i] = fabs( (*d)[i] - median );
+          sigma = 1.4826 * MiscMath::median( dd );
+        }
+      if ( ! std::isfinite( sigma ) || sigma < 1e-6 )
+        {
+          Helper::problem( "AROUSALS: low or invalid EMG amplitude for " + edf.id
+                           + " (" + emg_signals.label(s) + ")" );
+          return false;
+        }
       emg_th[s] = sigma * emg_SD_threshold;
     }
 
@@ -776,7 +852,7 @@ void arousals2_t::build_ftr_matrix( edf_t & edf ,
       interval_t interval = edf.timeline.epoch( epoch );
       const double feature_sec = interval.start_sec() + 0.5 * interval.duration_sec();
       const uint64_t feature_tp = (uint64_t)std::round( feature_sec * globals::tp_1sec );
-      annot_map_t events = staging->extract( interval_t( feature_tp , feature_tp + 1LLU ) );
+      annot_map_t events = staging.extract( interval_t( feature_tp , feature_tp + 1LLU ) );
 
       int scored_st = 2;
       bool scored_wake = false;
@@ -849,7 +925,13 @@ void arousals2_t::build_ftr_matrix( edf_t & edf ,
           eigen_matslice_t mslice( edf , eeg_signals , interval );
           if ( mslice.data_ref().rows() != eeg_index_length )
             Helper::halt( "internal EEG epoch length mismatch in arousal detection" );
-          Xeeg.row( eidx ) = calc_eeg_ftrs( mslice.data_ref() , *eeg_fft );
+          Xeeg.row( eidx ).head( 4 * ns_eeg ) = calc_eeg_ftrs( mslice.data_ref() , *eeg_fft );
+          if ( short_eeg_fft )
+            {
+              const int first = ( eeg_index_length - short_eeg_length ) / 2;
+              Eigen::MatrixXd short_window = mslice.data_ref().middleRows( first , short_eeg_length );
+              Xeeg.row( eidx ).tail( 4 * ns_eeg ) = calc_eeg_ftrs( short_window , *short_eeg_fft );
+            }
         }
 
       if ( ns_emg )
@@ -858,6 +940,7 @@ void arousals2_t::build_ftr_matrix( edf_t & edf ,
           Xemg.row( eidx ) = calc_emg_ftrs( mslice_emg.data_ref() , emg_th );
         }
     }
+  return true;
 }
 
 Eigen::VectorXd arousals2_t::calc_eeg_ftrs( const Eigen::MatrixXd & X , FFT & fftseg )
@@ -934,7 +1017,8 @@ Eigen::MatrixXd arousals2_t::process_ftr_matrix( Eigen::MatrixXd * Xeeg ,
     Helper::halt( "internal sequence-track error in arousals2_t::process_ftr_matrix()" );
 
   const int n = Xeeg->rows();
-  const int nch_eeg = Xeeg->cols() / 4;
+  const bool sustained_eeg = p.eeg_sustained_th > 0 && Xeeg->cols() > 0;
+  const int nch_eeg = Xeeg->cols() / ( sustained_eeg ? 8 : 4 );
   const int nch_emg = Xemg->cols();
 
   const double baseline_sec = 120.0;
@@ -969,7 +1053,7 @@ Eigen::MatrixXd arousals2_t::process_ftr_matrix( Eigen::MatrixXd * Xeeg ,
   subtract_segmented_median( Xeeg );
   subtract_segmented_median( Xemg );
 
-  Eigen::MatrixXd X = Eigen::MatrixXd::Zero( n , NFTR );
+  Eigen::MatrixXd X = Eigen::MatrixXd::Zero( n , NFTR + ( sustained_eeg ? 4 : 0 ) );
   for (int s=0; s<nch_eeg; s++)
     {
       X.col( IDX_DELTA ) += Xeeg->col( s*4 + 0 );
@@ -981,13 +1065,21 @@ Eigen::MatrixXd arousals2_t::process_ftr_matrix( Eigen::MatrixXd * Xeeg ,
     for (int c=IDX_DELTA; c<=IDX_BETA; c++)
       X.col(c) = X.col(c).array() / (double)nch_eeg;
 
+  if ( sustained_eeg )
+    {
+      for (int s=0; s<nch_eeg; s++)
+        X.middleCols( NFTR , 4 ) += Xeeg->middleCols( ( nch_eeg + s ) * 4 , 4 );
+      if ( nch_eeg > 1 ) X.middleCols( NFTR , 4 ) /= nch_eeg;
+    }
+
   for (int s=0; s<nch_emg; s++)
     X.col( IDX_EMG ) += Xemg->col(s);
   if ( nch_emg > 1 )
     X.col( IDX_EMG ) = X.col( IDX_EMG ).array() / (double)nch_emg;
 
-  for (int i=0; i<=IDX_EMG; i++)
+  for (int i=0; i<X.cols(); i++)
     {
+      if ( i > IDX_EMG && i < NFTR ) continue;
       const Eigen::VectorXd z_nrem = robust_mad_norm( X.col(i) , st , 0 );
       const Eigen::VectorXd z_rem  = robust_mad_norm( X.col(i) , st , 1 );
       for (int r=0; r<n; r++)
@@ -1755,6 +1847,7 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
                               const std::vector<std::vector<std::vector<double> > > & bridge_tt ,
                               const std::vector<std::vector<std::vector<double> > > & eeg_artifact ,
                               const std::set<interval_t> & spindles ,
+                              const std::array<double,2> & scored_stage_sec ,
                               const arousals2_params_t & p )
 {
   std::map<std::string,std::set<interval_t> > ret;
@@ -1915,17 +2008,24 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
 
           for (int i=0; i<ne; i++)
             {
-              if ( artifact[i] ) { ftr_art += D[i]; ++n_art; }
-              else { ftr_nonart += D[i]; ++n_nonart; }
+              if ( artifact[i] ) { ftr_art += D[i].head( NFTR ); ++n_art; }
+              else { ftr_nonart += D[i].head( NFTR ); ++n_nonart; }
             }
 
           std::vector<double> delta(ne), theta(ne), alpha(ne), beta(ne);
+          std::array<std::vector<double>,4> short_eeg;
+          const bool sustained_eeg = D.front().size() > NFTR;
+          if ( sustained_eeg )
+            for ( auto & band : short_eeg ) band.resize( ne );
           for (int i=0; i<ne; i++)
             {
               delta[i] = D[i](IDX_DELTA);
               theta[i] = D[i](IDX_THETA);
               alpha[i] = D[i](IDX_ALPHA);
               beta[i]  = D[i](IDX_BETA);
+              if ( sustained_eeg )
+                for (int band=0; band<4; band++)
+                  short_eeg[band][i] = D[i](NFTR + band);
             }
 
           auto grow_events = [&]( const std::vector<bool> & seed ,
@@ -1969,20 +2069,18 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
               return ev;
             };
 
-          // EEG candidate growth is anchored to the baseline used at the
-          // initial supported seed.  Seed detection above remains based on
-          // the per-epoch rise features, but once a seed starts an event we
-          // do not let the backward baseline adapt as the event grows.
-          //
-          // For a seed at i, the fixed baseline is the preceding pre_sec
-          // seconds, ending before the base gap.  At each candidate epoch j,
-          // the current activity window remains centered on j; only the
-          // baseline is fixed to i.
-          auto grow_eeg_events = [&]( const std::vector<bool> & seed )
+          // Both onset rules feed one growth pass. Once an onset is
+          // accepted, its pre-event baseline is held fixed as the event grows.
+          std::vector<std::pair<int,int> > sustained_seeds;
+          auto grow_eeg_events = [&]( const std::vector<bool> & peak_seed )
             {
               std::vector<std::pair<int,int> > ev;
               std::vector<bool> used( ne , false );
               const int onset_backpad_samples = std::max( 0 , (int)std::lround( 0.5 / p.epoch_inc ) );
+              const int transition_samples = std::max( 1 , (int)std::lround( 1.0 / p.epoch_inc ) );
+              const int sustained_samples = std::max( 1 , (int)std::ceil( p.arousal_dur / p.epoch_inc - 1e-9 ) );
+              const int min_sustained_samples = ( 3 * sustained_samples + 3 ) / 4;
+              const double sustained_threshold = sustained_eeg ? p.eeg_sustained_th : 0;
 
               const double half_post = 0.5 * p.post_sec;
               const double base_gap = p.pre_gap_sec > half_post ? p.pre_gap_sec : half_post;
@@ -2013,7 +2111,11 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
 
               for (int i=0; i<ne; i++)
                 {
-                  if ( ! seed[i] || used[i] ) continue;
+                  if ( used[i] ) continue;
+                  if ( ! peak_seed[i] &&
+                       ( sustained_threshold == 0 || i < transition_samples ||
+                         sustained_samples > ne - i || sustained_samples > candidate_max_samples ) )
+                    continue;
 
                   int pre0 = i, pre1 = i;
                   if ( ! baseline_bounds( i , &pre0 , &pre1 ) ) continue;
@@ -2023,24 +2125,60 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
                   const double ba = local_median( alpha , pre0 , pre1 );
                   const double bb = local_median( beta  , pre0 , pre1 );
 
+                  auto rise = [&]( const int first , const int last )
+                    {
+                      const double rd = local_mean( delta , first , last ) - bd;
+                      const double rt = local_mean( theta , first , last ) - bt;
+                      const double ra = local_mean( alpha , first , last ) - ba;
+                      const double rb = local_mean( beta , first , last ) - bb;
+                      const double fast = std::max( rt , std::max( ra , rb ) );
+                      return std::make_pair( fast , fast - rd );
+                    };
+
+                  int seed_end = i;
+                  if ( ! peak_seed[i] )
+                    {
+                      // Compare the one-second spectra along the whole
+                      // proposed onset interval to a single pre-event baseline.
+                      std::array<double,4> reference;
+                      for (int band=0; band<4; band++)
+                        reference[band] = local_median( short_eeg[band] , pre0 , pre1 );
+
+                      auto fast = [&]( const int j )
+                        {
+                          return std::max( { short_eeg[1][j] - reference[1] ,
+                                             short_eeg[2][j] - reference[2] ,
+                                             short_eeg[3][j] - reference[3] } );
+                        };
+                      if ( fast( i - transition_samples ) >= 0.5 * sustained_threshold ) continue;
+                      auto sustained = [&]( const int j )
+                        {
+                          const double fast_rise = fast( j );
+                          return fast_rise >= sustained_threshold &&
+                            fast_rise > short_eeg[0][j] - reference[0];
+                        };
+                      seed_end = i + sustained_samples - 1;
+                      if ( ! sustained( i ) || ! sustained( seed_end ) ) continue;
+                      int supported = 0;
+                      for (int j=i; j<=seed_end; j++)
+                        if ( sustained( j ) ) ++supported;
+                      if ( supported < min_sustained_samples ) continue;
+                      sustained_seeds.emplace_back( i , seed_end );
+                    }
+
                   auto active = [&]( const int j )
                     {
                       int cur0 = j, cur1 = j;
                       current_bounds( j , &cur0 , &cur1 );
-                      const double rd = local_mean( delta , cur0 , cur1 ) - bd;
-                      const double rt = local_mean( theta , cur0 , cur1 ) - bt;
-                      const double ra = local_mean( alpha , cur0 , cur1 ) - ba;
-                      const double rb = local_mean( beta  , cur0 , cur1 ) - bb;
-                      const double fast_rise = std::max( rt , std::max( ra , rb ) );
-                      const double tilt_rise = std::max( rt - rd , std::max( ra - rd , rb - rd ) );
-                      return fast_rise >= p.eeg_active_th && tilt_rise > 0;
+                      const auto score = rise( cur0 , cur1 );
+                      return score.first >= p.eeg_active_th && score.second > 0;
                     };
 
-                  int start = i, stop = i;
+                  int start = i, stop = seed_end;
                   int gaps = 0;
                   while ( start > 0 )
                     {
-                      if ( i - ( start - 1 ) >= candidate_max_samples ) break;
+                      if ( stop - ( start - 1 ) >= candidate_max_samples ) break;
                       if ( used[start-1] ) break;
                       if ( active( start - 1 ) ) gaps = 0;
                       else if ( ++gaps > active_gap_samples ) break;
@@ -2055,7 +2193,7 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
                       ++stop;
                     }
                   while ( start < i && ! active( start ) ) ++start;
-                  while ( stop > i && ! active( stop ) ) --stop;
+                  while ( stop > seed_end && ! active( stop ) ) --stop;
                   if ( stop >= start )
                     {
                       const int support_start = start;
@@ -2069,6 +2207,7 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
             };
 
           std::vector<std::pair<int,int> > eeg_evts = grow_eeg_events( eeg_seed_supported );
+          add_verbose_events( "eeg_sustained_seed" , sustained_seeds );
           std::vector<std::pair<int,int> > emg_evts;
           const bool need_emg_evts = p.verbose || arousals2_verbose_annots || ( ! is_rem && p.nrem_emg_only );
           if ( need_emg_evts )
@@ -2194,69 +2333,6 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
               add_verbose_events( "candidate_spindle_ok" , evts );
             }
 
-          if ( is_rem )
-            {
-              std::vector<bool> emg_high( ne , false );
-              for (int i=0; i<ne; i++) emg_high[i] = emg_active[i] || emg_seed[i];
-              const std::vector<std::pair<int,int> > emg_runs = mask_to_intervals( emg_high );
-              add_verbose_mask( "rem_emg_rise" , emg_high );
-
-              std::vector<std::pair<double,double> > emg_windows;
-	              for (int r=0; r<emg_runs.size(); r++)
-                {
-                  const std::pair<double,double> eint = event_interval( emg_runs[r] );
-                  const double e0 = eint.first;
-                  const double e1 = eint.second;
-                  if ( e1 - e0 >= p.emg_rise_min_dur )
-                    {
-                      emg_windows.push_back( std::make_pair( e0 , e1 ) );
-                      add_verbose_interval( "rem_emg_rise_duration_ok" , e0 , e1 );
-                    }
-                }
-
-              std::vector<std::pair<int,int> > confirmed, rejected;
-	              for (int e=0; e<evts.size(); e++)
-                {
-                  const std::pair<double,double> tint = event_interval( evts[e] );
-                  const double t0 = tint.first;
-                  const double t1 = tint.second;
-                  bool ok = false;
-                  for (int w=0; w<emg_windows.size(); w++)
-                    if ( emg_windows[w].first <= t1 + p.emg_rise_buffer &&
-                         emg_windows[w].second >= t0 - p.emg_rise_buffer )
-                      { ok = true; break; }
-                  if ( ok ) confirmed.push_back( evts[e] );
-                  else rejected.push_back( evts[e] );
-                }
-              vcand_rem_emg_confirmed += confirmed.size();
-              vcand_rem_emg_rejected += rejected.size();
-              add_verbose_events( "rem_emg_confirmed" , confirmed );
-              add_verbose_events( "rem_emg_rejected" , rejected );
-
-	              for (int e=0; e<rejected.size(); e++)
-                {
-                  const std::pair<double,double> tint = event_interval( rejected[e] );
-                  const double t0 = tint.first;
-                  const double t1 = tint.second;
-                  const double dur = t1 - t0;
-                  ret[ "suppressed_rem" ].insert( interval_t( globals::tp_1sec * t0 , globals::tp_1sec * t1 ) );
-                  if ( do_long && dur > p.max_dur && dur <= p.long_dur )
-                    ++cnt_long_rem_cortical_only;
-                  else
-                    ++cnt_rem_cortical_only;
-                }
-	              for (int e=0; e<confirmed.size(); e++)
-                {
-                  const std::pair<double,double> tint = event_interval( confirmed[e] );
-                  const double t0 = tint.first;
-                  const double t1 = tint.second;
-                  const double dur = t1 - t0;
-                  if ( do_long && dur > p.max_dur && dur <= p.long_dur )
-                    ++cnt_rem_emg_confirmed_long;
-                }
-              evts = confirmed;
-            }
-
           // Place onset/offset at a configurable fraction of each event's own peak fast-band LEVEL.  The rise
           // feature is used to *detect* the transition, but it decays mid-event as the
           // baseline adapts, so it is a poor ruler for extent.  The (centered, zero-phase)
@@ -2313,6 +2389,65 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
           add_verbose_events( "candidate_final_duration_ok" , final_duration_evts );
           evts = final_duration_evts;
 
+          if ( is_rem )
+            {
+              std::vector<bool> emg_high( ne , false );
+              for (int i=0; i<ne; i++) emg_high[i] = emg_active[i] || emg_seed[i];
+              add_verbose_mask( "rem_emg_rise" , emg_high );
+
+              const int min_samples = std::max( 1 , (int)std::ceil( p.emg_rise_min_dur / p.epoch_inc - 1e-9 ) );
+              const int seed_buffer = std::min( (double)ne , std::floor( p.emg_rise_buffer / p.epoch_inc + 1e-9 ) );
+              std::vector<std::pair<int,int> > emg_runs;
+              for ( const auto & run : mask_to_intervals( emg_high ) )
+                if ( run.second - run.first + 1 >= min_samples &&
+                     std::any_of( emg_seed.begin() + run.first , emg_seed.begin() + run.second + 1 ,
+                                  []( bool seed ) { return seed; } ) )
+                  emg_runs.push_back( run );
+              add_verbose_events( "rem_emg_rise_duration_ok" , emg_runs );
+
+              std::vector<std::pair<int,int> > confirmed, rejected;
+              for ( const auto & evt : evts )
+                {
+                  bool ok = false;
+                  for ( const auto & run : emg_runs )
+                    {
+                      if ( run.first > evt.second ) break;
+                      const int first = std::max( evt.first , run.first );
+                      const int last = std::min( evt.second , run.second );
+                      if ( last - first + 1 < min_samples ) continue;
+
+                      // The rise must overlap the final EEG event. Allow the
+                      // stronger seed nearby only within that same rise.
+                      const int seed_first = std::max( run.first , evt.first - seed_buffer );
+                      const int seed_last = std::min( run.second , evt.second + seed_buffer );
+                      if ( std::any_of( emg_seed.begin() + seed_first , emg_seed.begin() + seed_last + 1 ,
+                                        []( bool seed ) { return seed; } ) )
+                        { ok = true; break; }
+                    }
+
+                  const auto tint = event_interval( evt );
+                  const double duration = tint.second - tint.first;
+                  if ( ok )
+                    {
+                      confirmed.push_back( evt );
+                      if ( do_long && duration > p.max_dur ) ++cnt_rem_emg_confirmed_long;
+                    }
+                  else
+                    {
+                      rejected.push_back( evt );
+                      ret[ "suppressed_rem" ].insert( interval_t( globals::tp_1sec * tint.first ,
+                                                                 globals::tp_1sec * tint.second ) );
+                      if ( do_long && duration > p.max_dur ) ++cnt_long_rem_cortical_only;
+                      else ++cnt_rem_cortical_only;
+                    }
+                }
+              vcand_rem_emg_confirmed += confirmed.size();
+              vcand_rem_emg_rejected += rejected.size();
+              add_verbose_events( "rem_emg_confirmed" , confirmed );
+              add_verbose_events( "rem_emg_rejected" , rejected );
+              evts.swap( confirmed );
+            }
+
           std::vector<std::pair<int,int> > arr_major;
 	          for (int e=0; e<evts.size(); e++)
 	            {
@@ -2364,8 +2499,8 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
             {
               if ( artifact[i] ) continue;
               if ( artifact_blocked[i] ) continue;
-              if ( arr[i] == 2 ) { ftr_arousal += D[i]; ++n_arousal; }
-              else { ftr_baseline += D[i]; ++n_baseline; }
+              if ( arr[i] == 2 ) { ftr_arousal += D[i].head( NFTR ); ++n_arousal; }
+              else { ftr_baseline += D[i].head( NFTR ); ++n_baseline; }
             }
         }
 
@@ -2395,14 +2530,9 @@ arousals2_t::event_heuristic( const std::vector<std::vector<std::vector<Eigen::V
       write_cls( "baseline" , ftr_baseline , n_baseline );
       writer.unlevel( "CLS" );
 
-      double tot_sec = 0;
-      for (int c=0; c<X[st].size(); c++)
-        {
-          const int ne = tt[st][c].size();
-          if ( ne == 0 ) continue;
-          tot_sec += tt[st][c][ne-1] - tt[st][c][0] + p.epoch_inc;
-        }
-
+      // Use the same scored stage time for automated and manual indices.
+      // Detection windows can include bridged wake and exclude stage edges.
+      const double tot_sec = scored_stage_sec[st];
       writer.value( "MINS" , tot_sec / 60.0 );
       // Report final unique annotation intervals.  Candidate counters above
       // are retained as diagnostics, but endpoint refinement can make two
