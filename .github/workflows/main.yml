@@ -97,9 +97,11 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('key=' + hashlib.sha256(identity).hexdigest()[:20] + '\n')
           PYTHON
-      - name: Cache native deps
+      # Restore and save separately so dependencies are cached before Luna is
+      # built: a later Luna build or test failure no longer discards them.
+      - name: Restore native deps
         id: cache-native
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .ci-deps/windows-native
           key: native-deps-${{ runner.os }}-${{ runner.arch }}-ucrt64-v1-${{ steps.windows-toolchain.outputs.key }}-lgbm-${{ env.LIGHTGBM_REF }}
@@ -119,6 +121,12 @@ jobs:
           cd build
           ${MINGW_PREFIX}/bin/cmake.exe -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release ..
           mingw32-make.exe -j4
+      - name: Save native deps
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: .ci-deps/windows-native
+          key: ${{ steps.cache-native.outputs.cache-primary-key }}
       - name: Build pinned DuckDB
         id: duckdb
         uses: ./.github/actions/duckdb
@@ -150,9 +158,11 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "10.15"
     steps:
       - uses: actions/checkout@v5
-      - name: Cache native deps
+      # Restore and save separately so dependencies are cached before Luna is
+      # built: a later Luna build or test failure no longer discards them.
+      - name: Restore native deps
         id: cache-native
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/LightGBM
@@ -181,6 +191,14 @@ jobs:
       # - name: Build ONNX Runtime
       #   if: env.NATIVE_DEPS_MODE == 'all' || steps.cache-native.outputs.cache-hit != 'true'
       #   run: ...
+      - name: Save native deps
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/LightGBM
+            ~/onnxruntime/dist/cpu-shared
+          key: ${{ steps.cache-native.outputs.cache-primary-key }}
       - name: Build pinned DuckDB
         id: duckdb
         uses: ./.github/actions/duckdb
@@ -220,9 +238,11 @@ jobs:
         MACOSX_DEPLOYMENT_TARGET: "11.0"
       steps:
       - uses: actions/checkout@v5
-      - name: Cache native deps
+      # Restore and save separately so dependencies are cached before Luna is
+      # built: a later Luna build or test failure no longer discards them.
+      - name: Restore native deps
         id: cache-native
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/LightGBM
@@ -251,6 +271,14 @@ jobs:
           
       # ONNX Runtime source build is paused on macOS; see the Intel job above.
     
+      - name: Save native deps
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/LightGBM
+            ~/onnxruntime/dist/cpu-shared
+          key: ${{ steps.cache-native.outputs.cache-primary-key }}
       - name: Build pinned DuckDB
         id: duckdb
         uses: ./.github/actions/duckdb
@@ -299,18 +327,39 @@ jobs:
           identity=$(docker image inspect --format '{{.Id}}' "$LINUX_BUILD_IMAGE")
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "key=${identity#sha256:}" >> "$GITHUB_OUTPUT"
-      - name: Cache baseline-compatible native dependencies
+      # Restore and save separately so dependencies are cached before Luna is
+      # built: a later Luna build or test failure no longer discards them.
+      - name: Restore baseline-compatible native dependencies
         id: cache-native
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .ci-deps/linux-manylinux228
           key: linux-manylinux228-v1-${{ runner.arch }}-${{ steps.linux-image.outputs.key }}-lgbm-${{ env.LIGHTGBM_REF }}-${{ hashFiles('scripts/ci/build_linux_portable.sh', 'scripts/ci/build_duckdb.py') }}
+      - name: Build portable Linux dependencies
+        env:
+          LINUX_BUILD_IMAGE: ${{ steps.linux-image.outputs.image }}
+        run: |
+          echo "Native deps cache hit: ${{ steps.cache-native.outputs.cache-hit }}"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
+            --env HOME=/tmp/luna-build-home --env CCACHE_DISABLE=1 \
+            --env LIGHTGBM_REF --env NATIVE_DEPS_MODE \
+            --env PYTHONIOENCODING --env PYTHONUTF8 \
+            --env LINUX_BUILD_IMAGE \
+            "$LINUX_BUILD_IMAGE" bash scripts/ci/build_linux_portable.sh --deps-only
+      - name: Save baseline-compatible native dependencies
+        if: steps.cache-native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: .ci-deps/linux-manylinux228
+          key: ${{ steps.cache-native.outputs.cache-primary-key }}
       - name: Build and test portable Linux binaries
         env:
           LINUX_BUILD_IMAGE: ${{ steps.linux-image.outputs.image }}
           LUNA_PACKAGE_VERSION: ${{ needs.release-meta.outputs.version || 'dev' }}
+          # Dependencies were built (or restored) above; never rebuild them here.
+          NATIVE_DEPS_MODE: luna
         run: |
-          echo "Native deps cache hit: ${{ steps.cache-native.outputs.cache-hit }}"
           docker run --rm --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:/work" --workdir /work \
             --env HOME=/tmp/luna-build-home --env CCACHE_DISABLE=1 \

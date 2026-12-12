@@ -37,6 +37,10 @@ if [[ "${NATIVE_DEPS_MODE:-luna}" == all || ! -f "${deps}/duckdb/lib/libduckdb_s
   rm -rf "${deps}/duckdb-source" "${deps}/duckdb-build"
 fi
 
+# CI calls this once with --deps-only, saves the dependency cache, then
+# calls it again to build and test Luna.
+if [[ "${1:-}" == --deps-only ]]; then exit 0; fi
+
 # Never reuse objects compiled outside this baseline container.
 make ARCH=LINUX DUCKDB=0 LGBM=0 clean
 make -j"$(nproc)" ARCH=LINUX PORTABLE_LINUX=1 \

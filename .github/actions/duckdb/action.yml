@@ -36,7 +36,9 @@ runs:
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             f.write('key=' + hashlib.sha256(identity).hexdigest()[:20] + '\n')
         PYTHON
-    - uses: actions/cache@v5
+    # Save straight after the build, not at job end, so a later Luna build or
+    # test failure does not discard a long DuckDB build.
+    - uses: actions/cache/restore@v5
       id: cache
       with:
         path: .ci-deps/duckdb
@@ -54,3 +56,9 @@ runs:
         generator="Unix Makefiles"
         if [[ "${RUNNER_OS}" == "Windows" ]]; then generator="MinGW Makefiles"; fi
         python3 scripts/ci/build_duckdb.py --prefix .ci-deps/duckdb --source .ci-deps/duckdb-source --build-dir .ci-deps/duckdb-build --generator "$generator" --jobs 2
+    - name: Save dependency
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: .ci-deps/duckdb
+        key: ${{ steps.cache.outputs.cache-primary-key }}
