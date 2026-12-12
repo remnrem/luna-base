@@ -42,6 +42,7 @@
 #include <condition_variable>
 #include <deque>
 #include <string_view>
+#include <streambuf>
 #include <exception>
 #include <random>
 #include <cstdio>
@@ -66,6 +67,7 @@
 #include "defs/defs.h"
 #include "helper/helper.h"
 #include "db/db.h"
+#include "utils/behead.h"
 
 // #include "defs/defs.h"
 // #include "helper/helper.h"
@@ -82,6 +84,7 @@ struct options_t {
   bool show_progress; // -
   bool cmd_hash;
   bool compressed = false; // -z
+  bool behead = false; // --behead
   std::string dump_directory; // -t
   bool mean = false;
   bool median = false;
@@ -113,6 +116,64 @@ options_t options;
 // Data output is independent of diagnostics, which always stay on stderr.
 std::ostream * data_output = &std::cout;
 std::ostream & output() { return *data_output; }
+
+// Both readers write TSV, including batches from the direct DuckDB path.
+// Convert complete lines as they arrive and keep only the header and current row.
+class behead_streambuf : public std::streambuf
+{
+public:
+  explicit behead_streambuf( std::ostream & out ) : out( out ) {}
+
+  void finish()
+  {
+    if ( ! pending.empty() )
+      {
+        formatter.line( pending, out, std::cerr );
+        pending.clear();
+      }
+  }
+
+protected:
+  std::streamsize xsputn( const char * data, std::streamsize size ) override
+  {
+    std::string_view text( data, size );
+    while ( ! text.empty() )
+      {
+        const auto newline = text.find( '\n' );
+        if ( newline == std::string_view::npos )
+          {
+            pending.append( text );
+            break;
+          }
+        const auto line = text.substr( 0, newline );
+        if ( pending.empty() )
+          formatter.line( line, out, std::cerr );
+        else
+          {
+            pending.append( line );
+            formatter.line( pending, out, std::cerr );
+            pending.clear();
+          }
+        text.remove_prefix( newline + 1 );
+      }
+    return out ? size : 0;
+  }
+
+  int_type overflow( int_type ch ) override
+  {
+    if ( traits_type::eq_int_type( ch, traits_type::eof() ) )
+      return traits_type::not_eof( ch );
+    const char c = traits_type::to_char_type( ch );
+    return xsputn( &c, 1 ) == 1 ? ch : traits_type::eof();
+  }
+
+  int sync() override { return out.flush() ? 0 : -1; }
+
+private:
+  std::ostream & out;
+  luna_reader::behead_formatter formatter;
+  std::string pending;
+};
 
 struct output_file_t
 {
@@ -334,7 +395,7 @@ int main(int argc , char ** argv ) try
 
 
   if ( argc < 2 )
-    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [-t DIRECTORY] [--parquet FILE] [--threads N]\n       destrat -v | --version\n       destrat --sql \"SELECT ...\" file.duckdb   (developer: read-only query, JSON rows)" );
+    Helper::halt( "usage: destrat file.db [more.db ...] [-s CMD] [-r FAC ...] [-c FAC ...] [-v VAR ...] [-i ID ...] [--mean|--median|--sd|--range|--tabulate] [--metrics-cols|--metrics-rows] [-e] [-z] [--behead | -t DIRECTORY | --parquet FILE] [--threads N]\n       destrat -v | --version\n       destrat --sql \"SELECT ...\" file.duckdb   (developer: read-only query, JSON rows)" );
 
   //
   // Get command line options
@@ -406,6 +467,7 @@ int main(int argc , char ** argv ) try
 
       else if ( strcmp( argv[i] , "-e" ) == 0 ) { options.print_empty_rows = true; mode = '0'; }
       else if ( strcmp( argv[i] , "-z" ) == 0 ) options.compressed = true;
+      else if ( strcmp( argv[i] , "--behead" ) == 0 ) options.behead = true;
       else if ( strcmp( argv[i] , "-t" ) == 0 )
         {
           if ( i + 1 >= argc || argv[i+1][0] == '\0' || argv[i+1][0] == '-' )
@@ -563,6 +625,9 @@ int main(int argc , char ** argv ) try
   if ( databases.size() == 0 )
     Helper::halt( "no STOUT databases specified" );
 
+  if ( options.behead && ( run_summary || ! options.dump_directory.empty() || ! parquet.path.empty() ) )
+    Helper::halt( "--behead requires a table selection and cannot be combined with -x, -t or --parquet" );
+
   if ( options.tabulate && ( options.mean || options.median || options.sd || options.range ) )
     Helper::halt( "--tabulate cannot be combined with numeric summary options" );
   if ( options.tabulate_all && ! options.tabulate )
@@ -651,6 +716,9 @@ int main(int argc , char ** argv ) try
 
   output_file_t stdout_output;
   stdout_output.open( "", options.compressed );
+  behead_streambuf behead_buffer( output() );
+  std::ostream behead_output( &behead_buffer );
+  if ( options.behead ) data_output = &behead_output;
 
   //
   // Map of strata-labels to row/col specifics: cfacs and rfacs
@@ -904,6 +972,7 @@ int main(int argc , char ** argv ) try
   // All done
   //
 
+  if ( options.behead ) behead_buffer.finish();
   stdout_output.finish();
   return 0;
 

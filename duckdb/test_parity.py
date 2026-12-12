@@ -18,6 +18,7 @@ Checks:
   * conflicting output options leave existing files untouched
 """
 import csv
+import gzip
 import json
 import math
 import os
@@ -219,6 +220,26 @@ def test(tmp):
         assert legacy, args
         assert run(tmp, "destrat", "out.db", *args).stdout == legacy, ("sqlite", args)
         assert run(tmp, "destrat", "out.duckdb", *args).stdout == legacy, ("duckdb", args)
+
+    # Behead displays each column and value in the underlying TSV order.
+    args = ["+STATS", "-r", "E", "CH"]
+    header, *rows = run(tmp, "destrat", "out.duckdb", *args).stdout.splitlines()
+    labels = header.split(b"\t")
+    expected = b"".join(
+        b"".join((label or b".").rjust(25) + b"   " + (value or b".").ljust(20) + b"\n"
+                 for label, value in zip(labels, row.split(b"\t"))) + b"\n"
+        for row in rows
+    )
+    for filename in ("out.duckdb", "out.db"):
+        result = run(tmp, "destrat", filename, "--behead", *args).stdout
+        assert result.replace(b"\r\n", b"\n") == expected, filename
+    compressed = run(tmp, "destrat", "out.duckdb", *args, "--behead", "-z").stdout
+    assert gzip.decompress(compressed) == expected
+    assert not run(tmp, "destrat", "out.duckdb", *args, "-i", "absent", "--behead").stdout
+    for conflict in (["-x"], ["-t", tmp / "dump"], ["--parquet", tmp / "x.parquet"]):
+        result = run(tmp, "destrat", "out.duckdb", "+STATS", "--behead", *conflict, ok=False)
+        assert result.returncode and b"--behead" in result.stderr and not result.stdout
+
     # -l (long dump) is only in destrat-sqlite; destrat rejects it
     assert run(tmp, "destrat-sqlite", "out.db", "+STATS", "-r", "E", "CH", "-l").stdout
     assert run(tmp, "destrat", "out.duckdb", "+STATS", "-r", "E", "CH", "-l", ok=False).returncode

@@ -19,6 +19,7 @@ not given; `DUCKDB=1` with no SDK found stops with an error.
 make -j8 DUCKDB=1 DUCKDB_PATH=/tmp/duckdb-2.0.1 luna destrat
 ./luna sample.lst -o results.db -s 'STATS epoch'
 ./destrat results.db +STATS -r CH E > stats.tsv
+./destrat results.db +STATS -r CH E --behead
 ./destrat results.db +STATS -r CH E --parquet stats.parquet
 ```
 
@@ -298,6 +299,12 @@ Values print as `destrat-sqlite` prints them from SQLite: whole-number reals as
 integers, other reals with 15 significant digits. Wide and `-t` output match
 `destrat-sqlite`.
 Summary timestamps use DuckDB's timestamp format.
+
+`--behead` displays each selected table row as an aligned list of column names
+and values, with a blank line between rows. It produces the same display as
+piping the table through plain `behead` and works with DuckDB and SQLite inputs.
+It applies to tabular stdout output and can be combined with `-z` to gzip the
+display. Use a table selection such as `+STATS -r CH E` to extract the rows.
 
 Wide extraction of stored tables reads them directly. When a request selects
 exactly one typed DuckDB table in each input (`-r`/`-c` naming that table's

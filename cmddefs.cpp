@@ -9033,9 +9033,9 @@ void cmddefs_t::init()
   add_param( "AROUSALS" , "nrem" , "T" , "Detect NREM arousals" );
   add_param( "AROUSALS" , "rem" , "T" , "Detect REM arousals; requires EMG" );
   add_param( "AROUSALS" , "nrem-emg-only" , "F" , "Allow EMG-only NREM candidates to score as arousals; default requires EEG-seeded NREM candidates" );
-  add_param( "AROUSALS" , "manual" , "" , "Existing annotation class containing manual arousal events; summarizes it by stage and enables comparison with automated arousals" );
+  add_param( "AROUSALS" , "manual" , "" , "Existing manual annotation class; compares events by sleep stage, including eligible wake onsets attributed to the preceding sleep stage when wake-bridge=T" );
   add_param( "AROUSALS" , "manual-min-overlap" , "0" , "Minimum positive overlap in seconds for a manual/automated event match; matching is one-to-one" );
-  add_param( "AROUSALS" , "eval-by-bin" , "F" , "When enabled with manual=, also report 30-second stage-restricted bin-level precision, recall, F1, and Cohen kappa; original event-level metrics are always retained" );
+  add_param( "AROUSALS" , "eval-by-bin" , "F" , "With manual=, also report agreement in 30-second bins covering each scored stage and its eligible wake transitions" );
   add_param( "AROUSALS" , "wake-bridge" , "T" , "Allow the first 30-second W epoch after NREM/REM to continue a transitional candidate; an onset inside W is retained only during the pre-sleep interval after the W transition; only T/F (or Y/N, 1/0) is accepted" );
   add_param( "AROUSALS" , "pre-local" , "10" , "Seconds before candidate time used for the local pre-onset reference window" );
   add_param( "AROUSALS" , "pre-gap" , "2" , "Seconds immediately before candidate time excluded from the local pre-onset reference" );
@@ -9045,9 +9045,10 @@ void cmddefs_t::init()
   add_param( "AROUSALS" , "eeg-tilt-rise-th-rem" , "" , "REM-specific EEG tilt-rise seed threshold; overrides eeg-tilt-rise-th" );
   add_param( "AROUSALS" , "eeg-fast-rise-th-nrem" , "" , "NREM-specific EEG fast-rise seed threshold; overrides eeg-fast-rise-th" );
   add_param( "AROUSALS" , "eeg-fast-rise-th-rem" , "" , "REM-specific EEG fast-rise seed threshold; overrides eeg-fast-rise-th" );
+  add_param( "AROUSALS" , "eeg-sustained-th" , "0" , "Also seed from a moderate EEG rise measured in one-second spectra against a fixed pre-event baseline. Require a transition and positive tilt across at least 75% of the arousal-dur interval. 0 disables this additional seed rule." );
   add_param( "AROUSALS" , "eeg-active-th" , "0.20" , "Lower EEG fast-rise threshold used to grow EEG-seeded candidates" );
   add_param( "AROUSALS" , "emg-rise-th" , "1.0" , "Local EMG-rise threshold used for diagnostic EMG candidates, optional NREM EMG-only scoring and REM EEG-candidate confirmation" );
-  add_param( "AROUSALS" , "emg-active-th" , "0.5" , "Lower local EMG-rise threshold used to grow diagnostic/optional NREM EMG candidates and REM confirmation windows" );
+  add_param( "AROUSALS" , "emg-active-th" , "0.5" , "Lower EMG-rise threshold for growing diagnostic and optional NREM EMG candidates and REM rises that contain a stronger EMG-rise seed" );
   add_param( "AROUSALS" , "emg-median" , "2.5" , "Median-filter width in seconds applied to normalized EMG before local-rise scoring; set 0 to disable" );
   add_param( "AROUSALS" , "active-gap" , "1.0" , "Allowed gap in seconds below active threshold when growing candidates" );
   add_param( "AROUSALS" , "delta-artifact-th" , "5.0" , "Minimum local delta rise for artifact annotation/blocking" );
@@ -9059,8 +9060,8 @@ void cmddefs_t::init()
   add_param( "AROUSALS" , "duration-level-frac" , "0.5" , "Fraction of each event's peak EEG activation used to refine event onset and offset; lower values extend events" );
   add_param( "AROUSALS" , "merge-gap" , "2.5" , "Merge candidate events separated by less than this many seconds" );
   add_param( "AROUSALS" , "pre-sleep" , "10" , "Minimum seconds of stable prior sleep required before a candidate can be scored" );
-  add_param( "AROUSALS" , "emg-rise-min-dur" , "1.0" , "REM only: minimum duration in seconds of a qualifying chin-EMG rise" );
-  add_param( "AROUSALS" , "emg-rise-buffer" , "2.0" , "REM only: temporal tolerance in seconds used when checking whether a chin-EMG rise overlaps an EEG candidate" );
+  add_param( "AROUSALS" , "emg-rise-min-dur" , "1.0" , "REM only: minimum duration in seconds of a qualifying chin-EMG rise within the final EEG event" );
+  add_param( "AROUSALS" , "emg-rise-buffer" , "2.0" , "REM only: tolerance for the stronger EMG seed relative to the final EEG interval; the same rise must overlap the EEG event for emg-rise-min-dur seconds" );
 
   add_param( "AROUSALS" , "spindle" , "F" , "Detect NR sigma-band spindles and suppress (veto) any arousal candidate whose duration is mostly spanned by one; NR only" );
   add_param( "AROUSALS" , "spindle-f-lwr" , "10" , "Lower edge in Hz of the sigma band used for spindle detection" );
@@ -9076,8 +9077,8 @@ void cmddefs_t::init()
   add_param( "AROUSALS" , "spindle-frac" , "0.3" , "Minimum fraction of an arousal candidate's duration that must be spanned by confirmed spindle(s) for the spindle veto to suppress it" );
   add_param( "AROUSALS" , "spindle-min-channels" , "0" , "Number of EEG channels that must independently confirm a spindle for it to count; 0 = automatic majority vote (ceil(nchan/2), e.g. 1 of 2, 2 of 3, 2 of 4)" );
 
-  add_table( "AROUSALS" , "SS" , "Per-stage (NREM/REM) overall arousal summary" );
-  add_var( "AROUSALS" , "SS" , "MINS" , "Total analyzed duration in minutes for this stage" , VT_REAL );
+  add_table( "AROUSALS" , "SS" , "Per-stage (NREM/REM) overall arousal summary. Indices use hours of scored stage time." );
+  add_var( "AROUSALS" , "SS" , "MINS" , "Total scored duration in minutes for this stage" , VT_REAL );
   add_var( "AROUSALS" , "SS" , "N" , "Number of all detected arousals in this stage" , VT_INTEGER );
   add_var( "AROUSALS" , "SS" , "AI" , "All-event arousal index per hour for this stage" , VT_REAL );
   add_var( "AROUSALS" , "SS" , "DUR" , "Mean duration of all detected arousals in this stage" , VT_REAL );
