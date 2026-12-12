@@ -106,6 +106,10 @@ class cmddefs_t
   void hidden_cmd( const std::string & domain , const std::string & cmd , const std::string & desc );
   
   bool is_cmd( const std::string & c ) ;
+
+  // map a user-typed command name to its cmddefs spelling, ignoring case
+  // (exact match, or a unique case-insensitive match; otherwise returned unchanged)
+  std::string canonical_cmd( const std::string & c ) const;
   
   // command URLs , e.g.  zzz.bwh.harvard.edu/luna/ref/
   void add_url( const std::string & cmd , const std::string & url ) ;

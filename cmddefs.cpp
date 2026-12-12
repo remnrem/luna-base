@@ -5485,6 +5485,13 @@ void cmddefs_t::init()
   add_var( "PSD" , "CH" , "SPEC_SLOPE_MD" , "Spectral slope (median)" , VT_REAL );
   add_var( "PSD" , "CH" , "SPEC_SLOPE_MN" , "Spectral slope (mean over epochs)" , VT_REAL );
   add_var( "PSD" , "CH" , "SPEC_SLOPE_SD" , "Spectral slope (SD over epochs)" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_INTERCEPT" , "Spectral slope intercept" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_RSQ" , "Spectral slope R-sq" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_INTERCEPT_MD" , "Spectral slope intercept (median)" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_INTERCEPT_MN" , "Spectral slope intercept (mean over epochs)" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_INTERCEPT_SD" , "Spectral slope intercept (SD over epochs)" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_RSQ_MD" , "Spectral slope R-sq (median)" , VT_REAL );
+  add_var( "PSD" , "CH" , "SPEC_RSQ_MN" , "Spectral slope R-sq (mean over epochs)" , VT_REAL );
 
   add_table( "PSD" , "CH,B" , "Whole-night, per-channel band power" );
   add_var( "PSD" , "CH,B" , "PSD" , "Power" , VT_REAL );
@@ -5517,6 +5524,8 @@ void cmddefs_t::init()
   add_var( "PSD" , "CH,E" , "SPK" , "Sum PSD peakedness" , VT_REAL );
   add_var( "PSD" , "CH,E" , "SPEC_SLOPE" , "Spectral slope" , VT_REAL );
   add_var( "PSD" , "CH,E" , "SPEC_SLOPE_N" , "Spectral slope number of points" , VT_INTEGER );
+  add_var( "PSD" , "CH,E" , "SPEC_INTERCEPT" , "Spectral slope intercept" , VT_REAL );
+  add_var( "PSD" , "CH,E" , "SPEC_RSQ" , "Spectral slope R-sq" , VT_REAL );
 
   for (const std::string & table : { std::string("CH"), std::string("CH,E") })
     {
@@ -5835,6 +5844,8 @@ void cmddefs_t::init()
   add_var( "MTM" , "CH" , "SPEC_SLOPE_MD" , "Spectral slope (median)" , VT_REAL );
   add_var( "MTM" , "CH" , "SPEC_SLOPE_MN" , "Spectral slope (mean over epochs)" , VT_REAL );
   add_var( "MTM" , "CH" , "SPEC_SLOPE_SD" , "Spectral slope (SD over epochs)" , VT_REAL );
+  add_var( "MTM" , "CH" , "SPEC_INTERCEPT" , "Spectral slope intercept" , VT_REAL );
+  add_var( "MTM" , "CH" , "SPEC_RSQ" , "Spectral slope R-sq" , VT_REAL );
   add_var( "MTM" , "CH" , "WREL_PK_FREQ" , "WREL peak (frequency)" , VT_REAL );
   add_var( "MTM" , "CH" , "WREL_PK_AMPL" , "WREL peak (amplitude)" , VT_REAL );
   add_var( "MTM" , "CH" , "WMTM_PK_FREQ" , "WMTM peak (frequency)" , VT_REAL );
@@ -5847,6 +5858,14 @@ void cmddefs_t::init()
   add_var( "MTM" , "CH,SEG" , "START" , "Start time (seconds)" , VT_REAL );
   add_var( "MTM" , "CH,SEG" , "STOP" , "Stop time (seconds)" , VT_REAL);
   add_var( "MTM" , "CH,SEG" , "DISC" , "Spans a discontinuity (0/1=N/Y)" , VT_BOOLEAN);
+  add_var( "MTM" , "CH,SEG" , "SPEC_SLOPE" , "Spectral slope (segment-level, with slope and segment-output)" , VT_REAL );
+  add_var( "MTM" , "CH,SEG" , "SPEC_INTERCEPT" , "Spectral slope intercept (segment-level)" , VT_REAL );
+  add_var( "MTM" , "CH,SEG" , "SPEC_RSQ" , "Spectral slope R-sq (segment-level)" , VT_REAL );
+  add_var( "MTM" , "CH,SEG" , "SPEC_SLOPE_N" , "Spectral slope number of points (segment-level)" , VT_INTEGER );
+
+  add_table( "MTM" , "CH,B,SEG" , "Segment-level, per-channel band power (segment-output)" );
+  add_var( "MTM" , "CH,B,SEG" , "MTM" , "Band power" , VT_REAL );
+  add_var( "MTM" , "CH,B,SEG" , "REL" , "Relative band power" , VT_REAL );
   
   add_table( "MTM" , "CH,F" , "Whole-night, per-channel power" );
   add_var( "MTM" , "CH,F" , "MTM" , "Power" , VT_REAL );
@@ -5939,12 +5958,14 @@ void cmddefs_t::init()
   add_table( "IRASA" , "CH" , "Whole-night, per-channel stats" );
   add_var( "IRASA" , "CH" , "SPEC_SLOPE" , "Spectral slope" , VT_REAL );
   add_var( "IRASA" , "CH" , "SPEC_SLOPE_N" , "Spectral slope number of points" , VT_INTEGER );
-  add_var( "IRASA" , "CH" , "SPEC_SLOPE_RSQ" , "Spectral slope R-sq" , VT_REAL );
+  add_var( "IRASA" , "CH" , "SPEC_INTERCEPT" , "Spectral slope intercept" , VT_REAL );
+  add_var( "IRASA" , "CH" , "SPEC_RSQ" , "Spectral slope R-sq" , VT_REAL );
 
   add_table( "IRASA" , "CH,E" , "Per-epoch, per-channel stats" );
   add_var( "IRASA" , "CH,E" , "SPEC_SLOPE" , "Spectral slope" , VT_REAL );
   add_var( "IRASA" , "CH,E" , "SPEC_SLOPE_N" , "Spectral slope number of points" , VT_INTEGER );
-  add_var( "IRASA" , "CH,E" , "SPEC_SLOPE_RSQ" , "Spectral slope R-sq" , VT_REAL );
+  add_var( "IRASA" , "CH,E" , "SPEC_INTERCEPT" , "Spectral slope intercept" , VT_REAL );
+  add_var( "IRASA" , "CH,E" , "SPEC_RSQ" , "Spectral slope R-sq" , VT_REAL );
 
   add_table( "IRASA" , "CH,B" , "Whole-night, per-channel IRASA band power" );
   add_var( "IRASA" , "CH,B" , "PSD" , "Original PSD band power" , VT_REAL );
@@ -10435,6 +10456,20 @@ void cmddefs_t::hidden_cmd( const std::string & domain , const std::string & cmd
 bool cmddefs_t::is_cmd( const std::string & c ) 
 {
   return cmds.find( c ) != cmds.end();
+}
+
+std::string cmddefs_t::canonical_cmd( const std::string & c ) const
+{
+  if ( cmds.find( c ) != cmds.end() ) return c;
+  std::string match;
+  int n = 0;
+  std::map<std::string,std::string>::const_iterator ii = cmds.begin();
+  while ( ii != cmds.end() )
+    {
+      if ( Helper::iequals( ii->first , c ) ) { match = ii->first; ++n; }
+      ++ii;
+    }
+  return n == 1 ? match : c;
 }
 
 

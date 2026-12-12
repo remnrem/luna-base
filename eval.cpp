@@ -392,7 +392,7 @@ void cmd_t::dynamic_parse( const std::string & id )
       if ( ctok.size() >= 1 ) 
 	{
 	  //std::cout << "adding [" << ctok[0] << "]\n";
-	  cmds.push_back( ctok[0] );
+	  cmds.push_back( globals::cmddefs().canonical_cmd( ctok[0] ) );
 	  
 	  param_t param;
 	  for (int j=1;j<ctok.size();j++) param.parse( ctok[j] );
@@ -737,7 +737,7 @@ bool cmd_t::read( const std::string * str , bool silent )
       // may be 0 if a line was a variable declaration
       if ( ctok.size() >= 1 ) 
 	{
-	  cmds.push_back( ctok[0] );
+	  cmds.push_back( globals::cmddefs().canonical_cmd( ctok[0] ) );
 	  param_t param;
 	  for (int j=1;j<ctok.size();j++) param.parse( ctok[j] );
 	  params.push_back( param );
@@ -930,7 +930,7 @@ bool cmd_t::eval( edf_t & edf )
       bool fnd = false;
       
       if ( (!fnd) && is( c, "WRITE" ) )        { fnd = true; proc_write( edf, param(c) ); }
-      if ( (!fnd) && is( c, "WRITE-LSF" ) )    { fnd = true; proc_write_lsf( edf, param(c) ); }
+      if ( (!fnd) && edf_t::has_lsf() && is( c, "WRITE-LSF" ) )    { fnd = true; proc_write_lsf( edf, param(c) ); }
       if ( (!fnd) && is( c, "EDF-" ) )         { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "EDF-MINUS" ) )    { fnd = true; proc_edf_minus( edf , param(c) ); }
       if ( (!fnd) && is( c, "SET-TIMESTAMPS")) { fnd = true; proc_set_timestamps( edf , param(c) ); }
