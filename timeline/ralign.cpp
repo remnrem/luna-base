@@ -472,26 +472,63 @@ void proc_review_alignment( edf_t & edf , param_t & param )
   //     Compute for both full and partial fix scenarios.
   // ------------------------------------------------------------------
 
-  const uint64_t align_offset_tp  = edf.annotations->first( ann_labels );
-  const double   align_offset_sec = align_offset_tp / (double)globals::tp_1sec;
+  // Mirror EPOCH align (timeline_t::align_epochs): within each contiguous
+  // segment, the first epoch starts at the first candidate annotation start
+  // at or after the segment start (annotations longer than one epoch also
+  // contribute every epoch-length step within them); epochs then continue
+  // on that grid until the segment ends.  A segment without a candidate
+  // keeps its default epochs, starting at the segment start.  Annotation
+  // starts that fall in a gap (outside all segments) cannot be aligned.
 
-  // Simulate: how many annotation starts land on epoch boundaries if we use align_offset?
-  // Works for standard, non-overlapping epochs only.
+  const std::set<uint64_t> align_candidates =
+    edf.annotations->starts( ann_labels , epoch_dur_tp );
+
+  uint64_t align_offset_tp   = 0;      // anchor in the first anchored segment
+  bool     align_has_anchor  = false;  // any segment had a candidate
+  int      align_starts_in_gap = 0;    // unique starts outside all segments
+
+  // Simulate: how many annotation starts land on epoch boundaries after EPOCH align?
+  // Works for standard (fixed-length, non-generic, non-contig) epochs only.
   int align_would_fix_n   = 0;  // number of ann_starts that would be on-epoch
   bool align_would_fix_all = false;
 
-  if ( ! align_active && ann_off_epoch > 0 && epoch_inc_tp > 0
-       && align_offset_tp > 0 && ! is_generic && ! is_contig )
+  if ( epoch_inc_tp > 0 && ! is_generic && ! is_contig )
     {
       for ( uint64_t s : ann_starts_set )
         {
-          if ( s < align_offset_tp ) continue;
-          uint64_t diff = s - align_offset_tp;
-          if ( diff % epoch_inc_tp == 0 ) ++align_would_fix_n;
+          bool in_seg = false;
+          for ( const auto & seg : segs )
+            if ( s >= seg.start && s < seg.stop ) { in_seg = true; break; }
+          if ( ! in_seg ) ++align_starts_in_gap;
         }
-      align_would_fix_all = ( align_would_fix_n == total_ann_starts );
+
+      for ( const auto & seg : segs )
+        {
+          auto c = align_candidates.lower_bound( seg.start );
+          const bool anchored = c != align_candidates.end() && *c < seg.stop;
+          const uint64_t anchor = anchored ? *c : seg.start;
+          if ( anchored && ! align_has_anchor )
+            {
+              align_offset_tp  = anchor;
+              align_has_anchor = true;
+            }
+
+          if ( align_active ) continue;
+          // epochs must fit wholly within the segment, as in EPOCH
+          for ( auto s = ann_starts_set.lower_bound( anchor ) ;
+                s != ann_starts_set.end() && *s < seg.stop ; ++s )
+            if ( ( *s - anchor ) % epoch_inc_tp == 0     // on the re-anchored grid
+                 && *s + epoch_dur_tp <= seg.stop )      // and a full epoch fits
+              ++align_would_fix_n;
+        }
+
+      if ( ! align_active )
+        align_would_fix_all = ( align_would_fix_n == total_ann_starts );
     }
-  else if ( align_active )
+
+  const double align_offset_sec = align_offset_tp / (double)globals::tp_1sec;
+
+  if ( align_active )
     {
       // already aligned — report current on-epoch count as the "fixed" count
       align_would_fix_n = ann_at_epoch;
@@ -658,16 +695,27 @@ void proc_review_alignment( edf_t & edf , param_t & param )
                      << "     -> would align " << align_would_fix_n << "/" << total_ann_starts
                      << " (" << pct(align_would_fix_n,total_ann_starts) << ") annotation starts"
                      << " to epoch boundaries\n"
-                     << "     -> suggested offset: " << Helper::dbl2str(align_offset_sec,1) << "s"
-                     << " (from first annotation start)\n"
+                     << "     -> first aligned epoch at " << Helper::dbl2str(align_offset_sec,1) << "s"
+                     << ( nsegs > 1 ? " (re-anchored within each segment)\n" : "\n" )
                      << "     -> example: luna ... -s 'EPOCH align & MASK ifnot=N2 & RE'\n";
               if ( ! align_would_fix_all )
-                logger << "     -> partial fix only: "
-                       << (total_ann_starts - align_would_fix_n)
-                       << " start(s) cannot be aligned (check for sub-epoch-length annotations)\n";
+                {
+                  const int unfixed = total_ann_starts - align_would_fix_n;
+                  logger << "     -> partial fix only: " << unfixed << " start(s) cannot be aligned";
+                  if ( align_starts_in_gap > 0 )
+                    logger << " (" << align_starts_in_gap << " fall in EDF+D gaps)";
+                  logger << "\n";
+                }
             }
-          else if ( ! align_active && align_offset_tp == 0 )
+          else if ( ! align_has_anchor )
             logger << "     -> no annotation start found to anchor EPOCH align\n";
+          else
+            {
+              logger << "     -> EPOCH align would not improve this\n";
+              if ( align_starts_in_gap > 0 )
+                logger << "     -> " << align_starts_in_gap
+                       << " of the annotation start(s) fall in EDF+D gaps (no signal)\n";
+            }
         }
     }
 
