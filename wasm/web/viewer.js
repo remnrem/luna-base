@@ -318,8 +318,11 @@ function applyInfo(value) {
     if (!selections.has(channel.label)) selections.set(channel.label, {
       show: posteriorChannels.includes(channel.label) ||
         (!old && !isPosterior(channel.label) && (source.example ? exampleChannels.includes(channel.label) : selected++ < 3)),
-      gain: 1, color: channelColor(index, channel.label)
+      gain: 1, filter: 'none', color: channelColor(index, channel.label)
     });
+    // A command can change a channel's rate; drop a quick filter it no longer supports.
+    const state = selections.get(channel.label);
+    if (state.filter !== 'none' && !channel.filters?.includes(state.filter)) state.filter = 'none';
   }
   for (const name of categories) if (!visibleEvents.has(name)) visibleEvents.set(name, !staged.has(name));
   rebuildSidebar(categories);
@@ -395,11 +398,25 @@ function rebuildSidebar(categories = new Set()) {
     for (const value of [.25, .5, 1, 2, 4, 8]) gain.add(new Option(value + '×', value));
     gain.value = state.gain;
     gain.addEventListener('change', () => { state.gain = +gain.value; paint(); });
+    // Display-only quick filter: redraws this channel's waveform, never the recording.
+    const filter = document.createElement('select');
+    filter.className = 'quick-filter';
+    filter.setAttribute('aria-label', channel.label + ' display filter');
+    filter.title = 'Display filter (view only; commands use the unfiltered recording)';
+    for (const preset of info?.quickFilters || []) {
+      const option = new Option(preset.label, preset.id);
+      option.disabled = preset.id !== 'none' && !channel.filters?.includes(preset.id);
+      filter.add(option);
+    }
+    filter.value = state.filter;
+    filter.addEventListener('change', () => { state.filter = filter.value; schedule(); });
     const small = document.createElement('small');
     small.textContent = channel.rate + ' Hz' + (channel.unit ? ' · ' + channel.unit : '');
     item.append(label);
-    if (!isPosterior(channel.label)) item.append(gain);
-    item.append(small);
+    if (!isPosterior(channel.label)) {
+      item.classList.add('filterable');
+      item.append(gain, small, filter);
+    } else item.append(small);
     $('channel-list').append(item);
   }
   for (const name of [...categories].sort()) {
@@ -636,13 +653,16 @@ async function fetchSignals() {
       const channels = selectedChannels().map(channel => channel.label);
       const pixels = Math.max(100, Math.ceil(traceCanvas.clientWidth / 128) * 128);
       const windowStart = start, windowEnd = end();
-      const key = JSON.stringify([windowStart, windowEnd, channels, pixels]);
+      const presets = channels.map(label => selections.get(label)?.filter ?? 'none');
+      const filters = Object.fromEntries(channels.map((label, i) => [label, presets[i]]).filter(([, id]) => id !== 'none'));
+      const key = JSON.stringify([windowStart, windowEnd, channels, pixels, presets]);
       let data = cache.get(key);
       if (!data && channels.length && windowEnd > windowStart) {
         $('trace-status').textContent = 'Reading signal window…';
         const t0 = performance.now();
         try {
-          const response = await active.request('signal', { channels, start: windowStart, stop: windowEnd, pixels });
+          const response = await active.request('signal', { channels, start: windowStart, stop: windowEnd, pixels,
+            ...(Object.keys(filters).length && { filters }) });
           if (session !== active || requestVersion !== version) continue;
           data = response.value;
           cache.set(key, data);

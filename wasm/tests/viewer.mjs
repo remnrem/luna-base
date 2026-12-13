@@ -101,6 +101,12 @@ async function probe(page, gap = false) {
       if (gap) return { info: opened.value, values: [...signal.value[0].data] };
       const rawLimit = await probe.request('signal', { start: 0, stop: 120, pixels: 100, channels: ['C3'] });
       const envelope = await probe.request('signal', { start: 0, stop: 150, pixels: 100, channels: ['C3'] });
+      // Display-only quick filters: C4 at 64 Hz cannot take a 60 Hz notch and stays raw.
+      const quick = await probe.request('signal', { start, stop, pixels: 1200, channels: ['C3', 'C4'],
+        filters: { C3: 'sigma', C4: 'notch60' } });
+      const none = await probe.request('signal', { start, stop, pixels: 1200, channels: ['C3'], filters: { C3: 'none' } });
+      const unknown = await probe.request('signal', { start, stop, pixels: 1200, channels: ['C3'], filters: { C3: 'bogus' } })
+        .then(() => '', error => error.message);
       assertNoError(rawLimit);
       assertNoError(envelope);
       const analysis = await probe.request('run', { script: 'PSD spectrum sig=C3' });
@@ -114,6 +120,7 @@ async function probe(page, gap = false) {
       const filtered = await probe.request('signal', { start, stop, pixels: 1200, channels: ['C3'] });
       return { info: opened.value, values: signal.value.map(trace => [...trace.data]),
         filtered: [...filtered.value[0].data],
+        quick: quick.value.map(trace => [...trace.data]), none: [...none.value[0].data], unknown,
         detections: detected.value.info.events.filter(event => event[0] === 'Spindle'),
         rawLimit: { envelope: rawLimit.value[0].envelope, length: rawLimit.value[0].data.length },
         compressed: envelope.value[0].envelope,
@@ -127,6 +134,35 @@ async function probe(page, gap = false) {
       if (response.value.error) throw new Error(response.value.error);
     }
   }, { gap });
+}
+
+function checkQuickFilters(probe) {
+  const [c3, c4] = probe.info.channels;
+  assert.deepEqual(probe.info.quickFilters.map(preset => preset.id),
+    ['none', 'eeg', 'delta', 'sigma', 'notch50', 'notch60', 'emg', 'ecg', 'resp']);
+  assert.deepEqual(c3.filters, ['eeg', 'delta', 'sigma', 'notch50', 'notch60', 'resp']);
+  assert.deepEqual(c4.filters, ['delta', 'sigma', 'resp']);
+  assert.match(probe.unknown, /Unknown quick filter/);
+  assert.deepEqual(probe.none, probe.values[0], 'None is the raw path');
+  assert.deepEqual(probe.quick[1], probe.values[1], 'unsupported rate stays raw');
+  const [raw, quick] = [probe.values[0], probe.quick[0]];
+  assert.equal(quick.length, raw.length);
+  for (let i = 0; i < raw.length; i += 2) assert.equal(quick[i], raw[i], 'filtered samples keep their timestamps');
+  // The fixture's 12-15 Hz content is a 13.5 Hz carrier under a spindle envelope.
+  const expected = [], filtered = [], unfiltered = [];
+  for (let i = 0; i < raw.length; i += 2) {
+    const t = raw[i];
+    expected.push((4 + 90 * Math.exp(-((((t % 15) - 4.2) / 0.38) ** 2))) * Math.sin(2 * Math.PI * 13.5 * t));
+    filtered.push(quick[i + 1]);
+    unfiltered.push(raw[i + 1]);
+  }
+  const corr = (a, b) => {
+    let ab = 0, aa = 0, bb = 0;
+    a.forEach((v, i) => { ab += v * b[i]; aa += v * v; bb += b[i] * b[i]; });
+    return ab / Math.sqrt(aa * bb);
+  };
+  assert.ok(corr(filtered, expected) > 0.99, 'sigma preset isolates the spindle band');
+  assert.ok(corr(unfiltered, expected) < 0.95, 'raw signal carries other bands');
 }
 
 function checkSignals(probe, matrix) {
@@ -143,6 +179,7 @@ function checkSignals(probe, matrix) {
       assert.equal(probe.values[index][i * 2 + 1], +row[5], 'native calibrated signal');
     });
   }
+  checkQuickFilters(probe);
   for (let i = 0; i < probe.envelope.length; i += 4) {
     const [first, last, low, high] = probe.envelope.slice(i, i + 4);
     const rate = 128;
@@ -161,7 +198,7 @@ try {
   makeAnnotations(annot);
   appendFileSync(annot, 'Long_annotation_with_underscores_for_tablet_display\t.\t.\t62\t67\t.\n');
   writeFileSync(malformed, 'bad header');
-  runNative('MATRIX sig=C3 file=c3.tsv head=2 & MATRIX sig=C4 file=c4.tsv head=2 & PSD spectrum sig=C3');
+  runNative('MATRIX sig=C3 file=c3.tsv head=5 & MATRIX sig=C4 file=c4.tsv head=5 & PSD spectrum sig=C3');
   runNative('FILTER sig=C3 lowpass=6 order=128 & MATRIX sig=C3 file=filtered.tsv head=2');
   runNative('SPINDLES sig=C3 fc=13.5 per-spindle annot=Spindle & ANNOTS annot=Spindle');
   runNative('MASK epoch=1,3 & RE & WRITE edf=gapped');
@@ -203,6 +240,17 @@ try {
       assert.equal(await page.locator('#traces').evaluate(canvas => canvas.toDataURL()), lightTrace);
       await page.getByRole('checkbox', { name: 'Dark theme' }).check();
       await page.locator('#memory').filter({ hasText: /used \/ .* available · 4 GiB limit/ }).waitFor();
+      // Per-channel quick filters redraw the waveform; None restores the raw trace exactly.
+      const rawTrace = await page.locator('#traces').evaluate(canvas => canvas.toDataURL());
+      const c3Filter = page.getByRole('combobox', { name: 'C3 display filter' });
+      assert.equal(await c3Filter.inputValue(), 'none');
+      assert.equal(await page.getByRole('combobox', { name: 'C4 display filter' }).inputValue(), 'none');
+      assert.equal(await page.getByRole('combobox', { name: 'C4 display filter' })
+        .locator('option[value="eeg"]').evaluate(option => option.disabled), true);
+      await c3Filter.selectOption('sigma');
+      await page.waitForFunction(raw => document.querySelector('#traces').toDataURL() !== raw, rawTrace);
+      await c3Filter.selectOption('none');
+      await page.waitForFunction(raw => document.querySelector('#traces').toDataURL() === raw, rawTrace);
       const data = await probe(page);
       for (const heap of [data.openHeap, data.analysisHeap]) {
         assert.equal(heap.limit, 2 ** 32 - 65536);

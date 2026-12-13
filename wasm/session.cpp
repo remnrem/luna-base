@@ -1,11 +1,13 @@
 #include "lunapi/lunapi.h"
 #include "edf/slice.h"
+#include "wasm/quick_filter.h"
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
 #include <malloc.h>
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <map>
 #include <utility>
 
 extern logger_t logger;
@@ -39,14 +41,19 @@ struct luna_web_session_t {
     json channels = json::array(), epochs = json::array(), events = json::array(), segments = json::array();
     for (int s = 0; s < edf.header.ns; ++s) {
       if (edf.header.is_annotation_channel(s)) continue;
-      channels.push_back({{"label", edf.header.label[s]}, {"rate", edf.header.sampling_freq(s)},
-                          {"unit", edf.header.phys_dimension[s]}});
+      const double rate = edf.header.sampling_freq(s);
+      // Quick filters this channel's rate supports; the viewer disables the rest.
+      json filters = json::array();
+      for (const auto &p : quick_filter::presets())
+        if (quick_filter::available(p, rate)) filters.push_back(p.id);
+      channels.push_back({{"label", edf.header.label[s]}, {"rate", rate},
+                          {"unit", edf.header.phys_dimension[s]}, {"filters", filters}});
     }
     const auto &timeline = edf.timeline;
     if (!edf.header.continuous) {
       uint64_t first = 0, stop = 0;
       const auto append = [&] {
-        if (stop > first) segments.push_back({first * globals::tp_duration, stop * globals::tp_duration});
+        if (stop > first) segments.push_back({first / double(globals::tp_1sec), stop / double(globals::tp_1sec)});
       };
       for (int r = timeline.first_record(); r != -1; r = timeline.next_record(r)) {
         const uint64_t start = timeline.timepoint(r);
@@ -79,7 +86,15 @@ struct luna_web_session_t {
             {"continuous", edf.header.continuous}, {"recordDuration", edf.header.record_duration},
             {"channels", channels}, {"segments", segments},
             {"sampleDuration", timeline.total_duration_tp * globals::tp_duration},
-            {"epochs", epochs}, {"events", events}};
+            {"epochs", epochs}, {"events", events}, {"quickFilters", quick_filters()}};
+  }
+
+  // Display-only waveform filters offered by the viewer; see quick_filter.h.
+  static json quick_filters() {
+    json list = json::array();
+    for (const auto &p : quick_filter::presets())
+      list.push_back({{"id", p.id}, {"label", p.label}});
+    return list;
   }
 
   json signal(const json &request) {
@@ -91,6 +106,18 @@ struct luna_web_session_t {
     const interval_t interval(std::llround(start * globals::tp_1sec),
                               std::llround(stop * globals::tp_1sec));
     const int pixels = std::clamp(request.value("pixels", 1000), 100, 2000);
+    // Optional display filters: channel label -> preset ID. Validate every
+    // entry up front so an unknown ID fails the request before any reads.
+    std::map<std::string, const quick_filter::preset_t *> filters;
+    if (request.contains("filters") && !request.at("filters").is_null()) {
+      const auto &map = request.at("filters");
+      if (!map.is_object()) throw std::runtime_error("Quick filters must map channel labels to presets.");
+      for (const auto &[label, id] : map.items()) {
+        const auto *preset = id.is_string() ? quick_filter::find(id.get<std::string>()) : nullptr;
+        if (!preset) throw std::runtime_error("Unknown quick filter for " + label + ".");
+        if (!quick_filter::is_none(*preset)) filters[label] = preset;
+      }
+    }
     json result = json::array();
     for (const auto &name : request.at("channels")) {
       const int slot = edf.header.signal(name.get<std::string>());
@@ -100,12 +127,26 @@ struct luna_web_session_t {
       if (!(rate > 0)) throw std::runtime_error("This channel has an invalid sampling rate.");
       // The native slice API aligns intervals for fixed sample counts. Pad
       // for display, then keep only timestamps in the requested half-open window.
-      const uint64_t padding = 2 * std::ceil(globals::tp_1sec / rate);
-      const interval_t padded(interval.start > padding ? interval.start - padding : 0,
-                              interval.stop + padding);
+      uint64_t padding = 2 * std::ceil(globals::tp_1sec / rate);
+      // A quick filter reads real context on each side, clamped to the
+      // recording, so the filter settles before the visible window.
+      const auto found = filters.find(name.get<std::string>());
+      const quick_filter::preset_t *preset =
+          found != filters.end() && quick_filter::available(*found->second, rate) ? found->second : nullptr;
+      if (preset) padding += std::ceil(quick_filter::context_sec(*preset, rate) * globals::tp_1sec);
+      uint64_t padded_stop = interval.stop + padding;
+      if (preset) padded_stop = std::min(padded_stop, edf.timeline.last_time_point_tp + 1);
+      const interval_t padded(interval.start > padding ? interval.start - padding : 0, padded_stop);
       const slice_t slice(edf, slot, padded);
-      const auto &samples = *slice.pdata();
       const auto &ticks = *slice.ptimepoints();
+      // Filter a temporary copy; the working recording is never modified.
+      std::vector<double> filtered;
+      if (preset) {
+        filtered = *slice.pdata();
+        quick_filter::filter(*preset, rate, filtered,
+                             [&](size_t i) { return ticks[i] * globals::tp_duration; });
+      }
+      const auto &samples = preset ? filtered : *slice.pdata();
       size_t begin = std::lower_bound(ticks.begin(), ticks.end(), interval.start) - ticks.begin();
       size_t end = std::lower_bound(ticks.begin(), ticks.end(), interval.stop) - ticks.begin();
       // A short viewport can fall between posterior samples. Include one

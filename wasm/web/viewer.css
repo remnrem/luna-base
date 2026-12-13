@@ -87,6 +87,8 @@ button:hover:not(:disabled) { background: var(--hover); }
 .channel label { overflow-wrap: anywhere; }
 .channel small { grid-column: 1 / -1; margin-left: 1.52rem; font-size: .76rem; }
 .channel select { padding: .1rem; font-size: .78rem; }
+.channel.filterable small { grid-column: 1; }
+.channel .quick-filter { grid-column: 2; width: 4.6rem; }
 #annotation-list label, #staging-channel label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .3rem; font-size: .83rem; }
 #annotation-list label span, #staging-channel label span { min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
 .overview { margin-bottom: .6rem; padding: .4rem .5rem; background: var(--subtle); border: 1px solid var(--line); }
