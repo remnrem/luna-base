@@ -3106,6 +3106,11 @@ void cmddefs_t::init()
   add_var( "ALIGN-SCAN" , "" , "EPOCH_N"            , "Number of epochs" , VT_INTEGER );
   add_var( "ALIGN-SCAN" , "" , "EPOCH_AUTO"         , "1 = default 30s epoch was applied by this command" , VT_BOOLEAN );
   add_var( "ALIGN-SCAN" , "" , "EPOCH_ALIGN_ACTIVE" , "1 = EPOCH align annotation alignment is active" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "EPOCH_GENERIC"      , "1 = generic (variable-length, annotation-derived) epochs" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "EPOCH_CONTIG"       , "1 = contiguous epochs (EPOCH contig)" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "EPOCH_OVERLAPPING"  , "1 = standard epochs that overlap (step shorter than duration)" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "EPOCH_GAP_SPANNING" , "1 = some epochs span EDF+D gaps" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "EPOCH_NONSTANDARD"  , "1 = generic, contiguous or gap-spanning epochs (some checks not applicable)" , VT_BOOLEAN );
 
   add_var( "ALIGN-SCAN" , "" , "ANN_FOUND"    , "Annotation labels present in file" , VT_TEXT );
   add_var( "ALIGN-SCAN" , "" , "ANN_MISSING"  , "Annotation labels absent from file" , VT_TEXT );
@@ -3123,6 +3128,10 @@ void cmddefs_t::init()
   add_var( "ALIGN-SCAN" , "" , "ANN_AT_EPOCH_PCT"      , "Percentage of annotation starts on an epoch boundary" , VT_REAL );
   add_var( "ALIGN-SCAN" , "" , "ALIGN_OFFSET"          , "Offset EPOCH align would use (seconds from EDF start)" , VT_REAL );
   add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_DRIFT" , "1 = running EPOCH align would resolve all annotation drift" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_N"     , "Annotation starts that would fall on an epoch boundary after EPOCH align" , VT_INTEGER );
+  add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_PCT"   , "Percentage of annotation starts that would fall on an epoch boundary after EPOCH align" , VT_REAL );
+  add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_ALL"   , "1 = all annotation starts would fall on epoch boundaries after EPOCH align" , VT_BOOLEAN );
+  add_var( "ALIGN-SCAN" , "" , "SUGGEST_EPOCH_ALIGN"   , "1 = EPOCH align is suggested (drift present and align would reduce it)" , VT_BOOLEAN );
 
   add_var( "ALIGN-SCAN" , "" , "EPOCH_ONE_STAGE"   , "Epochs with a single unambiguous stage label" , VT_INTEGER );
   add_var( "ALIGN-SCAN" , "" , "EPOCH_NO_STAGE"    , "Epochs with no overlapping stage annotation" , VT_INTEGER );
@@ -3139,6 +3148,16 @@ void cmddefs_t::init()
   add_var( "ALIGN-SCAN" , "" , "WARN_STAGE_DRIFT_EDF_TAIL" , "1 = at least one off-epoch annotation is an end-of-EDF tail case, where the final annotation extends beyond the EDF end because no last full epoch exists" , VT_BOOLEAN );
   add_var( "ALIGN-SCAN" , "" , "WARN_MULTI_STAGE"   , "1 = some epochs span >1 stage label" , VT_BOOLEAN );
   add_var( "ALIGN-SCAN" , "" , "WARN_GAP_ANNS"      , "1 = some annotations fall in or span EDF+D gaps" , VT_BOOLEAN );
+
+  add_table( "ALIGN-SCAN" , "ANNOT" , "Per-label alignment summary" );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "ANN_N"            , "Annotation instances with this label" , VT_INTEGER );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "ANN_AT_EPOCH"     , "Starts coinciding with an epoch start" , VT_INTEGER );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "ANN_OFF_EPOCH"    , "Starts falling between epoch starts" , VT_INTEGER );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "ANN_AT_EPOCH_PCT" , "Percentage of starts on an epoch boundary" , VT_REAL );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "MEAN_OFF_SEC"     , "Mean offset (seconds) from the nearest epoch boundary, for off-epoch starts" , VT_REAL );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "MAX_OFF_SEC"      , "Maximum offset (seconds) from the nearest epoch boundary" , VT_REAL );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "EPOCH_SINGLE"     , "Epochs where this is the only stage label (standard epochs only)" , VT_INTEGER );
+  add_var( "ALIGN-SCAN" , "ANNOT" , "EPOCH_MULTI"      , "Epochs where this label appears with other stage labels (standard epochs only)" , VT_INTEGER );
 
   add_table( "ALIGN-SCAN" , "E" , "Per-epoch detail (verbose only)" );
   add_var( "ALIGN-SCAN" , "E" , "START"     , "Epoch start (seconds from EDF start)" , VT_REAL );
@@ -4012,6 +4031,7 @@ void cmddefs_t::init()
   add_var( "HYPNO" , "E" , "STAGE" , "Text description of sleep stage" , VT_TEXT );
   add_var( "HYPNO" , "E" , "OSTAGE" , "Original stage label (pre any modifications)" , VT_TEXT );
   add_var( "HYPNO" , "E" , "STAGE_N" , "Numeric encoding of sleep stage" , VT_INTEGER );
+  add_var( "HYPNO" , "E" , "CONFLICT" , "Stages overlapping this epoch, if more than one (e.g. N1,N2); such epochs are set to unknown" , VT_TEXT );
   add_var( "HYPNO" , "E" , "PERSISTENT_SLEEP" , "Flag to indicate persistent sleep" , VT_BOOLEAN );
   add_var( "HYPNO" , "E" , "SPT" , "Indicator that this epoch lies within the sleep period time window" , VT_BOOLEAN );
   add_var( "HYPNO" , "E" , "PRE" , "Indicator that this epoch is before sleep onset" , VT_BOOLEAN );
@@ -8778,6 +8798,16 @@ void cmddefs_t::init()
   add_table( "--validate" , "" , "Primary VALIDATE output" );
   add_var( "--validate" , "" , "EDF" , "Valid/invalid EDF (1=valid)" , VT_BOOLEAN );
   add_var( "--validate" , "" , "ANNOTS" , "Valid/invalid annotations (1=valid)" , VT_BOOLEAN );
+  add_table( "--validate" , "FILE" , "Excluded EDF or annotation files" );
+  add_var( "--validate" , "FILE" , "EXC" , "File was excluded (1=excluded)" , VT_BOOLEAN );
+
+  // --validate writes its results under the command name VALIDATE (see
+  // main.cpp); typed outputs such as DuckDB look the schema up by that name.
+  add_table( "VALIDATE" , "" , "Primary VALIDATE output" );
+  add_var( "VALIDATE" , "" , "EDF" , "Valid/invalid EDF (1=valid)" , VT_BOOLEAN );
+  add_var( "VALIDATE" , "" , "ANNOTS" , "Valid/invalid annotations (1=valid)" , VT_BOOLEAN );
+  add_table( "VALIDATE" , "FILE" , "Excluded EDF or annotation files" );
+  add_var( "VALIDATE" , "FILE" , "EXC" , "File was excluded (1=excluded)" , VT_BOOLEAN );
 
   //
   // --waveforms
