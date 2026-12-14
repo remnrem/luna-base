@@ -156,7 +156,7 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
   
   // permutations
   const int nreps = param.has( "nreps" ) ? param.requires_int( "nreps" ) : 1000 ; 
-  if ( nreps < 0 ) Helper::halt( "nreps must be non-negative" );
+  if ( nreps < 0 ) Helper::halt( "nreps must be non-negative, but found: " + Helper::int2str( (int)nreps ) );
 
   // default is to permute within intervals
   const bool epoch_perm = param.has( "perm-whole-trace" ) ? false : true; 
@@ -171,7 +171,7 @@ void dsptools::phase_coupling( edf_t & edf , param_t & param )
 	  if ( param.has( "fixed-epoch-dur" ) )
 	    epoch_sec = param.requires_dbl( "fixed-epoch-dur" );
 	  else
-	    Helper::halt( "cannot run within-epoch permutation with generic epochs: add 'fixed-epoch-dur or perm-whole-trace" );
+	    Helper::halt( "cannot run within-epoch permutation with generic epochs: add fixed-epoch-dur or perm-whole-trace" );
 	}
       else
 	{

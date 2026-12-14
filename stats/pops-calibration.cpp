@@ -284,14 +284,14 @@ double load_temperature( const std::string & filename, const std::array<double,N
   while(Helper::safe_getline(in,line)) {
     const std::vector<std::string>x=Helper::parse(line," \t");
     if(x.empty()||x[0][0]=='#') continue;
-    if(x[0]=="temperature") { if(x.size()!=2||!Helper::str2dbl(x[1],&temperature)) Helper::halt("Luna calibration: invalid temperature file"); got=true; }
+    if(x[0]=="temperature") { if(x.size()!=2||!Helper::str2dbl(x[1],&temperature)) Helper::halt("Luna calibration: invalid temperature line in " + filename + ": " + line); got=true; }
     else if(x[0]=="weights") {
       metadata=true;
       if(x.size()==2&&x[1]=="none") none=true;
-      else { if(x.size()!=NS+1) Helper::halt("Luna calibration: invalid weight metadata");
-        for(int k=0;k<NS;++k) if(!Helper::str2dbl(x[k+1],&saved[k])||!valid_positive(saved[k])) Helper::halt("Luna calibration: invalid weight metadata"); }
+      else { if(x.size()!=NS+1) Helper::halt("Luna calibration: invalid weights line in " + filename + " (expecting weights none, or " + Helper::int2str( NS ) + " positive values): " + line);
+        for(int k=0;k<NS;++k) if(!Helper::str2dbl(x[k+1],&saved[k])||!valid_positive(saved[k])) Helper::halt("Luna calibration: invalid weights line in " + filename + " (expecting weights none, or " + Helper::int2str( NS ) + " positive values): " + line); }
     } else if(!got&&x.size()==1&&Helper::str2dbl(x[0],&temperature)) got=true;
-    else Helper::halt("Luna calibration: unrecognized temperature file content");
+    else Helper::halt("Luna calibration: unrecognized line in temperature file " + filename + ": " + line);
   }
   if(!got||!valid_positive(temperature)) Helper::halt("Luna calibration: invalid saved temperature");
   if(metadata) {
@@ -374,10 +374,10 @@ void run( param_t & param ) {
   if(has_file) temperature=load_temperature(param.requires("temperature-file"),has_weights?&weights:NULL);
   if(param.has("temperature-out")&&!use_temperature) Helper::halt("Luna calibration: temperature-out= requires a fitted or supplied temperature");
   const int bins=param.has("bins")?param.requires_int("bins"):10;
-  if(bins<1) Helper::halt("Luna calibration: bins must be at least 1");
+  if(bins<1) Helper::halt("Luna calibration: bins must be at least 1, but found: " + Helper::int2str( bins ));
   std::string binning=param.has("binning")?param.value("binning"):"fixed";
   std::transform(binning.begin(),binning.end(),binning.begin(),[](unsigned char c){return std::tolower(c);});
-  if(binning!="fixed"&&binning!="quantile") Helper::halt("Luna calibration: binning must be fixed or quantile");
+  if(binning!="fixed"&&binning!="quantile") Helper::halt("Luna calibration: binning must be fixed or quantile, but found: " + binning);
 
   logger << "  CALIBRATION options:\n"
          << "    file=<destrat posterior table>  (required)\n"

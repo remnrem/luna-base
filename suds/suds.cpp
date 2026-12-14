@@ -335,7 +335,7 @@ void suds_t::set_options( param_t & param )
   if ( robust_standardization )
     {
       std::vector<double> ww = param.dblvector( "robust" );
-      if ( ww.size() > 2 ) Helper::halt( "robust requires 1 or 2 numeric args" ); 
+      if ( ww.size() > 2 ) Helper::halt( "robust requires 1 or 2 numeric args, but found: " + Helper::int2str( (int)ww.size() ) + " values" ); 
       winsor1 = ww.size() == 0 ? 0 : ww[0];
       winsor2 = ww.size() == 2 ? ww[1] : 0 ;
       if ( winsor1 < 0 || winsor1 > 1 ) Helper::halt( "robust parameter(s) should be between 0 and (e.g.) 0.1" );
@@ -374,7 +374,7 @@ void suds_t::set_options( param_t & param )
   
   // exponential on weight
   wgt_exp = param.has( "wgt-exp" ) ? param.requires_int( "wgt-exp" ) : 0 ;
-  if ( wgt_exp < 0 ) Helper::halt( "wgt-exp must be a positive integer" );
+  if ( wgt_exp < 0 ) Helper::halt( "wgt-exp must be a positive integer, but found: " + Helper::dbl2str( wgt_exp ) );
   
   if ( param.has( "wgt-exp" ) && ( wgt_mean_normalize || ( wgt_percentile > 0 || equal_wgt_in_selected  ) ) )
     Helper::halt( "cannot specify wgt-exp along with pct, or wgt-mean" );

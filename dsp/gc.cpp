@@ -65,7 +65,7 @@ void gc_wrapper( edf_t & edf , param_t & param )
   int sr = Fs[0];
   for (int s=1;s<ns;s++)
     if ( Fs[s] != sr )
-      Helper::halt( "all sampling rates must be similar for PSI" );
+      Helper::halt( "all sampling rates must be the same for GC: " + signals.label(0) + " is " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz" );
 
   
   //
@@ -97,7 +97,7 @@ void gc_wrapper( edf_t & edf , param_t & param )
   if ( has_frqs ) 
     {
       frqs = take_logs ? param.dblvector( "f-log" ) : param.dblvector( "f" )  ;
-      if ( frqs.size() != 3 ) Helper::halt( "expecting f=lwr,upr,n or f-log=lwr,upr,n" );
+      if ( frqs.size() != 3 ) Helper::halt( "expecting f=lwr,upr,n or f-log=lwr,upr,n (3 values), but found " + Helper::int2str( (int)frqs.size() ) );
       
       frqs = take_logs ? 
 	MiscMath::logspace( frqs[0] , frqs[1] , frqs[2] ) :
@@ -180,7 +180,7 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
   const int order = round( ( order_ms / (double)1000.0 ) * (double)sr );
 
   if ( timewin == 0 || order == 0 ) 
-    Helper::halt( "bad w, overlap and/or order parameters" );
+    Helper::halt( "bad w and/or order parameters: these imply a window of " + Helper::int2str( (int)timewin ) + " and an order of " + Helper::int2str( (int)order ) + " samples (both must be at least 1) at " + Helper::dbl2str( sr ) + " Hz" );
 
   // pairs of channels
   

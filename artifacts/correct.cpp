@@ -94,10 +94,10 @@ void dsptools::artifact_correction( edf_t & edf , param_t & param )
   int sr = Fs[0];
   for (int s=1;s<ns;s++)
     if ( Fs[s] != sr )
-      Helper::halt( "all sampling rates must be similar for ALTER" );
+      Helper::halt( "all sampling rates must be the same for ALTER: " + signals.label(0) + " has " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " has " + Helper::dbl2str( Fs[s] ) + " Hz" );
   for (int c=0;c<nc;c++)
     if ( FsC[c] != sr )
-      Helper::halt( "all sampling rates must be similar for ALTER" );
+      Helper::halt( "all sampling rates must be the same for ALTER: " + signals.label(0) + " has " + Helper::dbl2str( Fs[0] ) + " Hz but corrector " + correctors.label(c) + " has " + Helper::dbl2str( FsC[c] ) + " Hz" );
 
 
 

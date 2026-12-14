@@ -338,7 +338,7 @@ prediction_t::prediction_t( edf_t & edf , param_t & param )
 			{
 			  std::cout << " term " << tt->label << "\n"
 				    << " term = [" << *cc << "]\n";
-			  Helper::halt( "bad format for CHS=A+B,C+D,E+F" );
+			  Helper::halt( "bad format for CHS=A+B,C+D,E+F in term " + tt->label + ": " + *cc );
 			}
 		      
 		      std::map<std::string,std::string> ss1 = tt->strata;

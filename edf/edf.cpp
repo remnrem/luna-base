@@ -3842,7 +3842,7 @@ void edf_t::reset_record_size( const double new_record_duration )
     {
       
       if ( header.is_annotation_channel(s) )
-	Helper::halt( "cannot change record size for EDF annotations: drop this signal first" );
+	Helper::halt( "cannot change record size with an EDF Annotations channel present (" + header.label[s] + "): drop this signal first" );
 
       int    nsamples = header.n_samples[s];
       double fs = (double)nsamples / header.record_duration;
@@ -4107,8 +4107,8 @@ void edf_t::pairwise_reference( const signal_list_t & signals ,
   const int nr = refs.size();
   const int nw = new_channels.size();
   
-  if ( ns != nr ) Helper::halt( "sig and ref must be same size with 'pairwise' " );
-  if ( make_new && nw != ns ) Helper::halt( "sig and new must be same size with 'pairwise' " );
+  if ( ns != nr ) Helper::halt( "sig and ref must be the same size with 'pairwise', but found " + Helper::int2str( (int)ns ) + " sig and " + Helper::int2str( (int)nr ) + " ref channels" );
+  if ( make_new && nw != ns ) Helper::halt( "sig and new must be the same size with 'pairwise', but found " + Helper::int2str( (int)ns ) + " sig and " + Helper::int2str( (int)nw ) + " new channel labels" );
   for (int s=0; s<ns; s++)
     {
       signal_list_t s1 = header.signal_list( signals.label( s ) ) ;
@@ -4997,7 +4997,7 @@ void edf_header_t::check_channels()
     }
   
   if ( ! okay ) 
-    Helper::halt( "problem: different channels present in the EDF are mapped to the same alias" );
+    Helper::halt( "different channels present in the EDF are mapped to the same alias (see the list above): fix the alias definitions" );
 
   
 }
@@ -6068,7 +6068,7 @@ uint64_t edf_t::timepoint_from_EDF( int r )
   double tt_sec = 0;
 
   if ( ! Helper::str2dbl( tt.substr(0,e) , &tt_sec ) ) 
-    Helper::halt( "problem converting time-track in EDF+" );
+    Helper::halt( "problem converting time-track in EDF+: expecting a numeric onset, but found: " + tt.substr(0,e) );
   
   delete [] p0;
   
@@ -7421,7 +7421,7 @@ bool edf_t::stream_read()
       	      
       //std::cout << " read " << r << " / " << header.nr_all << " --> " << rdsz << "\n";
       
-      if ( rdsz != record_size ) Helper::halt( "problem preloading EDF - truncated file\n"
+      if ( rdsz != record_size ) Helper::halt( "problem preloading EDF " + filename + " - truncated file at record " + Helper::int2str( r + 1 ) + " of " + Helper::int2str( header.nr_all ) + "\n"
 					       "for details, gunzip and then reload w/out preload=T" );
       
       // which signals/channels do we actually want to read?
@@ -7496,7 +7496,7 @@ bool edf_t::stream_read()
 		  double tt_sec = 0;
 	  
 		  if ( ! Helper::str2dbl( tt.substr(0,e) , &tt_sec ) ) 
-		    Helper::halt( "problem converting time-track in EDF+" );
+		    Helper::halt( "problem converting time-track in EDF+: expecting a numeric onset, but found: " + tt.substr(0,e) );
 
 		  uint64_t tp = globals::tp_1sec * tt_sec;
 	  

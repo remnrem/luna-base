@@ -220,9 +220,9 @@ void proc_mask( edf_t & edf , param_t & param )
 	  if ( has_values )
 	    {
 	      if ( tok.size() != 2 )
-		Helper::halt( "incorrectly specified annot[value(s)] -- expecting ann1, ann1[val1] or ann1[val1|val2]" );
+		Helper::halt( "incorrectly specified annot[value(s)] -- expecting ann1, ann1[val1] or ann1[val1|val2], but found: " + *aa );
 	      if ( (*aa)[ aa->size() - 1 ] != ']' )
-		Helper::halt( "incorrectly specified annot[value(s)] -- expecting ann1, ann1[val1] or ann1[val1|val2]" );
+		Helper::halt( "incorrectly specified annot[value(s)] -- expecting ann1, ann1[val1] or ann1[val1|val2], but found: " + *aa );
 	      
 	      // multiple pipe-delimited instance IDs?  annot[v1|v2]
 	      const std::vector<std::string> tok2 = Helper::parse( tok[1] , "|" );              
@@ -336,18 +336,18 @@ void proc_mask( edf_t & edf , param_t & param )
   if ( param.has( "random" ) )
     {
       int n = param.requires_int( "random" );
-      if ( n < 1 ) Helper::halt( "random value must be >= 1" );
+      if ( n < 1 ) Helper::halt( "random value must be >= 1, but found: " + Helper::int2str( (int)n ) );
       edf.timeline.select_epoch_randomly(n);
     }
 
   if ( param.has( "random-from" ) )
     {
       const std::vector<std::string> p = param.strvector( "random-from" );
-      if ( p.size() < 2 ) Helper::halt( "expecting random-each=N,annot1,annot2,..." );
+      if ( p.size() < 2 ) Helper::halt( "expecting random-from=N,annot1,annot2,..." );
       int n;
       if ( ! Helper::str2int( p[0] , &n ) )
-	Helper::halt( "expecting random-each=N,annot1,annot2,..."); 
-      if ( n < 1 ) Helper::halt( "random value must be >= 1" );
+	Helper::halt( "expecting random-from=N,annot1,annot2,... with integer N, but found: " + p[0] ); 
+      if ( n < 1 ) Helper::halt( "random value must be >= 1, but found: " + Helper::int2str( (int)n ) );
       std::set<std::string> anns;
       for (int i=1;i<p.size();i++) anns.insert( p[i] );
       edf.timeline.select_epoch_randomly(anns,n);
@@ -390,7 +390,7 @@ void proc_mask( edf_t & edf , param_t & param )
   if ( param.has( "regional" ) ) 
     {
       std::vector<int> r = param.intvector( "regional" );
-      if ( r.size() != 2 ) Helper::halt( "expecting regional=x,y" );
+      if ( r.size() != 2 ) Helper::halt( "expecting regional=x,y, but found: " + Helper::int2str( (int)r.size() ) + " values" );
       // on both sides of epoch E, requires that at least x of y flanking epochs are good
       edf.timeline.regional_mask( r[0] , r[1] );
     }
@@ -408,7 +408,7 @@ void proc_mask( edf_t & edf , param_t & param )
   if ( param.has( "first" ) )
     {
       int n = param.requires_int( "first" );
-      if ( n < 1 ) Helper::halt( "first value must be >= 1" );
+      if ( n < 1 ) Helper::halt( "first value must be >= 1, but found: " + Helper::int2str( (int)n ) );
       edf.timeline.select_epoch_first( n );
     }
   
@@ -422,9 +422,9 @@ void proc_mask( edf_t & edf , param_t & param )
 	{
 	  label = ss[0];
 	  if ( ! Helper::str2int( ss[1] , &n ) ) 
-	    Helper::halt( "expecting positive integer for trim" );	  
+	    Helper::halt( "expecting trim=label{,n} with a non-negative integer n, but found: " + ss[1] );	  
 	}
-      else Helper::halt( "bad syntax for trim" );
+      else Helper::halt( "bad syntax for trim: expecting trim=label{,n}, but found " + Helper::int2str( (int)ss.size() ) + " values" );
 
       if ( n < 0 )  Helper::halt( "trim value must be >= 0" );
       edf.timeline.trim_epochs( label , n );
@@ -491,9 +491,9 @@ void proc_mask( edf_t & edf , param_t & param )
       if ( val.size() < 2 ) Helper::halt( "require at least stable-unique=X,A1{,A2,...}" );
       int x = 0;
       if ( ! Helper::str2int( val[0] , &x ) )
-	Helper::halt( "first argument of stable-unique must be a nonnegative integer" );
+	Helper::halt( "first argument of stable-unique must be a nonnegative integer, but found: " + val[0] );
       if ( x < 0 )
-	Helper::halt( "first argument of stable-unique must be a nonnegative integer" );
+	Helper::halt( "first argument of stable-unique must be a nonnegative integer, but found: " + val[0] );
 
       std::vector<std::string> anns;
       for (int a=1; a<val.size(); a++) anns.push_back( val[a] );
@@ -506,9 +506,9 @@ void proc_mask( edf_t & edf , param_t & param )
       if ( val.size() < 2 ) Helper::halt( "require at least stable-any=X,A1{,A2,...}" );
       int x = 0;
       if ( ! Helper::str2int( val[0] , &x ) )
-	Helper::halt( "first argument of stable-any must be a nonnegative integer" );
+	Helper::halt( "first argument of stable-any must be a nonnegative integer, but found: " + val[0] );
       if ( x < 0 )
-	Helper::halt( "first argument of stable-any must be a nonnegative integer" );
+	Helper::halt( "first argument of stable-any must be a nonnegative integer, but found: " + val[0] );
 
       std::vector<std::string> anns;
       for (int a=1; a<val.size(); a++) anns.push_back( val[a] );
@@ -531,7 +531,7 @@ void proc_mask( edf_t & edf , param_t & param )
       std::vector<std::string> tok = param.strvector( "sec" , "-" );
       double t1, t2;      
       if ( tok.size() != 2 || (!Helper::str2dbl( tok[0] , &t1 )) || (!Helper::str2dbl( tok[1] , &t2 ) ) ) 
-	Helper::halt( "expecting sec=<time1>-<time2> where <time> is in seconds" );
+	Helper::halt( "expecting sec=<time1>-<time2> where <time> is in seconds, but found: " + param.value( "sec" ) );
 
       // reduce t2 by 1 tp, i.e. so we get time up to but not including t2
       // thus 0..30  means just 0 <= x < 30 , i.e. the first epoch
@@ -548,11 +548,11 @@ void proc_mask( edf_t & edf , param_t & param )
     {
       // convert to nearest epochs
       std::vector<std::string> tok = param.strvector( "hms" , "-" );
-      if ( tok.size() != 2 ) Helper::halt( "expecting hms=<time1>-<time2> where <time> is in hh:mm:ss format" );
+      if ( tok.size() != 2 ) Helper::halt( "expecting hms=<time1>-<time2> where <time> is in hh:mm:ss format, but found: " + param.value( "hms" ) );
       
       clocktime_t starttime( edf.header.starttime );
       bool invalid_hms = ! starttime.valid;
-      if ( invalid_hms ) Helper::halt( "EDF does not have valid start-time in header" );
+      if ( invalid_hms ) Helper::halt( "EDF does not have a valid start-time in header (" + edf.header.starttime + "), so cannot use hms" );
       clocktime_t t1( tok[0] );
       clocktime_t t2( tok[1] );
       
@@ -574,7 +574,7 @@ void proc_mask( edf_t & edf , param_t & param )
       
       // convert to nearest epochs
       std::vector<std::string> tok = param.strvector( "dhms" , "-" );
-      if ( tok.size() != 2 ) Helper::halt( "expecting dhms=<dtime1>-<dtime2> where <dtime> is in date-hh:mm:ss format" );
+      if ( tok.size() != 2 ) Helper::halt( "expecting dhms=<dtime1>-<dtime2> where <dtime> is in date-hh:mm:ss format, but found: " + param.value( "dhms" ) );
       
       // convert from d1, d2, etc to actual dates, of present
       const std::string dt1 = date_t::replace_day_offset( tok[0], edf );
@@ -585,7 +585,7 @@ void proc_mask( edf_t & edf , param_t & param )
 
       clocktime_t starttime( edf.header.startdate, edf.header.starttime );
       bool invalid_hms = ! starttime.valid;
-      if ( invalid_hms ) Helper::halt( "EDF does not have valid start-time in header" );
+      if ( invalid_hms ) Helper::halt( "EDF does not have a valid start date/time in header (" + edf.header.startdate + " " + edf.header.starttime + "), so cannot use dhms" );
       clocktime_t t1( dt1 );
       clocktime_t t2( dt2 );
 

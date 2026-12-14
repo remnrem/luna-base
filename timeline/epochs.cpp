@@ -241,9 +241,9 @@ int timeline_t::calc_epochs()
       
       // under this mode, epoch length/inc must be >= record length
       if ( epoch_length_tp < edf->header.record_duration_tp )
-	Helper::halt( "epoch length cannot be less than record length" );
+	Helper::halt( "epoch length (" + Helper::dbl2str( epoch_length_tp / (double)globals::tp_1sec ) + " s) cannot be less than the EDF record length (" + Helper::dbl2str( edf->header.record_duration ) + " s) for this EDF+D" );
       if ( epoch_inc_tp < edf->header.record_duration_tp )
-	Helper::halt( "epoch inc cannot be less than record length" );
+	Helper::halt( "epoch increment (" + Helper::dbl2str( epoch_inc_tp / (double)globals::tp_1sec ) + " s) cannot be less than the EDF record length (" + Helper::dbl2str( edf->header.record_duration ) + " s) for this EDF+D" );
       
       while ( 1 )
 	{
@@ -965,7 +965,7 @@ int timeline_t::set_epoch(const double s, const double o , const uint64_t offset
 			  const std::vector<std::string> * align_annots ) 
 { 
   if ( s <= 0 || o < 0 )
-      Helper::halt( "cannot specify negative epoch durations/increments");
+      Helper::halt( "epoch duration must be positive and increment non-negative, but found dur=" + Helper::dbl2str( s ) + " inc=" + Helper::dbl2str( o ) );
   
   clear_epoch_annotations();
   epoch_length_tp = s * globals::tp_1sec;
@@ -1333,7 +1333,7 @@ int timeline_t::calc_epochs_generic_from_annots( param_t & param )
   if ( fixed_size_epochs ) 
     {
       const double f = param.requires_dbl( "fixed" );
-      if ( f <= 0.001 ) Helper::halt( "fixed duration must be positive (secs)" );
+      if ( f <= 0.001 ) Helper::halt( "fixed duration must be positive (secs), but found: " + Helper::dbl2str( f ) );
       epoch_length_tp = f * globals::tp_1sec;
       epoch_inc_tp = 0LLU; // not defined/used
     }
@@ -1402,8 +1402,8 @@ int timeline_t::calc_epochs_generic_from_annots( param_t & param )
 	epoch_generic_param_w2 = param.requires_dbl( "w-after" );
     }
   
-  if ( epoch_generic_param_w1 < 0 ) Helper::halt( "'w' (or w-before/w-after) cannot be negative" );
-  if ( epoch_generic_param_w2 < 0 ) Helper::halt( "'w' (or w-before/w-after) cannot be negative" );
+  if ( epoch_generic_param_w1 < 0 ) Helper::halt( "'w' (or w-before/w-after) cannot be negative, but found: " + Helper::dbl2str( epoch_generic_param_w1 ) );
+  if ( epoch_generic_param_w2 < 0 ) Helper::halt( "'w' (or w-before/w-after) cannot be negative, but found: " + Helper::dbl2str( epoch_generic_param_w2 ) );
   // An anchored window may extend on either side, or both.
   // Validate its total duration rather than requiring two nonzero flanks.
   if ( epoch_generic_param_set_point &&
@@ -1422,7 +1422,7 @@ int timeline_t::calc_epochs_generic_from_annots( param_t & param )
   if ( has_trunc )
     epoch_generic_param_trunc = param.requires_dbl( "trunc" );
   if ( epoch_generic_param_trunc < 0 )
-    Helper::halt( "trunc must be positive" );
+    Helper::halt( "trunc must be positive, but found: " + Helper::dbl2str( epoch_generic_param_trunc ) );
 
 
   // verbose debug output
@@ -1447,7 +1447,7 @@ int timeline_t::calc_epochs_generic_from_annots( param_t & param )
 
   // require a minimum epoch size: set to 1/10th of a second by default
   epoch_generic_param_min_epoch_size = param.has( "min" ) ? param.requires_dbl( "min" ) : 0.1;
-  if ( epoch_generic_param_min_epoch_size < 0.001 ) Helper::halt( "'min' must be 0.001 or greater" );
+  if ( epoch_generic_param_min_epoch_size < 0.001 ) Helper::halt( "'min' must be 0.001 or greater, but found: " + Helper::dbl2str( epoch_generic_param_min_epoch_size ) );
 
   // below, pull all annots and populate epochs[] and epoch_labels[]
   // also need to populate rec2epoch[] and epoch2rec[]

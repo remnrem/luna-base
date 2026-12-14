@@ -774,7 +774,7 @@ void hypnogram_t::edit( timeline_t * timeline , param_t & param )
       if ( ! param.empty( "cut" ) ) p = param.dblvector( "cut" );
 
       if ( p.size() > 4 )
-	Helper::halt( "expecting 0 to 4 params: cut=th,fac,gap,flank" );
+	Helper::halt( "expecting 0 to 4 params: cut=th,fac,gap,flank, but found: " + Helper::int2str( (int)p.size() ) );
       
       const double th      = p.size() > 0 ? p[0] : 50;  // diff (W vs weighted-S)
       const double fac     = p.size() > 1 ? p[1] : 3;    // S vs W weighting  

@@ -460,7 +460,7 @@ void qdynam_t::init( edf_t & edf , const param_t & param )
 
   if ( param.has( "dynam-nq" ) )
     nq = param.requires_int( "dynam-nq" ) ;
-  if ( nq < 2 || nq > 100 ) Helper::halt( "dynam-nq must be between 2 and 100" );
+  if ( nq < 2 || nq > 100 ) Helper::halt( "dynam-nq must be between 2 and 100, but found: " + Helper::int2str( (int)nq ) );
 
   if ( param.has( "dynam-min-ne" ) )
     set_min_ne( param.requires_int( "dynam-min-ne" ) );

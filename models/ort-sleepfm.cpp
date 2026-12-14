@@ -122,7 +122,7 @@ void proc_ort(edf_t &edf, param_t &param) {
 
   const uint64_t window_ticks = window_seconds * globals::tp_1sec;
   const int requested_step = param.has("step") ? param.requires_int("step") : window_seconds;
-  if (requested_step <= 0) Helper::halt("SleepFM ORT step must be positive");
+  if (requested_step <= 0) Helper::halt( "SleepFM ORT step must be positive, but found: " + Helper::int2str( (int)requested_step ) );
   const uint64_t step_ticks = requested_step * globals::tp_1sec;
   const int n_windows = static_cast<int>((edf.timeline.last_time_point_tp - window_ticks) / step_ticks) + 1;
   logger << "  ORT SleepFM: model=" << model << ", modality=" << modality
@@ -171,7 +171,7 @@ void proc_ort(edf_t &edf, param_t &param) {
 
   const std::string requested = param.has("output") ? param.value("output") : "pooled_embedding";
   if (requested != "pooled_embedding" && requested != "sequence_embedding")
-    Helper::halt("SleepFM output must be pooled_embedding or sequence_embedding");
+    Helper::halt( "SleepFM output must be pooled_embedding or sequence_embedding, but found: " + requested );
   const char *selected = requested == "pooled_embedding" ? pooled.get() : sequence.get();
   const bool add_channels = param.has("add-channels");
   const bool no_output = param.has("no-output");

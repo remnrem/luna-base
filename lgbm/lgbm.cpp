@@ -135,7 +135,7 @@ void lgbm_cli_wrapper( param_t & param )
   if ( param.has( "early-stopping" ) )
     lgbm.early_stopping_rounds = param.requires_int( "early-stopping" );
   if ( lgbm.early_stopping_rounds < 0 )
-    Helper::halt( "early-stopping must be non-negative" );
+    Helper::halt( "early-stopping must be non-negative, but found: " + Helper::int2str( (int)lgbm.early_stopping_rounds ) );
   
   //
   // load training
@@ -299,19 +299,19 @@ bool lgbm_t::create_booster( const bool verbose )
       // safely rebind).
       int model_features = 0;
       flag = LGBM_BoosterGetNumFeature( booster , &model_features );
-      if ( flag ) Helper::halt( "problem reading continued model feature count" );
+      if ( flag ) Helper::halt( std::string( "problem reading continued model feature count" ) + ": " + LGBM_GetLastError() );
       if ( model_features != cols( training ) )
 	Helper::halt( "cannot continue LGBM model: feature count differs (model=" +
 		      Helper::int2str( model_features ) + ", training=" +
 		      Helper::int2str( cols( training ) ) + ")" );
 
       flag = LGBM_BoosterGetCurrentIteration( booster , &initial_iteration );
-      if ( flag ) Helper::halt( "problem reading continued model iteration count" );
+      if ( flag ) Helper::halt( std::string( "problem reading continued model iteration count" ) + ": " + LGBM_GetLastError() );
 
       BoosterHandle loaded_booster = booster;
       BoosterHandle new_booster;
       flag = LGBM_BoosterCreate( training , worker_parameters(params).c_str() , &new_booster );
-      if ( flag ) Helper::halt( "problem creating booster for continued model" );
+      if ( flag ) Helper::halt( std::string( "problem creating booster for continued model" ) + ": " + LGBM_GetLastError() );
 
       // Merge only makes sense for compatible objectives/classes.  The
       // feature-count check above provides a clear failure for the most
@@ -331,10 +331,10 @@ bool lgbm_t::create_booster( const bool verbose )
       if ( flag )
 	{
 	  LGBM_BoosterFree( new_booster );
-	  Helper::halt( "problem merging continued LGBM model; use the original compatible configuration" );
+	  Helper::halt( std::string( "problem merging continued LGBM model; use the original compatible configuration" ) + ": " + LGBM_GetLastError() );
 	}
       if ( LGBM_BoosterFree( loaded_booster ) )
-	Helper::halt( "problem freeing merged LGBM model" );
+	Helper::halt( std::string( "problem freeing merged LGBM model" ) + ": " + LGBM_GetLastError() );
       booster = new_booster;
       loaded_model = false;
 
@@ -354,7 +354,7 @@ bool lgbm_t::create_booster( const bool verbose )
 				 worker_parameters(params).c_str() ,
 				 &booster );
       if ( flag )
-	Helper::halt( "problem creating booster" );
+	Helper::halt( std::string( "problem creating booster" ) + ": " + LGBM_GetLastError() );
       has_booster = true;
       loaded_model = false;
     }
@@ -368,7 +368,7 @@ bool lgbm_t::create_booster( const bool verbose )
       flag = LGBM_BoosterAddValidData( booster , validation );
       
       if ( flag )
-	Helper::halt( "problem adding validation data" );
+	Helper::halt( std::string( "problem adding validation data" ) + ": " + LGBM_GetLastError() );
     }
   
   
@@ -395,7 +395,7 @@ bool lgbm_t::create_booster( const bool verbose )
       int baseline_len = 0;
       std::vector<double> baseline( num_validation_eval_metrics , 0 );
       flag = LGBM_BoosterGetEval( booster , 1 , &baseline_len , baseline.data() );
-      if ( flag ) Helper::halt( "problem evaluating continued model baseline" );
+      if ( flag ) Helper::halt( std::string( "problem evaluating continued model baseline" ) + ": " + LGBM_GetLastError() );
       if ( baseline_len > 0 )
 	{
 	  es_best_val = baseline[0];
@@ -410,7 +410,7 @@ bool lgbm_t::create_booster( const bool verbose )
       int flag = LGBM_BoosterUpdateOneIter( booster , &is_finished );
 
       if ( flag )
-	Helper::halt( "problem iterating training model" );
+	Helper::halt( std::string( "problem iterating training model" ) + ": " + LGBM_GetLastError() );
 
       if ( is_finished == 1 )
 	{
@@ -431,7 +431,7 @@ bool lgbm_t::create_booster( const bool verbose )
 				  eval.data() );
 
       if ( flag )
-	Helper::halt( "problem evaluating training data" );
+	Helper::halt( std::string( "problem evaluating training data" ) + ": " + LGBM_GetLastError() );
 
       int out_len_valid = 0;
       std::vector<double> eval_valid( num_validation_eval_metrics , 0 );
@@ -444,7 +444,7 @@ bool lgbm_t::create_booster( const bool verbose )
 				      eval_valid.data() );
 
 	  if ( flag )
-	    Helper::halt( "problem evaluating validation data" );
+	    Helper::halt( std::string( "problem evaluating validation data" ) + ": " + LGBM_GetLastError() );
 	}
 
       const int current_iteration = initial_iteration + i + 1;
@@ -523,7 +523,7 @@ bool lgbm_t::attach_training_matrix( const Eigen::MatrixXd & X )
 				       nullptr ,
 				       &training );
 
-  if ( res ) Helper::halt( "problem attaching training data" );
+  if ( res ) Helper::halt( std::string( "problem attaching training data" ) + ": " + LGBM_GetLastError() );
 
   // set all weights to 1.0
   reset_weights( training , &training_weights );
@@ -545,7 +545,7 @@ bool lgbm_t::attach_validation_matrix( const Eigen::MatrixXd & X )
 				       training ,
 				       &validation );
 
-  if ( res ) Helper::halt( "problem attaching validation data" );
+  if ( res ) Helper::halt( std::string( "problem attaching validation data" ) + ": " + LGBM_GetLastError() );
 
   // set all weights to 1.0
   reset_weights( validation , &validation_weights );
@@ -571,7 +571,7 @@ bool lgbm_t::load_training_data( const std::string & f )
 					nullptr , 
 					&training );
 
-  if ( res ) Helper::halt( "problem loading training data" );
+  if ( res ) Helper::halt( "problem loading training data from " + filename + ": " + LGBM_GetLastError() );
 
   // set all weights to 1.0
   reset_weights( training , &training_weights );
@@ -593,7 +593,7 @@ bool lgbm_t::load_validation_data( const std::string & f )
 					worker_parameters(params).c_str() ,
 					training , 
 					&validation );  
-  if ( res ) Helper::halt( "problem loading validation data" );
+  if ( res ) Helper::halt( "problem loading validation data from " + filename + ": " + LGBM_GetLastError() );
 
   // set all weights to 1.0
   reset_weights( validation , &validation_weights );
@@ -616,7 +616,7 @@ bool lgbm_t::attach_training_labels( const std::vector<int> & labels )
 				  C_API_DTYPE_FLOAT32 );
 
   if ( res )
-    Helper::halt( "problem attaching training labels" );
+    Helper::halt( std::string( "problem attaching training labels" ) + ": " + LGBM_GetLastError() );
 
   return true;
 }
@@ -635,7 +635,7 @@ bool lgbm_t::attach_training_qts( const std::vector<double> & qts )
 				  C_API_DTYPE_FLOAT32 );
 
   if ( res )
-    Helper::halt( "problem attaching training labels" );
+    Helper::halt( std::string( "problem attaching training labels" ) + ": " + LGBM_GetLastError() );
 
   return true;
 }
@@ -654,7 +654,7 @@ bool lgbm_t::attach_validation_labels( const std::vector<int> & labels )
 				  C_API_DTYPE_FLOAT32 );
 
   if ( res )
-    Helper::halt( "problem attaching validation labels" );
+    Helper::halt( std::string( "problem attaching validation labels" ) + ": " + LGBM_GetLastError() );
 
   return true;
 }
@@ -672,7 +672,7 @@ bool lgbm_t::attach_validation_qts( const std::vector<double> & qts )
 				  C_API_DTYPE_FLOAT32 );
 
   if ( res )
-    Helper::halt( "problem attaching validation labels" );
+    Helper::halt( std::string( "problem attaching validation labels" ) + ": " + LGBM_GetLastError() );
 
   return true;
 }
@@ -733,7 +733,7 @@ bool lgbm_t::load_model_string( const std::string & str )
   int res = LGBM_BoosterLoadModelFromString( str.c_str() ,
 					     &out_num_iterations ,
 					     &booster );
-  if ( res ) Helper::halt( "problem in lgmb_t::load_model()" );
+  if ( res ) Helper::halt( std::string( "problem in lgmb_t::load_model()" ) + ": " + LGBM_GetLastError() );
   has_booster = true;
   loaded_model = true;
   logger << "  attached model (" << out_num_iterations << " iterations)\n";  
@@ -750,7 +750,7 @@ bool lgbm_t::save_model( const std::string & filename )
  				   C_API_FEATURE_IMPORTANCE_GAIN ,
  				   Helper::expand( filename ).c_str() );
 
-  if ( res ) Helper::halt( "problem in lgmb_t::save_model()" );
+  if ( res ) Helper::halt( std::string( "problem in lgmb_t::save_model()" ) + ": " + LGBM_GetLastError() );
   logger << "  saved model file to " << filename << "\n";
   return true;
 }
@@ -766,7 +766,7 @@ bool lgbm_t::set_feature_names( const std::vector<std::string> & names )
     cnames[i] = names[i].c_str();
 
   int res = LGBM_DatasetSetFeatureNames( training , cnames.data() , (int)cnames.size() );
-  if ( res ) Helper::halt( "problem in lgbm_t::set_feature_names()" );
+  if ( res ) Helper::halt( std::string( "problem in lgbm_t::set_feature_names()" ) + ": " + LGBM_GetLastError() );
   return true;
 }
 
@@ -778,12 +778,12 @@ std::vector<double> lgbm_t::feature_importance( const int importance_type )
 
   int num_feature = 0;
   int res = LGBM_BoosterGetNumFeature( booster , &num_feature );
-  if ( res ) Helper::halt( "problem getting number of features" );
+  if ( res ) Helper::halt( std::string( "problem getting number of features" ) + ": " + LGBM_GetLastError() );
 
   std::vector<double> out( num_feature , 0.0 );
   // best_iteration <= 0 means use all trained iterations (same convention as save_model())
   res = LGBM_BoosterFeatureImportance( booster , best_iteration , importance_type , out.data() );
-  if ( res ) Helper::halt( "problem in lgbm_t::feature_importance()" );
+  if ( res ) Helper::halt( std::string( "problem in lgbm_t::feature_importance()" ) + ": " + LGBM_GetLastError() );
 
   return out;
 }
@@ -1036,7 +1036,7 @@ std::vector<int> lgbm_t::labels( DatasetHandle d )
 				  &out_ptr ,
 				  &out_type );
   
-  if ( res ) Helper::halt( "problem in lgbm_t::labels" );
+  if ( res ) Helper::halt( std::string( "problem in lgbm_t::labels" ) + ": " + LGBM_GetLastError() );
   if ( out_len != n ) Helper::halt( "internal error in lgbm_t::labels()" );
   
   // return labels as ints
@@ -1077,7 +1077,7 @@ std::vector<double> lgbm_t::qts( DatasetHandle d )
 				  &out_ptr ,
 				  &out_type );
   
-  if ( res ) Helper::halt( "problem in lgbm_t::labels" );
+  if ( res ) Helper::halt( std::string( "problem in lgbm_t::labels" ) + ": " + LGBM_GetLastError() );
   if ( out_len != n ) Helper::halt( "internal error in lgbm_t::labels()" );
   
   // return labels as doubles
@@ -1118,7 +1118,7 @@ std::vector<double> lgbm_t::weights( DatasetHandle d )
 				  &out_ptr ,
 				  &out_type );
   
-  if ( res ) Helper::halt( "problem in lgbm_t::labels" );
+  if ( res ) Helper::halt( std::string( "problem in lgbm_t::labels" ) + ": " + LGBM_GetLastError() );
   if ( out_len != n ) Helper::halt( "internal error in lgbm_t::labels()" );
   
   // return labels as doubles
@@ -1164,7 +1164,7 @@ bool lgbm_t::apply_weights( DatasetHandle d , std::vector<float> * w )
 				  C_API_DTYPE_FLOAT32 );
   
   if ( res )
-    Helper::halt( "problem attaching weights" );
+    Helper::halt( std::string( "problem attaching weights" ) + ": " + LGBM_GetLastError() );
   
   return true;
   

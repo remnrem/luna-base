@@ -603,7 +603,7 @@ void actig::actig( edf_t & edf , param_t & param )
       Fs = edf.header.sampling_freq( slot );
 
       if ( Fs <= 0 )
-	Helper::halt( "ACTIG: invalid sampling rate" );
+	Helper::halt( "ACTIG: invalid sampling rate, but found: " + Helper::dbl2str( Fs ) );
     }
 
 
@@ -614,12 +614,12 @@ void actig::actig( edf_t & edf , param_t & param )
   // epoch length for activity binning (default 60s = 1 minute)
   const double epoch_sec = param.has( "epoch" ) ? param.requires_dbl( "epoch" ) : 60.0;
   if ( epoch_sec <= 0 )
-    Helper::halt( "ACTIG: epoch must be > 0 seconds" );
+    Helper::halt( "ACTIG: epoch must be > 0 seconds, but found: " + Helper::dbl2str( epoch_sec ) );
 
   // bin size for NP metrics (default 60 minutes)
   const double np_bin_min = param.has( "bin" ) ? param.requires_dbl( "bin" ) : 60.0;
   if ( np_bin_min <= 0 )
-    Helper::halt( "ACTIG: bin must be > 0 minutes" );
+    Helper::halt( "ACTIG: bin must be > 0 minutes, but found: " + Helper::dbl2str( np_bin_min ) );
 
   // Restrict NP metrics to complete anchored 24 h days, dropping
   // leading and trailing partial days when a valid start datetime exists.
@@ -635,7 +635,7 @@ void actig::actig( edf_t & edf , param_t & param )
   const int  np_step_min    = np_traditional ? 60
     : ( param.has( "np-step" ) ? param.requires_int( "np-step" ) : 1 );
   if ( np_step_min < 1 || np_step_min > 60 || 60 % np_step_min != 0 )
-    Helper::halt( "ACTIG: np-step must be 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, or 60" );
+    Helper::halt( "ACTIG: np-step must be 1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, or 60, but found: " + Helper::int2str( (int)np_step_min ) );
 
   // use sum rather than mean for epoch binning (e.g., for raw counts)
   const bool use_sum = param.has( "sum" );
@@ -666,17 +666,17 @@ void actig::actig( edf_t & edf , param_t & param )
   // Day boundary anchor hour for NP and per-day summaries.
   const int day_anchor_hr = param.has( "day-anchor" ) ? param.requires_int( "day-anchor" ) : 12;
   if ( day_anchor_hr < 0 || day_anchor_hr > 23 )
-    Helper::halt( "ACTIG: day-anchor must be 0..23" );
+    Helper::halt( "ACTIG: day-anchor must be 0..23, but found: " + Helper::int2str( (int)day_anchor_hr ) );
 
   // minimum % of valid epochs per NP bin for the bin to be included
   const double gap_min_pct = param.has( "gap-min-pct" ) ? param.requires_dbl( "gap-min-pct" ) : 50.0;
   if ( gap_min_pct < 0 || gap_min_pct > 100 )
-    Helper::halt( "ACTIG: gap-min-pct must be 0..100" );
+    Helper::halt( "ACTIG: gap-min-pct must be 0..100, but found: " + Helper::dbl2str( gap_min_pct ) );
 
   // minimum valid minutes per day for inclusion in day averages (default 16 h)
   const double day_min_valid_min = param.has( "day-min-valid" ) ? param.requires_dbl( "day-min-valid" ) : 960.0;
   if ( day_min_valid_min < 0 )
-    Helper::halt( "ACTIG: day-min-valid must be >= 0" );
+    Helper::halt( "ACTIG: day-min-valid must be >= 0, but found: " + Helper::dbl2str( day_min_valid_min ) );
 
   // Day-level QC
   const bool qc_day               = ! param.has( "qc-day" )              || param.yesno( "qc-day" );
@@ -716,16 +716,16 @@ void actig::actig( edf_t & edf , param_t & param )
   check_frac01( qc_nearfloor_frac_th , "qc-nearfloor-frac-th" );
   check_frac01( qc_nearfloor_q_th    , "qc-nearfloor-q-th" );
   check_frac01( qc_warn_sleep_pct    , "qc-warn-sleep-pct" );
-  if ( qc_min_active_epochs < 0 ) Helper::halt( "ACTIG: qc-min-active-epochs must be >= 0" );
-  if ( qc_warn_low_wakeruns < 0 ) Helper::halt( "ACTIG: qc-warn-low-wakeruns must be >= 0" );
-  if ( qc_warn_longsleep_h < 0.0 ) Helper::halt( "ACTIG: qc-warn-longsleep-h must be >= 0" );
+  if ( qc_min_active_epochs < 0 ) Helper::halt( "ACTIG: qc-min-active-epochs must be >= 0, but found: " + Helper::int2str( (int)qc_min_active_epochs ) );
+  if ( qc_warn_low_wakeruns < 0 ) Helper::halt( "ACTIG: qc-warn-low-wakeruns must be >= 0, but found: " + Helper::int2str( (int)qc_warn_low_wakeruns ) );
+  if ( qc_warn_longsleep_h < 0.0 ) Helper::halt( "ACTIG: qc-warn-longsleep-h must be >= 0, but found: " + Helper::dbl2str( qc_warn_longsleep_h ) );
   if ( qc_warn_max_sleep_h < qc_warn_longsleep_h )
     Helper::halt( "ACTIG: qc-warn-max-sleep-h must be >= qc-warn-longsleep-h" );
 
   // Threshold method smoothing: triangular window half-width in minutes (0 = off)
   const double thresh_smooth_min  = param.has( "thresh-smooth" ) ? param.requires_dbl( "thresh-smooth" ) : 0.0;
   if ( thresh_smooth_min < 0 )
-    Helper::halt( "ACTIG: thresh-smooth must be >= 0" );
+    Helper::halt( "ACTIG: thresh-smooth must be >= 0, but found: " + Helper::dbl2str( thresh_smooth_min ) );
 
   // Luna method parameters
   // score-period uses coarser defaults to produce contiguous period blocks
@@ -3399,11 +3399,11 @@ void actig::actig( edf_t & edf , param_t & param )
 	Helper::halt( "ACTIG: debt requires debt-target (day number or YYYY-MM-DD date)" );
 
       if ( debt_R < 1 )
-	Helper::halt( "ACTIG: debt-recent must be >= 1" );
+	Helper::halt( "ACTIG: debt-recent must be >= 1, but found: " + Helper::int2str( (int)debt_R ) );
       if ( debt_B < 1 )
-	Helper::halt( "ACTIG: debt-base must be >= 1" );
+	Helper::halt( "ACTIG: debt-base must be >= 1, but found: " + Helper::int2str( (int)debt_B ) );
       if ( debt_w < 0.0 || debt_w > 1.0 )
-	Helper::halt( "ACTIG: debt-w must be in 0..1" );
+	Helper::halt( "ACTIG: debt-w must be in 0..1, but found: " + Helper::dbl2str( debt_w ) );
 
 
       // ------------------------------------------------------------------
@@ -3829,7 +3829,7 @@ void actig::days( edf_t & edf , param_t & param )
   const int anchor_hr = param.has( "anchor" ) ? param.requires_int( "anchor" ) : 12;
 
   if ( anchor_hr < 0 || anchor_hr > 23 )
-    Helper::halt( "DAYS anchor must be 0..23" );
+    Helper::halt( "DAYS anchor must be 0..23, but found: " + Helper::int2str( (int)anchor_hr ) );
 
   const bool add_days = param.yesno( "days" , true , true );
 

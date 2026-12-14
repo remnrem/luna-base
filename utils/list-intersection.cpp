@@ -58,13 +58,13 @@ int main(int argc , char ** argv )
       if ( strcmp( argv[i] , "-t" ) == 0 ) 
 	{
 	  if ( i < argc-1 && Helper::str2dbl( argv[i+1] , &threshold) ) { ++i; continue; }
-	  else Helper::halt("bad -t option"); 
+	  else Helper::halt( "bad -t option: expecting a numeric threshold after -t" ); 
 	}
       
       else if ( strcmp( argv[i] , "-w" ) == 0 ) 
 	{
 	  if ( i < argc-1 && Helper::str2dbl( argv[i+1] , &window) ) { ++i; continue; }
-	  else Helper::halt("bad -w option"); 
+	  else Helper::halt( "bad -w option: expecting a numeric window after -w" ); 
 	}
       
       else if ( strcmp( argv[i] , "-b" ) == 0 ) 
@@ -126,16 +126,16 @@ int main(int argc , char ** argv )
 	  if ( sec_mode )
 	    {
 	      double a, b;
-	      if ( ! Helper::str2dbl( tok[0] , &a ) ) Helper::halt( "bad format" );
-	      if ( ! Helper::str2dbl( tok[1] , &b ) ) Helper::halt( "bad format" );
+	      if ( ! Helper::str2dbl( tok[0] , &a ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
+	      if ( ! Helper::str2dbl( tok[1] , &b ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
 	      
 	      a1 = a * globals::tp_1sec;
 	      b1 = b * globals::tp_1sec;
 	    }
 	  else
 	    {
-	      if ( ! Helper::str2int64( tok[0] , &a1 ) ) Helper::halt( "bad format" );
-	      if ( ! Helper::str2int64( tok[1] , &b1 ) ) Helper::halt( "bad format" );
+	      if ( ! Helper::str2int64( tok[0] , &a1 ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
+	      if ( ! Helper::str2int64( tok[1] , &b1 ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
 	    }
 	  
 	  
@@ -169,8 +169,8 @@ int main(int argc , char ** argv )
 	{
 	  double a,b;
 	  
-	  if ( ! Helper::str2dbl( tok[0] , &a ) ) Helper::halt( "bad format" );
-	  if ( ! Helper::str2dbl( tok[1] , &b ) ) Helper::halt( "bad format" );
+	  if ( ! Helper::str2dbl( tok[0] , &a ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
+	  if ( ! Helper::str2dbl( tok[1] , &b ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
 	  
 	  a1 = a * globals::tp_1sec;
 	  b1 = b * globals::tp_1sec;
@@ -178,8 +178,8 @@ int main(int argc , char ** argv )
 	}
       else
 	{
-	  if ( ! Helper::str2int64( tok[0] , &a1 ) ) Helper::halt( "bad format" );
-	  if ( ! Helper::str2int64( tok[1] , &b1 ) ) Helper::halt( "bad format" );
+	  if ( ! Helper::str2int64( tok[0] , &a1 ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
+	  if ( ! Helper::str2int64( tok[1] , &b1 ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
 	}
       
       interval_t i( a1, b1 );
@@ -210,8 +210,8 @@ int main(int argc , char ** argv )
 	{
 	  double a,b;
 	  
-	  if ( ! Helper::str2dbl( tok[0] , &a ) ) Helper::halt( "bad format" );
-	  if ( ! Helper::str2dbl( tok[1] , &b ) ) Helper::halt( "bad format" );
+	  if ( ! Helper::str2dbl( tok[0] , &a ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
+	  if ( ! Helper::str2dbl( tok[1] , &b ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
 	  
 	  a1 = a * globals::tp_1sec;
 	  b1 = b * globals::tp_1sec;
@@ -219,8 +219,8 @@ int main(int argc , char ** argv )
 	}
       else
 	{
-	  if ( ! Helper::str2int64( tok[0] , &a1 ) ) Helper::halt( "bad format" );
-	  if ( ! Helper::str2int64( tok[1] , &b1 ) ) Helper::halt( "bad format" );
+	  if ( ! Helper::str2int64( tok[0] , &a1 ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
+	  if ( ! Helper::str2int64( tok[1] , &b1 ) ) Helper::halt( "bad format: expecting numeric start and stop values, but found: " + tok[0] + " " + tok[1] );
 	}
       
       interval_t i( a1, b1 );

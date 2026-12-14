@@ -1327,7 +1327,7 @@ void timeline_t::regional_mask( int x , int y )
   // nb. out-of-range counts as 'bad'  (i.e. not a 'good' epoch)
 
   if ( y < 1 || x > y || x < 1 ) 
-    Helper::halt( "invalid values for regional mask" );
+    Helper::halt( "invalid values for regional=x,y mask (need 1 <= x <= y): x=" + Helper::int2str( (int)x ) + " y=" + Helper::int2str( (int)y ) );
   
   const int ne = epochs.size();
   
@@ -1665,7 +1665,7 @@ void timeline_t::select_epoch_until_isnot( const std::string & str )
 void timeline_t::select_epoch_within_run( const std::string & label , int b )
 {
 
-  if ( b < 1 ) Helper::halt( "epoch border must be 1 or greater" );
+  if ( b < 1 ) Helper::halt( "epoch border must be 1 or greater, but found: " + Helper::int2str( (int)b ) );
 
   annot_t * annot = annotations->find( Helper::unquote( label ) );
 

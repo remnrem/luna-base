@@ -462,7 +462,7 @@ void dsptools::sigdyn( edf_t & edf , param_t & param )
     {
 
       const int stable_flank = param.has( "stable-flank" ) ? param.requires_int( "stable-flank" ) : 1;
-      if ( stable_flank < 0 ) Helper::halt( "stable-flank must be >= 0" );
+      if ( stable_flank < 0 ) Helper::halt( "stable-flank must be >= 0, but found: " + Helper::int2str( (int)stable_flank ) );
 
       // local factor name for the stability level (does not collide with
       // any globals::*_strat already used in this file or elsewhere: no
@@ -940,10 +940,10 @@ void dsptools::sigdyn( edf_t & edf , param_t & param )
   // (w=pre,post -- asymmetric, e.g. w=30,90 for -30s to +90s around the anchor)
   const std::vector<double> wvec = param.has( "w" ) ? param.dblvector( "w" ) : std::vector<double>{ 60 };
   if ( wvec.size() != 1 && wvec.size() != 2 )
-    Helper::halt( "w= requires one value (symmetric +/-w) or two comma-separated values (w=pre,post)" );
+    Helper::halt( "w= requires one value (symmetric +/-w) or two comma-separated values (w=pre,post), but found: " + Helper::int2str( (int)wvec.size() ) + " values" );
   const double half_window_pre  = wvec[0];
   const double half_window_post = wvec.size() == 2 ? wvec[1] : wvec[0];
-  if ( half_window_pre <= 0 || half_window_post <= 0 ) Helper::halt( "w must be positive number(s)" );
+  if ( half_window_pre <= 0 || half_window_post <= 0 ) Helper::halt( "w must be positive number(s), but found: " + Helper::stringize( wvec ) );
 
   // anchor= : where within an annotation instance's interval the t=0
   // anchor sits (start/middle/end of the instance; a 0-duration/point
@@ -967,13 +967,13 @@ void dsptools::sigdyn( edf_t & edf , param_t & param )
   // per-anchor summary row) -- matches the spirit of qdynam_t's own
   // 'dynam-min-ne=' (dynamics/qdynam.cpp); default 1 means no filtering
   const int min_n = param.has( "min-n" ) ? param.requires_int( "min-n" ) : 1;
-  if ( min_n < 1 ) Helper::halt( "min-n must be a positive integer" );
+  if ( min_n < 1 ) Helper::halt( "min-n must be a positive integer, but found: " + Helper::int2str( (int)min_n ) );
 
   // optional coarser bin width (seconds) for the CH,ANNOT,SEC table;
   // default is native per-sample resolution (bin = 1 sample), same as
   // before
   const double bin_sec = param.has( "bin" ) ? param.requires_dbl( "bin" ) : 0;
-  if ( bin_sec < 0 ) Helper::halt( "bin must be a positive number of seconds" );
+  if ( bin_sec < 0 ) Helper::halt( "bin must be a positive number of seconds, but found: " + Helper::dbl2str( bin_sec ) );
 
   // optional step between bins (seconds); < bin gives overlapping/sliding
   // bins, > bin gives gaps, == bin (the default, if bin is set) gives the
@@ -981,7 +981,7 @@ void dsptools::sigdyn( edf_t & edf , param_t & param )
   if ( param.has( "inc" ) && ! param.has( "bin" ) )
     Helper::halt( "inc= requires bin= to also be set" );
   const double inc_sec = param.has( "inc" ) ? param.requires_dbl( "inc" ) : bin_sec;
-  if ( param.has( "inc" ) && inc_sec <= 0 ) Helper::halt( "inc must be a positive number of seconds" );
+  if ( param.has( "inc" ) && inc_sec <= 0 ) Helper::halt( "inc must be a positive number of seconds, but found: " + Helper::dbl2str( inc_sec ) );
 
   // if set, an instance contributes only when its *entire* window (bounds
   // and discontinuity) is available -- the original, stricter TLOCK-style
@@ -1009,7 +1009,7 @@ void dsptools::sigdyn( edf_t & edf , param_t & param )
       const std::string nb = param.value( "norm" );
       if      ( nb == "pre" )    norm_base = NORM_PRE;
       else if ( nb == "window" ) norm_base = NORM_WINDOW;
-      else Helper::halt( "norm must be pre or window" );
+      else Helper::halt( "norm must be pre or window, but found: " + nb );
     }
   if ( param.has( "mode" ) )
     {
@@ -1018,7 +1018,7 @@ void dsptools::sigdyn( edf_t & edf , param_t & param )
       if      ( nm == "sub" )   norm_mode = NORM_SUB;
       else if ( nm == "ratio" ) norm_mode = NORM_RATIO;
       else if ( nm == "z" )     norm_mode = NORM_Z;
-      else Helper::halt( "mode must be sub, ratio or z" );
+      else Helper::halt( "mode must be sub, ratio or z, but found: " + nm );
     }
 
   std::vector<double> Fs = edf.header.sampling_freq( signals );

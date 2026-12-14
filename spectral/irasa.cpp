@@ -81,7 +81,7 @@ void irasa_wrapper( edf_t & edf , param_t & param )
 
   // compute the h (up/down-sampled) versions in parallel
   const int threads = param.has( "threads" ) ? param.requires_int( "threads" ) : 1;
-  if ( threads < 1 ) Helper::halt( "threads must be >= 1" );
+  if ( threads < 1 ) Helper::halt( "threads must be >= 1, but found: " + Helper::int2str( (int)threads ) );
   
   const bool logout = param.has( "dB" );
   const bool epoch_lvl_output = param.has( "epoch" );

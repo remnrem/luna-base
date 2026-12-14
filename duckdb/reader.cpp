@@ -490,7 +490,7 @@ int main(int argc , char ** argv ) try
       else if ( strncmp( argv[i] , "-p" , 2 ) == 0 )
         {
           int p = 2;
-          if ( ! Helper::str2int( argv[i] + 2 , &p ) ) Helper::halt( "expecting integer after -p for precision" );
+          if ( ! Helper::str2int( argv[i] + 2 , &p ) ) Helper::halt( std::string( "expecting an integer after -p for precision, but found: " ) + argv[i] );
           options.prec = p;
           options.full = false;
           mode = 'P';
@@ -504,7 +504,7 @@ int main(int argc , char ** argv ) try
 
 	  if ( s[0] == '[' && s[ s.size()-1 ] == ']' )
 	    {
-	      if ( cmd_spec != "." ) Helper::halt( "cannot specify more than one [command] or -s command" );
+	      if ( cmd_spec != "." ) Helper::halt( "cannot specify more than one [command] or -s command (already have " + cmd_spec + ", found " + s + ")" );
 
 	      std::string cmd_factor = "_" + s.substr(1,s.size()-2);
 
@@ -524,7 +524,7 @@ int main(int argc , char ** argv ) try
 	    {
 
 
-	      if ( cmd_spec != "." ) Helper::halt( "cannot specify more than one #command or [command]" );
+	      if ( cmd_spec != "." ) Helper::halt( "cannot specify more than one +command or [command] (already have " + cmd_spec + ", found " + s + ")" );
 
 	      options.cmd_hash = true;
 
@@ -573,7 +573,7 @@ int main(int argc , char ** argv ) try
 
 	  else if ( mode == 'S' )
 	    {
-	      if ( cmd_spec != "." ) Helper::halt( "cannot specify more than one [command] or -s command" );
+	      if ( cmd_spec != "." ) Helper::halt( "cannot specify more than one [command] or -s command (already have " + cmd_spec + ", found " + std::string( argv[i] ) + ")" );
 
 	      // preprend w/ underscore to indicate this 'factor' is
 	      // in fact a command string
@@ -600,7 +600,7 @@ int main(int argc , char ** argv ) try
 	  else if ( mode == 'P' )
 	    {
 	      int p = 2;
-	      if ( ! Helper::str2int( argv[i] , &p ) ) Helper::halt( "expecting integer after -p for precision" );
+	      if ( ! Helper::str2int( argv[i] , &p ) ) Helper::halt( std::string( "expecting an integer after -p for precision, but found: " ) + argv[i] );
 	      options.prec = p;
 	      options.full = false;
 	    }
@@ -623,7 +623,7 @@ int main(int argc , char ** argv ) try
   //
 
   if ( databases.size() == 0 )
-    Helper::halt( "no STOUT databases specified" );
+    Helper::halt( "no output databases specified (usage: destrat file.db ...)" );
 
   if ( options.behead && ( run_summary || ! options.dump_directory.empty() || ! parquet.path.empty() ) )
     Helper::halt( "--behead requires a table selection and cannot be combined with -x, -t or --parquet" );

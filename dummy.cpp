@@ -797,11 +797,11 @@ void proc_dummy( const std::string & p , const std::string & p2 )
 	  if ( line == "" ) break;
 	  if ( std::cin.eof() || std::cin.bad() ) break;
 	  std::vector<std::string> tok = Helper::parse( line );
-	  if ( tok.size() != k ) Helper::halt( "wrong numbr of columns" );
+	  if ( tok.size() != k ) Helper::halt( "wrong number of columns: expecting " + Helper::int2str( (int)k ) + " but found " + Helper::int2str( (int)tok.size() ) + ":\n" + line );
 	  for (int i=0; i<k; i++)
 	    {
 	      double d;
-	      if ( ! Helper::str2dbl( tok[i] , &d ) ) Helper::halt( "bad numeric value" );
+	      if ( ! Helper::str2dbl( tok[i] , &d ) ) Helper::halt( "bad numeric value: " + tok[i] );
 	      inputs[hdr[i]].push_back( d );
 	    }
 	  ++rows;
@@ -1562,9 +1562,6 @@ void proc_dummy( const std::string & p , const std::string & p2 )
         if ( ! Helper::str2int( p2 , &sr ) )
 	  Helper::halt( "expecting integer sample rate as second parameter" );
 
-      const uint64_t fs = globals::tp_1sec / sr;
-      std::vector<uint64_t> tp( x.size() );
-      for (int i=0;i<tp.size();i++) tp[i] = i * fs;
       double th = 0;
       bool norm = false;
       bool logit = false;
@@ -1573,9 +1570,9 @@ void proc_dummy( const std::string & p , const std::string & p2 )
       bool logspace = false;
       bool cycles = false;
 
-      int num_cyc = 7;
+      int num_cyc = -1;
 
-      fiplot_t fp( x , &tp , sr , 
+      fiplot_t fp( x , nullptr , sr ,
 		   th , norm , logit , 
 		   t_lwr, t_upr, t_inc , cycles , 
 		   f_lwr, f_upr, f_inc , num_cyc , logspace );

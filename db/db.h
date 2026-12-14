@@ -789,13 +789,13 @@ class writer_t
 
   void cache_integer( const std::string & c , const std::string & v , const std::set<std::string> & f )
   {
-    if ( cache_int == NULL ) Helper::halt( "no numeric cache set" );
+    if ( cache_int == NULL ) Helper::halt( "no integer cache set" );
     track_int[ c ][ v ] = f; 
   }
   
   void cache_string( const std::string & c , const std::string & v , const std::set<std::string> & f )
   {
-    if ( cache_str == NULL ) Helper::halt( "no numeric cache set" );
+    if ( cache_str == NULL ) Helper::halt( "no string cache set" );
     track_str[ c ][ v ] = f; 
   }
 

@@ -239,7 +239,7 @@ public:
 
     th_mag = sel_mag ? param.requires_dbl("mag-percentile") : 0.0;
     if (sel_mag && (th_mag <= 0.0 || th_mag > 1.0)) {
-      Helper::halt("mag-percentile must be between 0 and 1");
+      Helper::halt( "mag-percentile must be between 0 and 1, but found: " + Helper::dbl2str( th_mag ) );
     }
 
     // norm values and only take is above th_magz
@@ -258,7 +258,7 @@ public:
     if (bootstrap_n < 1) bootstrap_n = 1;
     bootstrap_ci = param.has("bootstrap-ci") ? param.requires_dbl("bootstrap-ci") : 0.95;
     if (bootstrap_ci <= 0.0 || bootstrap_ci >= 1.0) {
-      Helper::halt("bootstrap-ci must be between 0 and 1");
+      Helper::halt( "bootstrap-ci must be between 0 and 1, but found: " + Helper::dbl2str( bootstrap_ci ) );
     }
 
     // lag settings
@@ -287,7 +287,7 @@ public:
     if (time_min_n < 1) time_min_n = 1;
     time_lock = param.has("time-lock") ? param.value("time-lock") : "pos";
     if (time_lock != "pos" && time_lock != "neg") {
-      Helper::halt("time-lock must be one of: pos, neg");
+      Helper::halt( "time-lock must be one of: pos, neg, but found: " + time_lock );
     }
 
     emit_td_grid = param.has("emit-td-grid") ? param.yesno("emit-td-grid", true, true) : true;

@@ -1512,7 +1512,7 @@ double MiscMath::angle_difference( double a , double b )
   // assumes input = 0..360
 
   if ( a < 0 || a > 360 || b < 0 || b > 360 )
-    Helper::halt(" angle_difference expecting 0 - 360 " );
+    Helper::halt( "angle_difference expecting angles between 0 and 360, but found: " + Helper::dbl2str( a ) + " and " + Helper::dbl2str( b ) );
 
   //   0     45   50    360
   if ( a == b ) return 0;
@@ -2666,7 +2666,7 @@ void MiscMath::winsorize( std::vector<double> * x , double p , const int side ,
   
   // assume 'p' between 0 and 0.5
   if ( p < 0 || p > 0.5 ) 
-    Helper::halt( "MiscMath::winsorize() with invalid p" );
+    Helper::halt( "winsorize proportion must be between 0 and 0.5, but found: " + Helper::dbl2str( p ) );
 
   if ( p == 0 ) return;
   

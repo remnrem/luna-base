@@ -65,8 +65,8 @@ void dsptools::siggen( edf_t & edf , param_t & param )
     {
       sine_param = param.dblvector( "sine" );
       if ( sine_param.size() == 2 ) sine_param.resize(3,0);
-      else if ( sine_param.size() != 3 ) Helper::halt( "expecting sine=frq,amp{,phase}" );
-      if ( sine_param[0] <= 0 ) Helper::halt( "frq must be positive" );
+      else if ( sine_param.size() != 3 ) Helper::halt( "expecting sine=frq,amp{,phase} (2 or 3 values), but found " + Helper::int2str( (int)sine_param.size() ) );
+      if ( sine_param[0] <= 0 ) Helper::halt( "sine frequency must be positive, but found: " + Helper::dbl2str( sine_param[0] ) );
       if ( sine_param[0] >= fs / 2.0 ) Helper::halt( "frq not under Nyquist frequency, given sample rate: "
 						     + Helper::dbl2str(sine_param[0] ) + " " + Helper::dbl2str( fs / 2.0 ) ) ;
       if ( sine_param[1] <= 0 ) Helper::halt( "amp should be positive, non-zero" );

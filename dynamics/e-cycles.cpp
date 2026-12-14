@@ -270,7 +270,7 @@ ecycles_t::ecycles_t( edf_t & edf , param_t & param )
   logger << "  sample rate = " << Fs << "\n";
   for (int s=1; s<ns; s++)
     if ( edf.header.sampling_freq( signals(s) ) != Fs )
-      Helper::halt( "all sample rates must be similar" );
+      Helper::halt( "all sample rates must be the same: " + signals.label(0) + " is " + Helper::int2str( (int)Fs ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( edf.header.sampling_freq( signals(s) ) ) + " Hz" );
   
   //
   // Epoch-wise PSD
@@ -356,7 +356,7 @@ ecycles_t::ecycles_t( edf_t & edf , param_t & param )
 	  // here, all epochs need to have the same segment length, so will skip here
 	  // if the epoch is too short
 	  if ( edf.timeline.epoch_length() < segment_sec )
-	    Helper::halt( "cannot have epoch length shorter than segment size" );
+	    Helper::halt( "epoch length (" + Helper::dbl2str( edf.timeline.epoch_length() ) + " s) cannot be shorter than the segment size (" + Helper::dbl2str( segment_sec ) + " s)" );
 	}	  
 
 
@@ -435,7 +435,7 @@ ecycles_t::ecycles_t( edf_t & edf , param_t & param )
   if ( row < ne )
     {
       logger << "  resizing X to " << row << " included rows from " << ne << " epochs\n";
-      if ( row < nw ) Helper::halt( "too few valid epochs remaining" );	
+      if ( row < nw ) Helper::halt( "too few valid epochs remaining: " + Helper::int2str( (int)row ) + " epochs, but need at least " + Helper::int2str( (int)nw ) );	
       X1.conservativeResize( row , Eigen::NoChange );
     }
 

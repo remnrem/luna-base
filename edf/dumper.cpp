@@ -1260,7 +1260,7 @@ void edf_t::head_matrix_dumper( param_t & param )
   
   const int ne = timeline.num_epochs();
 
-  if ( epoch < 1 || epoch > ne ) Helper::halt( "invalid epoch specified" );
+  if ( epoch < 1 || epoch > ne ) Helper::halt( "invalid epoch specified: " + Helper::int2str( (int)epoch ) + " (expecting 1 to " + Helper::int2str( (int)ne ) + ")" );
 
   //
   // Check FS for all signals
@@ -1617,7 +1617,7 @@ void edf_t::tabulate( param_t & param )
   //
 
   const int n_bins = param.has( "bin" ) ? param.requires_int( "bin" ) : 0 ;
-  if ( n_bins < 0 ) Helper::halt( "bin must be a positive integer" );
+  if ( n_bins < 0 ) Helper::halt( "bin must be a positive integer, but found: " + Helper::int2str( (int)n_bins ) );
 
   //
   // Attach signals
@@ -1637,7 +1637,7 @@ void edf_t::tabulate( param_t & param )
 
   const bool use_prec = param.has( "prec" ) ;
   const int prec = use_prec ? param.requires_int( "prec" ) : 0 ;
-  if ( prec < 0 ) Helper::halt( "prec must be a positive integer" );
+  if ( prec < 0 ) Helper::halt( "prec must be a positive integer, but found: " + Helper::int2str( (int)prec ) );
 
   
   //

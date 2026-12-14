@@ -77,7 +77,7 @@ void dsptools::rai( edf_t & edf , param_t & param )
     Helper::halt( "no EPOCHs set" );
   
   if ( fabs( edf.timeline.epoch_length() - 1.0 ) > 0.0001 ) 
-    Helper::halt( "require 1second epochs" );
+    Helper::halt( "requires 1-second epochs (e.g. EPOCH len=1), but epoch length is " + Helper::dbl2str( edf.timeline.epoch_length() ) + " seconds" );
   
   //  -->  for each 1s epoch; get mean of rectified signal
        

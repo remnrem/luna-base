@@ -380,7 +380,7 @@ void suds_t::text2binary( const std::string & texfile ,
       int tnve = 0 , tns = 0, tnf = 0 , tnc = 0;
       next(IN1,&line);
       if ( ! Helper::str2int( line , &i ) )
-	Helper::halt( "bad numeric" );
+	Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
       tnve = i;
       suds_indiv_t::bwrite( OUT1 , i );      
       ecnt += tnve;
@@ -388,28 +388,28 @@ void suds_t::text2binary( const std::string & texfile ,
       // NS
       next(IN1,&line);
       if ( ! Helper::str2int( line , &i ) )
-	Helper::halt( "bad numeric" );
+	Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
       tns = i;
       suds_indiv_t::bwrite( OUT1 , i );      
 
       // NF
       next(IN1,&line);
       if ( ! Helper::str2int( line , &i ) )
-	Helper::halt( "bad numeric" );
+	Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
       tnf = i;
       suds_indiv_t::bwrite( OUT1 , i );      
 
       // NC
       next(IN1,&line);
       if ( ! Helper::str2int( line , &i ) )
-	Helper::halt( "bad numeric" );
+	Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
       tnc = i;
       suds_indiv_t::bwrite( OUT1 , i );
       
       // Stage counts
       next(IN1,&line);      
       if ( ! Helper::str2int( line , &i ) )
-        Helper::halt( "bad numeric" );      
+        Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );      
       int tstages = i;
       suds_indiv_t::bwrite( OUT1 , i );
       
@@ -423,7 +423,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	  // stage count
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric(2)" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
 	}
@@ -452,13 +452,13 @@ void suds_t::text2binary( const std::string & texfile ,
 	      // feature mean (over epochs)
 	      next(IN1,&line);
 	      if ( ! Helper::str2dbl( line , &d ) )
-		Helper::halt( "bad numeric(4)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , d );          
 	      
 	      // feature SD (over epochs)
 	      next(IN1,&line);
 	      if ( ! Helper::str2dbl( line , &d ) )
-		Helper::halt( "bad numeric(5)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , d );          
 	    }
 	}
@@ -469,7 +469,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	{
           next(IN1,&line);
 	  if ( ! Helper::str2dbl( line , &d ) )
-            Helper::halt( "bad numeric(6)" );
+            Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
           suds_indiv_t::bwrite( OUT1 , d );          
 	}
       
@@ -479,7 +479,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	  {
 	    next(IN1,&line);
 	    if ( ! Helper::str2dbl( line , &d ) )
-	      Helper::halt( "bad numeric(7)" );
+	      Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	    suds_indiv_t::bwrite( OUT1 , d );	    
 	  }
       
@@ -499,14 +499,14 @@ void suds_t::text2binary( const std::string & texfile ,
 	  // number of groups
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  int ng = i;
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
 	  // number of variables
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  int nv = i;
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
@@ -515,7 +515,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	    {
 	      next(IN1,&line);
 	      if ( ! Helper::str2dbl( line , &d ) )
-		Helper::halt( "bad numeric(6)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , d );
 	    }
 	  
@@ -529,7 +529,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	      // count (int)
 	      next(IN1,&line);
 	      if ( ! Helper::str2int( line , &i ) )
-		Helper::halt( "bad numeric(3)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , i );	      
 	    }
 	  
@@ -539,20 +539,20 @@ void suds_t::text2binary( const std::string & texfile ,
 	      {		
 		next(IN1,&line);
 		if ( ! Helper::str2dbl( line , &d ) )
-		  Helper::halt( "bad numeric(3)" );
+		  Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 		suds_indiv_t::bwrite( OUT1 , d );
 	      }
 	  
 	  // scaling (get row/col size explicitly)
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric(3)" );
-	  if ( i != nv ) Helper::halt( "format problem" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
+	  if ( i != nv ) Helper::halt( "format problem in SUDS trainer file " + texfile + ": expecting " + Helper::int2str( nv ) + " values, but found " + Helper::int2str( i ) );
 	  suds_indiv_t::bwrite( OUT1 , i );
 
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric(3)" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  const int nr = i;	  
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
@@ -561,14 +561,14 @@ void suds_t::text2binary( const std::string & texfile ,
 	      {		
 		next(IN1,&line);
 		if ( ! Helper::str2dbl( line , &d ) )
-		  Helper::halt( "bad numeric(3)" );
+		  Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 		suds_indiv_t::bwrite( OUT1 , d );
 	      }
 	  
 	  // n
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric(3)" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  suds_indiv_t::bwrite( OUT1 , i );
 
 	  // labels
@@ -587,14 +587,14 @@ void suds_t::text2binary( const std::string & texfile ,
 	  // number of groups
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  int ng = i;
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
 	  // number of variables
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  int nv = i;
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
@@ -603,7 +603,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	    {
 	      next(IN1,&line);
 	      if ( ! Helper::str2dbl( line , &d ) )
-		Helper::halt( "bad numeric(6)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , d );
 	    }
 	  
@@ -612,7 +612,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	    {
 	      next(IN1,&line);
 	      if ( ! Helper::str2int( line , &i ) )
-		Helper::halt( "bad numeric(6)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , i );
 	    }
 
@@ -626,7 +626,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	      // count (int)
 	      next(IN1,&line);
 	      if ( ! Helper::str2int( line , &i ) )
-		Helper::halt( "bad numeric(3)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , i );	      
 	    }
 	  
@@ -636,7 +636,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	      {		
 		next(IN1,&line);
 		if ( ! Helper::str2dbl( line , &d ) )
-		  Helper::halt( "bad numeric(3)" );
+		  Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 		suds_indiv_t::bwrite( OUT1 , d );
 	      }
 	  
@@ -647,7 +647,7 @@ void suds_t::text2binary( const std::string & texfile ,
 	      {
 		next(IN1,&line);
 		if ( ! Helper::str2dbl( line , &d ) )
-		  Helper::halt( "bad numeric(3)" );
+		  Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 		suds_indiv_t::bwrite( OUT1 , d );
 	      }
 	  
@@ -656,14 +656,14 @@ void suds_t::text2binary( const std::string & texfile ,
 	    {
 	      next(IN1,&line);
 	      if ( ! Helper::str2dbl( line , &d ) )
-		Helper::halt( "bad numeric(6)" );
+		Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	      suds_indiv_t::bwrite( OUT1 , d );
 	    }
 	  
 	  // n
 	  next(IN1,&line);
 	  if ( ! Helper::str2int( line , &i ) )
-	    Helper::halt( "bad numeric(3)" );
+	    Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 	  suds_indiv_t::bwrite( OUT1 , i );
 	  
 	  // labels
@@ -688,7 +688,7 @@ void suds_t::text2binary( const std::string & texfile ,
 		next(IN1,&line);
 		
 		if ( ! Helper::str2dbl( line , &d ) )
-		  Helper::halt( "bad numeric(9)" );
+		  Helper::halt( "bad numeric value in SUDS trainer file " + texfile + ": " + line );
 		suds_indiv_t::bwrite( OUT1 , d );            
 	      
 	      }
@@ -1329,7 +1329,7 @@ void suds_t::combine_trainers( param_t & param )
   
   // we must have NC explicitly set here (i.e. as we are not reading a model specification at this point)
   suds_t::nc = param.requires_int( "nc" );
-  if ( nc < 1 || nc > 50 ) Helper::halt( "bad nc value" );
+  if ( nc < 1 || nc > 50 ) Helper::halt( "bad nc value, but found: " + Helper::int2str( (int)nc ) );
 
   std::string infile = param.requires( "from" );
   std::string outfile  = param.requires( "to" );

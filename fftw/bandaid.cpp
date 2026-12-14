@@ -156,12 +156,12 @@ void bandaid_t::define_bands( param_t & param )
 void bandaid_t::freq_band_settings( const std::string & b , double * r0 , double * r1 )
 {  
   std::vector<std::string> f = Helper::parse( b , ",-" );
-  if ( f.size() != 2 ) Helper::halt( "expecting band=lower-upper" );
+  if ( f.size() != 2 ) Helper::halt( "expecting band=lower-upper, but found: " + b );
   double f0, f1;
-  if ( ! Helper::str2dbl( f[0] , &f0 ) ) Helper::halt( "expecting numeric for power range" );
-  if ( ! Helper::str2dbl( f[1] , &f1 ) ) Helper::halt( "expecting numeric for power range" );
-  if ( f0 >= f1 ) Helper::halt( "expecting band=lower-upper" );
-  if ( f0 < 0 || f1 < 0 ) Helper::halt( "negative frequencies specified" );
+  if ( ! Helper::str2dbl( f[0] , &f0 ) ) Helper::halt( "expecting numeric values for band range (lower-upper), but found: " + b );
+  if ( ! Helper::str2dbl( f[1] , &f1 ) ) Helper::halt( "expecting numeric values for band range (lower-upper), but found: " + b );
+  if ( f0 >= f1 ) Helper::halt( "expecting band=lower-upper with lower < upper, but found: " + b );
+  if ( f0 < 0 || f1 < 0 ) Helper::halt( "negative frequencies specified in band: " + b );
   *r0 = f0;
   *r1 = f1;
 }

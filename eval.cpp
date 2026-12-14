@@ -1791,7 +1791,7 @@ void proc_runpops( edf_t & edf , param_t & param )
   const int posterior_resolution =
     param.has( "resolution" ) ? param.requires_int( "resolution" ) : 30;
   if ( posterior_resolution != 30 && posterior_resolution != 5 )
-    Helper::halt( "resolution must be 30 or 5" );
+    Helper::halt( "resolution must be 30 or 5, but found: " + Helper::int2str( (int)posterior_resolution ) );
   const bool do_5s_stream = posterior_resolution == 5;
 
   // other options
@@ -2126,7 +2126,7 @@ void proc_pops( edf_t & edf , param_t & param )
           coda.opt.early_stopping_rounds_set = true;
         }
       if ( coda.opt.early_stopping_rounds < 0 )
-        Helper::halt( "early-stopping must be non-negative" );
+        Helper::halt( "early-stopping must be non-negative, but found: " + Helper::int2str( (int)coda.opt.early_stopping_rounds ) );
       if ( param.has( "coda-weights" ) )
         coda.opt.class_weights = param.dblvector( "coda-weights" );
       if ( param.has( "coda-no-future" ) )
@@ -2142,7 +2142,7 @@ void proc_pops( edf_t & edf , param_t & param )
       if ( param.has( "coda-augment-seed" ) )
         {
           const int seed = param.requires_int( "coda-augment-seed" );
-          if ( seed < 0 ) Helper::halt( "coda-augment-seed must be non-negative" );
+          if ( seed < 0 ) Helper::halt( "coda-augment-seed must be non-negative, but found: " + Helper::int2str( (int)seed ) );
           coda.opt.augment_seed = (uint64_t)seed;
         }
       if ( param.has( "coda-augment-pre-prob" ) )
@@ -3078,7 +3078,7 @@ void set_tag( const std::string & t )
   else
     {
       std::vector<std::string> tok = Helper::parse( globals::current_tag , "/" );
-      if ( tok.size() != 2 ) Helper::halt( "TAG format should be factor/level" );
+      if ( tok.size() != 2 ) Helper::halt( "TAG format should be factor/level, but found: " + globals::current_tag );
 
       // check that it is not a known tage
       std::string fac = Helper::toupper( tok[0] );
@@ -3773,13 +3773,13 @@ void proc_epoch( edf_t & edf , param_t & param )
 	{
 	  std:: string p = param.requires( "epoch" );
 	  std::vector<std::string> tok = Helper::parse( p , "," );
-	  if ( tok.size() > 2 || tok.size() < 1 ) Helper::halt( "expcting epoch=length{,increment}" );
+	  if ( tok.size() > 2 || tok.size() < 1 ) Helper::halt( "expecting epoch=length{,increment}, but found: " + p );
 	  
-	  if ( ! Helper::str2dbl( tok[0] , &dur ) ) Helper::halt( "invalid epoch length" );
+	  if ( ! Helper::str2dbl( tok[0] , &dur ) ) Helper::halt( "invalid epoch length (expecting seconds): " + tok[0] );
 	  if ( tok.size() == 2 ) 
 	    {
 	      if ( ! Helper::str2dbl( tok[1] , &inc ) ) 
-		Helper::halt( "invalid epoch increment" );
+		Helper::halt( "invalid epoch increment (expecting seconds): " + tok[1] );
 	    }
 	  else inc = dur;
 	}
@@ -3830,7 +3830,7 @@ void proc_epoch( edf_t & edf , param_t & param )
 	  clocktime_t starttime( edf.header.starttime );
 	  
 	  if ( ! starttime.valid )
-	    Helper::halt( "specifying offset=hh:mm:ss clocktime start, but no valid EDF header starttime" );
+	    Helper::halt( "specifying offset=hh:mm:ss clocktime start (" + ostr + "), but no valid EDF header starttime (" + edf.header.starttime + ")" );
 	  
 	  clocktime_t otime( ostr );
 	  
@@ -3840,7 +3840,7 @@ void proc_epoch( edf_t & edf , param_t & param )
 	  int earlier = clocktime_t::earlier( starttime , otime );
 	  
 	  if ( earlier == 2 )
-	    Helper::halt( "cannot specify an EPOCH offset earlier than EDF start" );
+	    Helper::halt( "cannot specify an EPOCH offset (" + ostr + ") earlier than EDF start (" + edf.header.starttime + ")" );
 	  else
 	    offset = globals::tp_1sec * clocktime_t::difference_seconds( starttime , otime ) ;
 	  
@@ -3849,7 +3849,7 @@ void proc_epoch( edf_t & edf , param_t & param )
 	{
 	  // arg value is in seconds
 	  double o_sec = param.requires_dbl( "offset" ) ;
-	  if ( o_sec < 0 ) Helper::halt( "offset must be non-negative" );
+	  if ( o_sec < 0 ) Helper::halt( "offset must be non-negative, but found: " + Helper::dbl2str( o_sec ) );
 	  offset = globals::tp_1sec * o_sec;
 	}
       
@@ -4017,18 +4017,22 @@ void proc_thaw( edf_t & edf , param_t & param )
   const bool strictmode = param.has( "strict" ) ? param.yesno( "strict" ) : false ;
   
   bool retval;
+  std::string freeze_name;
   
   if ( remove )
-    retval = freezer.thaw( param.requires( "tag" ) , &edf , remove , preserve_cache );  
+    {
+      freeze_name = param.requires( "tag" );
+      retval = freezer.thaw( freeze_name , &edf , remove , preserve_cache );
+    }
   else
     {
       // can allow single arg context here (if not also using 'remove' or 'replace-cache' )
-      const std::string freeze_name = param.has( "tag" ) ? param.value( "tag" ) : param.single_value() ;
+      freeze_name = param.has( "tag" ) ? param.value( "tag" ) : param.single_value() ;
       retval = freezer.thaw( freeze_name , &edf , false , preserve_cache );
     }
   
   if ( strictmode && ! retval ) 
-    Helper::halt( "could not thaw requsted data freeze; under strict-mode, halting ");
+    Helper::halt( "could not thaw requested data freeze (" + freeze_name + "); under strict-mode, halting" );
 
 }
 
@@ -4848,7 +4852,7 @@ void proc_init_empty_signal( edf_t & edf , param_t & param )
 {
   const std::vector<std::string> label = param.strvector( "sig" );
   const int sr = param.requires_int( "sr" );
-  if ( sr < 1 || sr > 10000 ) Helper::halt( "invalid sample rate ('sr') : 1 - 10,000 Hz" );
+  if ( sr < 1 || sr > 10000 ) Helper::halt( "invalid sample rate (sr): expecting 1 - 10,000 Hz, but found: " + Helper::int2str( (int)sr ) );
   for (int s=0; s<label.size(); s++)
     {
       if ( ! edf.init_signal( label[s] , sr ) )
@@ -4882,7 +4886,7 @@ void proc_copy_signal( edf_t & edf , param_t & param )
   
   const std::string tag = posttag ? param.value( "tag" ) : ( pretag ? param.value( "pretag" ) : param.value( "new" ) );
 
-  if ( newlab && originals.size() > 1 ) Helper::halt( "cannot specify 'new' with more than one 'sig'" );
+  if ( newlab && originals.size() > 1 ) Helper::halt( "cannot specify 'new' with more than one 'sig' (found " + Helper::int2str( (int)originals.size() ) + " channels)" );
   
   for (int s=0;s<originals.size();s++)
     {
@@ -4926,8 +4930,8 @@ void proc_enforce_signals( edf_t & edf , param_t & param )
   if ( param.has( "sr" ) )
     {
       range = param.dblvector( "sr" );
-      if ( range.size() != 2 ) Helper::halt( "expecting sr=lwr,upr" ) ;
-      if ( range[0] > range[1] ) Helper::halt( "expecting sr=lwr,upr" ) ;
+      if ( range.size() != 2 ) Helper::halt( "expecting sr=lwr,upr (2 values), but found: " + param.value( "sr" ) ) ;
+      if ( range[0] > range[1] ) Helper::halt( "expecting sr=lwr,upr with lwr <= upr, but found: " + param.value( "sr" ) ) ;
     }
 
     if ( new_record_duration > 0 )
@@ -5154,7 +5158,7 @@ void proc_rename( edf_t & edf , param_t & param )
 	  
 	  // new mappings must be unique
 	  if ( new_exists )
-	    Helper::halt( "'new' signal labels cannot already exist in the EDF" );
+	    Helper::halt( "'new' signal labels cannot already exist in the EDF: " + Helper::stringize( new_signals ) );
 	  
 	  // just ignore if original channel does not exist
 	  if ( old_exists )
@@ -5168,7 +5172,7 @@ void proc_rename( edf_t & edf , param_t & param )
 	}
 
       if ( newset.size() != new_signals.size() )
-	Helper::halt( "cannot have duplicate labels in new" );
+	Helper::halt( "cannot have duplicate labels in new: " + Helper::stringize( new_signals ) );
       
       for (int s=0; s<old_signals.size(); s++)
 	{
@@ -5265,12 +5269,12 @@ void proc_rename( edf_t & edf , param_t & param )
   for (int s=0; s<ns; s++)
     {
       if ( edf.header.has_signal( new_signals[s] ) )
-	Helper::halt( "'new' signal labels cannot already exist in the EDF" );
+	Helper::halt( "'new' signal label already exists in the EDF: " + new_signals[s] );
       newset.insert( new_signals[s] );
     }
   
   if ( newset.size() != new_signals.size() )
-    Helper::halt( "cannot have duplicate labels in new" );
+    Helper::halt( "cannot have duplicate labels in new: " + Helper::stringize( new_signals ) );
   
   for (int s=0; s<ns; s++)
     {
@@ -5589,7 +5593,7 @@ void proc_slice( edf_t & edf , param_t & param , int extract )
       interval_t interval;
       IN1 >> interval.start >> interval.stop;
       if ( IN1.eof() ) break;
-      if ( interval.stop <= interval.start ) Helper::halt( "problem with interval line" );
+      if ( interval.stop <= interval.start ) Helper::halt( "problem with interval in " + filename + ": stop must be greater than start, but found " + Helper::int2str( interval.start ) + " " + Helper::int2str( interval.stop ) );
       intervals.insert(interval);
     }
   IN1.close();
@@ -5696,7 +5700,7 @@ void proc_reference( edf_t & edf , param_t & param )
 
       const std::vector<std::string> labels = param.strvector( "make" );
       if ( labels.size() != 1 || labels[0] == "" )
-	Helper::halt( "expecting a single label for make" );
+	Helper::halt( "expecting a single label for make, but found: " + param.value( "make" ) );
 
       const std::string refstr = param.requires( "ref" );
       signal_list_t references;
@@ -5731,7 +5735,7 @@ void proc_reference( edf_t & edf , param_t & param )
       new_channels = param.strvector( "new" );
       if ( ! pairwise )
         if ( new_channels.size() != 1 )
-          Helper::halt( "expecting a single label for new" );
+          Helper::halt( "expecting a single label for new, but found: " + param.value( "new" ) );
     }
   
   int new_sr = 0;
@@ -5770,7 +5774,7 @@ void proc_dereference( edf_t & edf , param_t & param )
       new_channels = param.strvector( "new" );
       if ( ! pairwise )
 	if ( new_channels.size() != 1 )
-	  Helper::halt( "expecting a single label for new" );
+	  Helper::halt( "expecting a single label for new, but found: " + param.value( "new" ) );
     }
   
   int new_sr = 0;
@@ -5823,7 +5827,7 @@ void proc_setscale( edf_t & edf , param_t & param )
     {
       minmax = param.dblvector( "min-max" );
       if ( minmax.size() != 2 || minmax[0] >= minmax[1] )
-	Helper::halt( "expecting two valies max-max=a,b  where a is lower than b" );
+	Helper::halt( "expecting two values min-max=a,b where a is lower than b, but found: " + param.value( "min-max" ) );
     }
   
   // clip also?
@@ -5980,7 +5984,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
     {
       if ( Helper::iequals( tok1 , "dense" ) ) globals::use_dense_sample_store = true;
       else if ( Helper::iequals( tok1 , "record" ) ) globals::use_dense_sample_store = false;
-      else Helper::halt( "sample-store expects dense or record" );
+      else Helper::halt( "sample-store expects dense or record, but found: " + tok1 );
       return;
     }
   if ( Helper::iequals( tok0 , "dense-quantize-updates" ) )
@@ -6239,7 +6243,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
     {
       globals::force_starttime = tok1;
       if ( globals::force_starttime.size() > 8 )
-	Helper::halt( "starttime cannot be over 8 characters" );
+	Helper::halt( "starttime cannot be over 8 characters, but found: " + tok1 );
       return;
     }
   
@@ -6248,7 +6252,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
     {
       globals::force_startdate = tok1;
       if ( globals::force_startdate.size() > 8 )
-	Helper::halt( "startdate cannot be over 8 characters" );      
+	Helper::halt( "startdate cannot be over 8 characters, but found: " + tok1 );      
       return;
     }
 
@@ -6291,7 +6295,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
   if ( Helper::iequals( tok0 , "force-digital-min" ) )
     {
       if ( ! Helper::str2int( tok1 , &globals::force_digital_min ) )
-	Helper::halt( "expecting integer for force-digital-min=N" );
+	Helper::halt( "expecting integer for force-digital-min=N, but found: " + tok1 );
       return;
     }
 
@@ -6301,7 +6305,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
   if ( Helper::iequals( tok0 , "force-digital-max" ) )
     {
       if ( ! Helper::str2int( tok1 , &globals::force_digital_max ) )
-	Helper::halt( "expecting integer for force-digital-max=N" );
+	Helper::halt( "expecting integer for force-digital-max=N, but found: " + tok1 );
       return;
     }
   
@@ -6311,7 +6315,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
   if ( Helper::iequals( tok0, "sec-dp" ) )
     {
       if ( ! Helper::str2int( tok1 , &globals::time_format_dp ) )
-	Helper::halt( "expecting integer for sec-dp=N" );
+	Helper::halt( "expecting integer for sec-dp=N, but found: " + tok1 );
       return;
     }
 
@@ -6322,7 +6326,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
       // these are T by default, so leave as is
       // globals::replace_channel_spaces = true;
       // globals::replace_annot_spaces = true;
-      if ( tok1.size() != 1 ) Helper::halt( "expecting single character after spaces" );
+      if ( tok1.size() != 1 ) Helper::halt( "expecting single character after spaces, but found: " + tok1 );
       globals::space_replacement = tok1[0];
       return;
     }
@@ -6733,7 +6737,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
   if ( Helper::iequals( tok0 , "epoch-check" ) )
     {
       if ( ! Helper::str2int( tok1 , &globals::enforce_epoch_check ) )
-        Helper::halt( "epoch-check requires integer value, e.g. epoch-check=10" );
+        Helper::halt( "epoch-check requires integer value, e.g. epoch-check=10, but found: " + tok1 );
       globals::enforce_epoch_check = abs( globals::enforce_epoch_check );
       return;
     }
@@ -6744,7 +6748,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
   if ( Helper::iequals( tok0 , "epoch-len" ) )
     {
       if ( ! Helper::str2int( tok1 , &globals::default_epoch_len ) )
-	Helper::halt( "epoch-len requires integer value, e.g. epoch-len=10" );
+	Helper::halt( "epoch-len requires integer value, e.g. epoch-len=10, but found: " + tok1 );
       return;
     }
 
@@ -7058,7 +7062,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
 	  globals::assume_pm_starttime = true;
 	  
 	  if ( ! Helper::str2int( tok1 , &globals::assume_pm_starttime_hour ) ) 
-	    Helper::halt( "expecting integer between 0 and 12" );
+	    Helper::halt( "expecting " + tok0 + " to be 0/no or an integer hour between 0 and 12, but found: " + tok1 );
 
 	}
       
@@ -7076,12 +7080,12 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
        || Helper::iequals( tok0 , "total" ) ) 
     {
       std::vector<std::string> f = Helper::parse( tok1 , ",-" );
-      if ( f.size() != 2 ) Helper::halt( "expecting band=lower,upper" );
+      if ( f.size() != 2 ) Helper::halt( "expecting " + tok0 + "=lower,upper, but found: " + tok1 );
       double f0, f1;
-      if ( ! Helper::str2dbl( f[0] , &f0 ) ) Helper::halt( "expecting numeric for power range" );
-      if ( ! Helper::str2dbl( f[1] , &f1 ) ) Helper::halt( "expecting numeric for power range" );
-      if ( f0 >= f1 ) Helper::halt( "expecting band=lower,upper" );
-      if ( f0 < 0 || f1 < 0 ) Helper::halt( "negative frequencies specified" );
+      if ( ! Helper::str2dbl( f[0] , &f0 ) ) Helper::halt( "expecting numeric values for " + tok0 + " range, but found: " + tok1 );
+      if ( ! Helper::str2dbl( f[1] , &f1 ) ) Helper::halt( "expecting numeric values for " + tok0 + " range, but found: " + tok1 );
+      if ( f0 >= f1 ) Helper::halt( "expecting " + tok0 + "=lower,upper with lower < upper, but found: " + tok1 );
+      if ( f0 < 0 || f1 < 0 ) Helper::halt( "negative frequencies specified for " + tok0 + ": " + tok1 );
       
       if      ( Helper::iequals( tok0 , "slow" ) )  globals::freq_band[ SLOW ] =  freq_range_t( f0 , f1 ) ;
       else if ( Helper::iequals( tok0 , "delta" ) ) globals::freq_band[ DELTA ] = freq_range_t( f0 , f1 ) ;
@@ -7101,13 +7105,13 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
     {
       // expect band=BAND1,lwr,upr
       std::vector<std::string> tok = Helper::parse( tok1 , ",-" );
-      if ( tok.size() != 3 ) Helper::halt( "expecting band=label,lwr,upr" );
+      if ( tok.size() != 3 ) Helper::halt( "expecting band=label,lwr,upr, but found: " + tok1 );
       std::string bstr = Helper::toupper( tok[0] );
       double lwr, upr;
-      if ( ! Helper::str2dbl( tok[1] , &lwr ) ) Helper::halt( "lwr is not numeric" );
-      if ( ! Helper::str2dbl( tok[2] , &upr ) ) Helper::halt( "upr is not numeric" );
-      if ( lwr >= upr ) Helper::halt( "lwr >= upr" );
-      if ( lwr < 0 ) Helper::halt( "frequencies must be positive" );
+      if ( ! Helper::str2dbl( tok[1] , &lwr ) ) Helper::halt( "expecting band=label,lwr,upr: lwr is not numeric: " + tok1 );
+      if ( ! Helper::str2dbl( tok[2] , &upr ) ) Helper::halt( "expecting band=label,lwr,upr: upr is not numeric: " + tok1 );
+      if ( lwr >= upr ) Helper::halt( "expecting band=label,lwr,upr with lwr < upr, but found: " + tok1 );
+      if ( lwr < 0 ) Helper::halt( "band frequencies must be positive, but found: " + tok1 );
       frequency_band_t b = globals::band( bstr );
       if ( b == UNKNOWN_BAND ) Helper::halt( "band label not recognized" );
       globals::set_band( b , lwr , upr );
@@ -7664,7 +7668,7 @@ void proc_requires( edf_t & edf , param_t & param )
       if ( v[0] == 'v' || v[0] == 'V' ) v = v.substr(1);
 
       std::vector<std::string> tok = Helper::parse( v, "." );
-      if ( tok.size() < 1 || tok.size() > 3 ) Helper::halt( "invalid version code" );
+      if ( tok.size() < 1 || tok.size() > 3 ) Helper::halt( "invalid version code (expecting e.g. version=v1.2.3): " + param.value( "version" ) );
 
       const bool has2 = tok.size() >= 2;
       const bool has3 = tok.size() >= 3;
@@ -7672,13 +7676,13 @@ void proc_requires( edf_t & edf , param_t & param )
       int n1 = -1 , n2 = -1 , n3 = -1;
       
       if ( ! Helper::str2int( tok[0] , &n1 ) )
-	Helper::halt( "invalid version code" );
+	Helper::halt( "invalid version code (expecting e.g. version=v1.2.3): " + param.value( "version" ) );
 
       if ( has2 && ! Helper::str2int( tok[1] , &n2 ) )
-	Helper::halt( "invalid version code" );
+	Helper::halt( "invalid version code (expecting e.g. version=v1.2.3): " + param.value( "version" ) );
       
       if ( has3 && ! Helper::str2int( tok[2] , &n3 ) )
-	Helper::halt( "invalid version code" );
+	Helper::halt( "invalid version code (expecting e.g. version=v1.2.3): " + param.value( "version" ) );
 
       bool okay = true;
 

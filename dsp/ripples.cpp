@@ -61,7 +61,7 @@ void dsptools::ripple_wrapper( edf_t & edf , param_t & param )
     
   const double th = param.has( "th" ) ? param.requires_dbl( "th" ) : 90 ;
 
-  if ( th <= 0 || th >= 100 ) Helper::halt( "expecting th percentile between 0 - 100% " );
+  if ( th <= 0 || th >= 100 ) Helper::halt( "expecting th percentile between 0 and 100, but found: " + Helper::dbl2str( th ) );
   
   const double req_msec = param.has( "msec" ) ? param.requires_dbl( "msec" ) : 6.0; 
 
@@ -125,10 +125,10 @@ void dsptools::ripple_wrapper( edf_t & edf , param_t & param )
   for (int s=0;s<ns;s++)
     {
       if ( Fs[ s ] < min_nyquist )
-	Helper::halt( "sample rate not sufficient for f-upr" );
+	Helper::halt( "sample rate for " + signals.label(s) + " (" + Helper::dbl2str( Fs[s] ) + " Hz) is not sufficient for f-upr (" + Helper::dbl2str( fupr ) + " Hz)" );
       
       if ( Fs[ s ] != sr )
-	Helper::halt( "all sampling rates must be similar for RIPPLES" );
+	Helper::halt( "all sampling rates must be the same for RIPPLES: " + signals.label(0) + " is " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz" );
     }
 
   std::vector<uint64_t> * tp = NULL ;

@@ -193,7 +193,7 @@ void dpp_specs_t::read(const std::string &f) {
     // CH <label> [prefilter=lo-hi]
     if (Helper::toupper(tok[0]) == "CH") {
       if (tok.size() < 2)
-        Helper::halt("expecting: CH label [prefilter=lo-hi]");
+        Helper::halt("expecting: CH label [prefilter=lo-hi], but found: " + Helper::stringize( tok , " " ));
       dpp_channel_t c;
       c.ch = tok[1];
       for (int i = 2; i < (int)tok.size(); i++) {
@@ -217,7 +217,7 @@ void dpp_specs_t::read(const std::string &f) {
     // FILTER <name> <lwr> <upr> [ripple=][tw=]
     if (Helper::toupper(tok[0]) == "FILTER") {
       if (tok.size() < 4)
-        Helper::halt("expecting: FILTER name lwr upr [ripple=][tw=]");
+        Helper::halt("expecting: FILTER name lwr upr [ripple=][tw=], but found: " + Helper::stringize( tok , " " ));
       dpp_filter_t filt;
       filt.name = tok[1];
       if (!Helper::str2dbl(tok[2], &filt.lwr))
@@ -252,7 +252,7 @@ void dpp_specs_t::read(const std::string &f) {
         Helper::toupper(block1.substr(0, block1.size() - 1));
 
     if (tok.size() < 3)
-      Helper::halt("expecting: block: FEATURE channel(s) [args]");
+      Helper::halt("expecting: block: FEATURE channel(s) [args], but found: " + Helper::stringize( tok , " " ));
 
     const std::string ftr_lab = Helper::toupper(tok[1]);
     if (lab2ftr.find(ftr_lab) == lab2ftr.end())

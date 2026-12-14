@@ -61,7 +61,7 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
 
   for ( int s=1; s< Fs.size(); s++)
     if ( Fs[s] != Fs[0] )
-      Helper::halt( "all sampling rates must be equal across channels: use RESAMPLE" );
+      Helper::halt( "all sampling rates must be equal across channels (use RESAMPLE): " + signals.label(0) + " is " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz" );
 
 
   //
@@ -109,10 +109,10 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
       std::vector<double> lf0 = param.dblvector( "lwr" );
       std::vector<freq_range_t> fb1;
       
-      if ( lf0.size() < 1 || lf0.size() > 3 ) Helper::halt( "expecting lwr to have 1,2 or 3 values: start,end,step" );
+      if ( lf0.size() < 1 || lf0.size() > 3 ) Helper::halt( "expecting lwr to have 1, 2 or 3 values (start,end,step), but found " + Helper::int2str( (int)lf0.size() ) );
       if ( lf0.size() == 1 ) lf0.push_back( lf0[0] );
       if ( lf0.size() == 2 ) lf0.push_back( 1 );
-      if ( lf0[0] - w < 0 ) Helper::halt( "bad format for lwr, lower value too low given w" );
+      if ( lf0[0] - w < 0 ) Helper::halt( "lwr start (" + Helper::dbl2str( lf0[0] ) + ") minus w (" + Helper::dbl2str( w ) + ") must not be negative" );
       for (double v = lf0[0] ; v <= lf0[1] ; v += lf0[2] )
 	fb1.push_back( freq_range_t( v-w , v+w ) );
       
@@ -125,15 +125,15 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
 
 	  if ( uf0.size() == 1 ) uf0.push_back( uf0[0] );
 	  
-	  if ( uf0.size() < 1 || uf0.size() > 3 ) Helper::halt( "expecting upr to have 1,2 or 3 values: start,end,step" );
+	  if ( uf0.size() < 1 || uf0.size() > 3 ) Helper::halt( "expecting upr to have 1, 2 or 3 values (start,end,step), but found " + Helper::int2str( (int)uf0.size() ) );
 
-	  if ( lf0[0] > lf0[1] ) Helper::halt( "bad format for lwr" );
+	  if ( lf0[0] > lf0[1] ) Helper::halt( "bad format for lwr: start (" + Helper::dbl2str( lf0[0] ) + ") is greater than end (" + Helper::dbl2str( lf0[1] ) + ")" );
 	  
 	  if ( uf0.size() == 2 ) uf0.push_back( 1 );
 	  
-	  if ( uf0[0] > uf0[1] ) Helper::halt( "bad format for upr" );
+	  if ( uf0[0] > uf0[1] ) Helper::halt( "bad format for upr: start (" + Helper::dbl2str( uf0[0] ) + ") is greater than end (" + Helper::dbl2str( uf0[1] ) + ")" );
 	  
-	  if ( uf0[0] - w < 0 ) Helper::halt( "bad format for upr, lower value too low given w" );
+	  if ( uf0[0] - w < 0 ) Helper::halt( "upr start (" + Helper::dbl2str( uf0[0] ) + ") minus w (" + Helper::dbl2str( w ) + ") must not be negative" );
 	  
 	  for (double v = uf0[0] ; v <= uf0[1] ; v += uf0[2] )
 	    fb2.push_back( freq_range_t( v-w , v+w ) );
@@ -183,7 +183,7 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
       else if ( param.has( "fc-range" ) )
 	{	  
 	  fc = param.dblvector( "fc-range" );
-	  if ( fc.size() != 2 ) Helper::halt( "expecting fc-range=min/max" );
+	  if ( fc.size() != 2 ) Helper::halt( "expecting fc-range=min,max (2 values), but found " + Helper::int2str( (int)fc.size() ) );
 	  num = param.requires_int( "num" );
 	  fc = param.has( "linear" ) ? MiscMath::linspace( fc[0] , fc[1] , num ) : MiscMath::logspace( fc[0] , fc[1] , num );
 	}
@@ -193,7 +193,7 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
       else if ( param.has( "fwhm-range" ) )
 	{	  
 	  fwhm = param.dblvector( "fwhm-range" );
-	  if ( fwhm.size() != 2 ) Helper::halt( "expecting fwhm-range=min/max" );
+	  if ( fwhm.size() != 2 ) Helper::halt( "expecting fwhm-range=min,max (2 values), but found " + Helper::int2str( (int)fwhm.size() ) );
 	  num = param.requires_int( "num" );
 	  fwhm = param.has( "linear" ) ? MiscMath::linspace( fwhm[0] , fwhm[1] , num ) : MiscMath::logspace( fwhm[0] , fwhm[1] , num );
 	}
@@ -207,7 +207,7 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
       else if ( param.has( "fc-range2" ) )
 	{	  
 	  fc2 = param.dblvector( "fc-range2" );
-	  if ( fc2.size() != 2 ) Helper::halt( "expecting fc-range2=min/max" );
+	  if ( fc2.size() != 2 ) Helper::halt( "expecting fc-range2=min,max (2 values), but found " + Helper::int2str( (int)fc2.size() ) );
 	  num2 = param.requires_int( "num2" );
 	  fc2 = param.has( "linear" ) ? MiscMath::linspace( fc2[0] , fc2[1] , num2 ) : MiscMath::logspace( fc2[0] , fc2[1] , num2 );
 	}
@@ -217,7 +217,7 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
       else if ( param.has( "fwhm-range2" ) )
 	{	  
 	  fwhm2 = param.dblvector( "fwhm-range2" );
-	  if ( fwhm2.size() != 2 ) Helper::halt( "expecting fwhm-range2=min/max" );
+	  if ( fwhm2.size() != 2 ) Helper::halt( "expecting fwhm-range2=min,max (2 values), but found " + Helper::int2str( (int)fwhm2.size() ) );
 	  num2 = param.requires_int( "num2" );
 	  fwhm2 = param.has( "linear" ) ? MiscMath::linspace( fwhm2[0] , fwhm2[1] , num2 ) : MiscMath::logspace( fwhm2[0] , fwhm2[1] , num2 );
 	}
@@ -228,7 +228,7 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
       if ( param.has( "num2" ) && ( param.has( "fc2" ) || param.has( "fwhm2" ) ) )
 	Helper::halt( "cannot use fc2/fwhm2 and num2: use fc-range2/fwhm-range2" ) ;
       
-      if ( fc.size() == 0 ) Helper::halt( "bad specification of fc/fwhm" );
+      if ( fc.size() == 0 ) Helper::halt( "no wavelet frequencies specified: use fc or fc-range (with num)" );
 
       // if FWHM not specified at at, use defaiults
       if ( fwhm.size() == 0 )
@@ -243,8 +243,8 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
           for (int i=0;i<fc2.size();i++) fwhm2[i] = CWT::pick_fwhm( fc2[i] );
         }
             
-      if ( fc.size() != fwhm.size() ) Helper::halt( "bad specification of fc/fwhm" );
-      if ( fc2.size() != fwhm2.size() ) Helper::halt( "bad specification of fc2/fwhm2" );
+      if ( fc.size() != fwhm.size() ) Helper::halt( "fc and fwhm must have the same number of values, but found " + Helper::int2str( (int)fc.size() ) + " and " + Helper::int2str( (int)fwhm.size() ) );
+      if ( fc2.size() != fwhm2.size() ) Helper::halt( "fc2 and fwhm2 must have the same number of values, but found " + Helper::int2str( (int)fc2.size() ) + " and " + Helper::int2str( (int)fwhm2.size() ) );
 
       // wavelet duration (in seconds)
       double tline = param.has( "length" ) ? param.requires_dbl( "length" ) : 20 ; 

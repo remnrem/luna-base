@@ -153,7 +153,7 @@ void dsptools::correlate_channels( edf_t & edf , param_t & param )
       for (int s=0;s<ns;s++)
 	srs.insert( edf.header.sampling_freq( sigs[s] ) );	
       if ( srs.size() > 1 ) 
-	Helper::halt( "all sampling rates must be similar, use 'sr'" );
+	Helper::halt( "all sampling rates must be the same (found " + Helper::stringize( srs ) + " Hz); use 'sr' to resample" );
     }
 
 

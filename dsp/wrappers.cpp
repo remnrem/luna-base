@@ -50,7 +50,7 @@ void dsptools::cwt( edf_t & edf , param_t & param )
   if ( param.has( "fc-inc" ) )
     {
       std::vector<double> f = param.dblvector( "fc-inc" );
-      if ( f.size() != 3 ) Helper::halt( "expecting fc-inc=start,stop,inc" );
+      if ( f.size() != 3 ) Helper::halt( "expecting fc-inc=start,stop,inc (3 values), but found " + Helper::int2str( (int)f.size() ) );
       for (double ff = f[0] ; ff <= f[1] ; ff += f[2] ) fc.push_back(ff);
     }
   else
@@ -559,7 +559,7 @@ std::vector<double> dsptools::readcin()
     {
       double xx;
       std::cin >> xx;
-      if ( std::cin.bad() ) Helper::halt( "bad input" );
+      if ( std::cin.bad() ) Helper::halt( "bad input: expecting numeric values on standard input (problem after " + Helper::int2str( (int)x.size() ) + " values)" );
       if ( std::cin.eof() ) break;	  
       x.push_back( xx );	  
       if ( ++cnt % 100000  == 0 )

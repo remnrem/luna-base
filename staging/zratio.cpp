@@ -78,7 +78,7 @@ void zratio_t::calc( edf_t & edf , const std::string & signal_label )
   double saved_epoch_inc = edf.timeline.epoch_inc(); 
   
   if ( fabs( saved_epoch_length - 30.0 ) > 0.001 ) 
-    Helper::halt( "require 30-second epochs initially" );
+    Helper::halt( "requires 30-second epochs, but epoch length is " + Helper::dbl2str( saved_epoch_length ) + " seconds" );
   
   int ne = edf.timeline.set_epoch( 2 , 2 ); 
   

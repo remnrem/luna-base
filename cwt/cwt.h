@@ -27,6 +27,7 @@
 #include "defs/defs.h"
 
 #include <vector>
+#include <functional>
 #include <cmath>
 #include <iostream>
 
@@ -162,7 +163,7 @@ class CWT {
     // trials / epochs here 
     num_pnts   = p; 
     num_trials = t; // or 'epochs'
-    if ( data->size() != num_pnts * num_trials ) Helper::halt( "bad pnts/trials, does not match data[] in CWT()" );
+    if ( data->size() != num_pnts * num_trials ) Helper::halt( "bad pnts/trials in CWT(): " + Helper::int2str( p ) + " x " + Helper::int2str( t ) + " does not match " + Helper::int2str( (int)data->size() ) + " data points" );
   }
   
   void load( const std::vector<double> * d ) 
@@ -182,6 +183,9 @@ class CWT {
   }
   
   void run();
+
+  // Visit one fast-path power row at a time without retaining the bank.
+  void for_each_power(const std::function<void(int, std::vector<double> &)> & visit);
   
   void run_wrapped();
   
@@ -240,7 +244,7 @@ class CWT {
   // Timeframe and Sampling rate
   //
   
-  int                 srate;
+  double              srate;
   std::vector<double> time;
 
   //
@@ -328,10 +332,11 @@ class CWT {
 
   void run_legacy();
   void run_wrapped_legacy();
-  void run_fast();
+  void run_fast(const std::function<void(int, std::vector<double> &)> & visit = {});
   void run_wrapped_fast();
 
   // power, phase, dB bookkeeping shared by the non-legacy paths
+  void compute_power(const dcomp * conv, std::vector<double> & power) const;
   void store_fast( const int fi , const dcomp * conv , const bool keep_complex );
 
   void init()

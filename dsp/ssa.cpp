@@ -58,9 +58,9 @@ std::vector<int> parse_component_list( const std::string & s , const int d )
     {
       int x = 0;
       if ( ! Helper::str2int( Helper::unquote( tok[i] ) , &x ) )
-        Helper::halt( "SSA component lists require integer values" );
+        Helper::halt( "SSA component lists require integer values, but found: " + tok[i] );
       if ( x < 1 || x > d )
-        Helper::halt( "SSA component index out of range" );
+        Helper::halt( "SSA component index out of range (expecting 1 to " + Helper::int2str( (int)d ) + "): " + Helper::int2str( (int)x ) );
       if ( seen.insert( x - 1 ).second )
         idx.push_back( x - 1 );
     }
@@ -152,7 +152,7 @@ void ssa_t::fit( const Eigen::VectorXd & t , const int l1 )
 
   if ( n < 4 ) Helper::halt( "SSA requires at least 4 samples" );
   if ( l1 < 2 || l1 > n / 2 )
-    Helper::halt( "SSA window length L must be between 2 and n/2" );
+    Helper::halt( "SSA window length L must be between 2 and n/2 (" + Helper::int2str( (int)n / 2 ) + "), but found: " + Helper::int2str( (int)l1 ) );
 
   if ( ! finite_vector( t ) )
     Helper::halt( "SSA input contains non-finite values" );
@@ -261,9 +261,9 @@ void dsptools::ssa_wrapper( edf_t & edf , param_t & param )
   const std::string tag = param.has( "tag" ) ? param.value( "tag" ) : "SSA_";
 
   if ( do_winsor && ( winsor_q < 0 || winsor_q > 0.5 ) )
-    Helper::halt( "SSA winsor must be between 0 and 0.5" );
+    Helper::halt( "SSA winsor must be between 0 and 0.5, but found: " + Helper::dbl2str( winsor_q ) );
   if ( wcorr_n < 1 )
-    Helper::halt( "SSA wcorr-n must be at least 1" );
+    Helper::halt( "SSA wcorr-n must be at least 1, but found: " + Helper::int2str( (int)wcorr_n ) );
 
   logger << "  SSA";
   if ( center ) logger << " center";
@@ -301,7 +301,7 @@ void dsptools::ssa_wrapper( edf_t & edf , param_t & param )
       writer.value( "D" , ssa.d );
 
       const int nc = param.has( "nc" ) ? param.requires_int( "nc" ) : std::min( 10 , ssa.d );
-      if ( nc < 1 ) Helper::halt( "SSA nc must be at least 1" );
+      if ( nc < 1 ) Helper::halt( "SSA nc must be at least 1, but found: " + Helper::int2str( (int)nc ) );
       const int keep = std::min( nc , ssa.d );
 
       const double lambda_sum = ssa.lambda.sum();

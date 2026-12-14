@@ -424,10 +424,10 @@ void suds_indiv_t::summarize_transitions( const Eigen::MatrixXd & pp , // poster
   int rr = ratio;
 
   if ( req_left < 1 || req_right < 1 )
-    Helper::halt( "invalid req-left, req-right" );
+    Helper::halt( "invalid req-left, req-right (must be >= 1): " + Helper::int2str( (int)req_left ) + ", " + Helper::int2str( (int)req_right ) );
 
   if ( show_left < 1 || show_right < 1 )
-    Helper::halt( "invalid left, right" );
+    Helper::halt( "invalid left, right (must be >= 1): " + Helper::int2str( (int)show_left ) + ", " + Helper::int2str( (int)show_right ) );
 
   // in original, flag points of transition  
   std::vector<bool> transitions( ne1 , false );

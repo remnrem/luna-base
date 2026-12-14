@@ -68,7 +68,7 @@ arousals_t::arousals_t( edf_t & edf , param_t & param )
   const double epoch_win = param.has( "win" ) ? param.requires_dbl( "win" ) : 4.0 ;
   const double epoch_inc = param.has( "inc" ) ? param.requires_dbl( "inc" ) : 0.5 ;
   if ( epoch_win < 1 || epoch_inc <= 0 || epoch_win < epoch_inc )
-    Helper::halt( "invalid epoch win/inc values" );
+    Helper::halt( "invalid epoch win/inc values (need win >= 1, inc > 0 and win >= inc): win=" + Helper::dbl2str( epoch_win ) + " inc=" + Helper::dbl2str( epoch_inc ) );
   
   int ne = edf.timeline.set_epoch( epoch_win, epoch_inc ) ;
   
@@ -134,7 +134,7 @@ arousals_t::arousals_t( edf_t & edf , param_t & param )
       if ( mode == "emg" || mode == "EMG" )
 	hp.emg_mode = true;
       else if ( mode != "shift" && mode != "SHIFT" )
-	Helper::halt( "mode must be shift or emg" );
+	Helper::halt( "mode must be shift or emg, but found: " + mode );
     }
   if ( param.has( "shift-peak" )       ) hp.shift_peak       = param.requires_dbl( "shift-peak" );
   if ( param.has( "shift-hysteresis" ) ) hp.shift_hysteresis = param.requires_dbl( "shift-hysteresis" );
@@ -147,7 +147,7 @@ arousals_t::arousals_t( edf_t & edf , param_t & param )
   if ( param.has( "th-pwr-artifact" ) ) hp.th_pwr_artifact = param.requires_dbl( "th-pwr-artifact" );
   if ( param.has( "emg-median" )      ) hp.emg_median_sec  = param.requires_dbl( "emg-median" );
   if ( hp.emg_median_sec < 0 )
-    Helper::halt( "emg-median must be 0 or greater" );
+    Helper::halt( "emg-median must be 0 or greater, but found: " + Helper::dbl2str( hp.emg_median_sec ) );
   if ( param.has( "min-dur" )     ) hp.min_dur       = param.requires_dbl( "min-dur" );
   if ( param.has( "max-dur" )     ) hp.max_dur       = param.requires_dbl( "max-dur" );
   if ( param.has( "long-dur" )    ) hp.long_dur      = param.requires_dbl( "long-dur" );
@@ -160,7 +160,7 @@ arousals_t::arousals_t( edf_t & edf , param_t & param )
 
   const int wake_bridge = param.has( "wake-bridge" ) ? param.requires_int( "wake-bridge" ) : 1;
   if ( wake_bridge < 0 )
-    Helper::halt( "wake-bridge must be 0 or greater" );
+    Helper::halt( "wake-bridge must be 0 or greater, but found: " + Helper::int2str( wake_bridge ) );
 
   //
   // Get signals

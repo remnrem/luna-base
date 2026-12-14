@@ -86,7 +86,7 @@ int clocs_t::load_cart( const std::string & f0 , bool verbose )
       
       // expecting 4 columnds
       std::vector<std::string> tok = Helper::parse( s , "\t ," );
-      if ( tok.size() != 4 ) Helper::halt( "bad format: expecting CH X Y Z" );
+      if ( tok.size() != 4 ) Helper::halt( "bad format in channel locations file: expecting 4 columns, CH X Y Z, but found:\n" + s );
       
       // store all channel names as upper case
       std::string lab = Helper::toupper( tok[0] );
@@ -96,7 +96,7 @@ int clocs_t::load_cart( const std::string & f0 , bool verbose )
       if ( ! ( Helper::str2dbl( tok[1] , &x ) 
 	       && Helper::str2dbl( tok[2] , &y ) 
 	       && Helper::str2dbl( tok[3] , &z ) ) )
-	Helper::halt( "bad format:  expecting CH X Y Z" );
+	Helper::halt( "bad format in channel locations file: expecting numeric X Y Z values in CH X Y Z, but found:\n" + s );
 
       // add
       add_cart( lab , x , y , z );

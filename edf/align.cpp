@@ -177,7 +177,7 @@ bool edf_t::align( const std::vector<std::string> & annots )
 		 << last << "\n"
 		 << *ii << "\n";
 
-	  Helper::halt( "cannot specify overlapping annotations to EDF re-ALIGN-ment" );
+	  Helper::halt( "cannot specify overlapping annotations to EDF re-ALIGN-ment (see the overlapping pair listed above)" );
 	}
       last = *ii;
       ++ii;

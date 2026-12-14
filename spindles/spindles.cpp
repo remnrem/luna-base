@@ -344,7 +344,7 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
       sw_coupling_anchor[i] = ( 1.0 + sw_coupling_anchor[i] ) / 2.0 ;
       
       if ( sw_coupling_anchor[i] < 0 || sw_coupling_anchor[i] > 1 ) 
-	Helper::halt( "expecting anchor values between -1 and 1" );
+	Helper::halt( "expecting anchor values between -1 and 1, but found: " + param.value( "anchor" ) );
     }
   
   // optional offset - if specified, must must 'anchor' length
@@ -355,7 +355,7 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
   if ( sw_coupling_has_anchors && sw_coupling_has_offsets ) 
     {
       if ( sw_coupling_anchor.size() != sw_coupling_offset.size() )
-	Helper::halt( "anchor and offset must be of similar length, if both specified" ); 
+	Helper::halt( "anchor and offset must be of the same length, if both specified, but found " + Helper::int2str( (int)sw_coupling_anchor.size() ) + " and " + Helper::int2str( (int)sw_coupling_offset.size() ) ); 
     }
   
   // if not specified, set to zero to match anchor length
@@ -383,10 +383,10 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
   if ( phase_coupling ) 
     {
       std::vector<double> pp = param.dblvector( "phase-band" );
-      if ( pp.size() != 2 ) Helper::halt( "expecting phase-band=lwr,upr" );
+      if ( pp.size() != 2 ) Helper::halt( "expecting phase-band=lwr,upr with lwr < upr, but found: " + param.value( "phase-band" ) );
       phase_lwr = pp[0];
       phase_upr = pp[1];
-      if ( phase_lwr >= phase_upr ) Helper::halt( "expecting phase-band=lwr,upr" );      
+      if ( phase_lwr >= phase_upr ) Helper::halt( "expecting phase-band=lwr,upr with lwr < upr, but found: " + param.value( "phase-band" ) );      
     }
   const double fir_tw = param.has( "tw" ) ? param.requires_dbl( "tw" ) : 1 ; 
   const double fir_ripple = param.has( "ripple" ) ? param.requires_dbl( "ripple" ) : 0.02 ; 
@@ -650,7 +650,7 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 
       if ( srslow != 0 && srslow != Fs[s] )
 	{
-	  Helper::halt( "sample rate for sig and so/phase channels must be the same; use RESAMPLE" );
+	  Helper::halt( "sample rate for sig and so/phase channels must be the same; use RESAMPLE (" + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz, but so/phase channel is " + Helper::dbl2str( srslow ) + " Hz)" );
 	}
 
       logger << "\n  SPINDLES " << signals.label(s) << " (" << Fs[s] << " Hz)\n";
@@ -1991,7 +1991,7 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 		      
 		      if ( param.has( "nreps" ) ) nreps = param.requires_int( "nreps" );
 		      
-		      if ( nreps != 0 && nreps < 10 ) Helper::halt( "nreps must be 10+" );
+		      if ( nreps != 0 && nreps < 10 ) Helper::halt( "nreps must be 10+, but found: " + Helper::int2str( (int)nreps ) );
 		      
 		      
 		      //
@@ -4662,11 +4662,11 @@ void spindle_qc_t::proc( param_t & param )
       ocycles.clear();
       std::vector<double> pp = param.dblvector( "q-frq" );
       if ( pp.size() % 2 != 0 )
-	Helper::halt( "expecting q-frq=fc,cycles(,fc,cycles,...}" );
+	Helper::halt( "expecting q-frq=fc,cycles(,fc,cycles,...}, but found: " + Helper::int2str( (int)pp.size() ) + " values" );
       for (int i=0; i<pp.size(); i += 2)
 	{
-	  if ( pp[i] < 0 ) Helper::halt( "expecting q-frq F_cvalues above 0 Hz" );
-	  if ( pp[i+1] < 3 ) Helper::halt( "expecting q-frq cycles values 3+ " );
+	  if ( pp[i] < 0 ) Helper::halt( "expecting q-frq Fc values above 0 Hz, but found: " + Helper::dbl2str( pp[i] ) );
+	  if ( pp[i+1] < 3 ) Helper::halt( "expecting q-frq cycles values of 3+, but found: " + Helper::dbl2str( pp[i+1] ) );
 	  ofc.push_back( pp[i] );
 	  ocycles.push_back( pp[i+1] );
 	}

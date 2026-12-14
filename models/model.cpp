@@ -148,7 +148,7 @@ void prediction_model_t::read( const std::string & f , const std::string & id , 
       if ( ! in_term )
 	{
 	  std::vector<std::string> tok2 = Helper::parse( tok[0] , '=' );
-	  if ( tok2.size() != 1 ) Helper::halt( "expecting new label, no = assignments" );
+	  if ( tok2.size() != 1 ) Helper::halt( "expecting a new term label without = assignments, but found: " + tok[0] );
 	  term.label = tok[0];
 	  in_term = true;
 	  start = 1;

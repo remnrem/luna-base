@@ -78,22 +78,22 @@ void Helper::validate_slist( param_t & param )
       // an n/m 'slice' of the sample list? 
       const bool nm_slice = term.find( "/" ) != std::string::npos; 
 
-      if ( ! nm_slice ) Helper::halt( "expecting slice=n/m format" );
+      if ( ! nm_slice ) Helper::halt( "expecting slice=n/m format, but found: " + term );
       
       // set slice mode to fix globals::sample_list_min
       // and globals::sample_list_max		  
       
       std::vector<std::string> tok = Helper::parse( term , "/" );
       if ( tok.size() != 2 )
-	Helper::halt( "expecting n/m format ID specification: use id= if the ID contains '/'" );
+	Helper::halt( "expecting n/m format ID specification (found: " + term + "): use id= if the ID contains '/'" );
       
       int n = 0 , m = 0;
       if ( ! Helper::str2int( tok[0] , &n ) )
-	Helper::halt( "expecting integer n/m format for sample specification" );
+	Helper::halt( "expecting integer n/m format for sample specification, but found: " + term );
       if ( ! Helper::str2int( tok[1] , &m ) )
-	Helper::halt( "expecting integer n/m format for sample specification" );
+	Helper::halt( "expecting integer n/m format for sample specification, but found: " + term );
       if ( n < 1 || m < 1 || n > m )
-	Helper::halt( "expecting integer n/m format for sample specification, n & m >= 1 and n <= m" );
+	Helper::halt( "expecting integer n/m format for sample specification, n & m >= 1 and n <= m, but found: " + term );
       
       int s1 = 0, s2 = 0;
       bool okay = Helper::sl_slicer( slist , n , m , &s1, &s2 );

@@ -51,7 +51,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
   if ( param.has( "cache" ) )
     {
       if ( siglabs.size() != 1 )
-	Helper::halt( "cache mode requires a single channel" );
+	Helper::halt( "cache mode requires a single channel, but sig matched " + Helper::int2str( (int)siglabs.size() ) );
       simul_cached( edf , param );
       return;
     }
@@ -63,7 +63,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
   if ( param.has( "fft" ) )
     {
       if ( siglabs.size() != 1 )
-	Helper::halt( "fft mode requires a single channel" );
+	Helper::halt( "fft mode requires a single channel, but sig matched " + Helper::int2str( (int)siglabs.size() ) );
       simul_fft( edf , param );
       return;
     }
@@ -86,7 +86,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
       const bool add_to_existing = param.has( "add" ) ;
 
       if ( add_to_existing && ! update_existing_channel )
-	Helper::halt( "specified 'add' to modify an existing signal, but it does not exist" );
+	Helper::halt( "specified 'add' to modify an existing signal, but " + siglab + " does not exist" );
 
   //
   // special case: white noise
@@ -158,7 +158,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
       const int slot = edf.header.signal( siglab );
       
       if ( edf.header.is_annotation_channel( slot ) )
-	Helper::halt( "cannot modify an EDF Annotation channel" );
+	Helper::halt( "cannot modify an EDF Annotation channel: " + siglab );
       
       fs = edf.header.sampling_freq( slot );
       
@@ -181,7 +181,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
   std::vector<double> zf = { -99999 , 99999 };
   if ( zero ) zf = param.dblvector( "zero" );
   if ( zf.size() == 1 ) { zf.resize(2); zf[1] = 99999; } 
-  if ( zf.size() != 2 || zf[0] >= zf[1] ) Helper::halt( "expecting zero=lwr,{upr}" );
+  if ( zf.size() != 2 || zf[0] >= zf[1] ) Helper::halt( "expecting zero=lwr{,upr} with lwr < upr, but found " + Helper::stringize( zf ) );
   
   const double fmax = fs / 2.0;      
   
@@ -242,7 +242,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
 		  else if ( tok[i] == "PSD" ) psd_slot = i;
 		}
 	      if ( f_slot == -1 || psd_slot == -1 )
-		Helper::halt( "did not find F and PSD in the header" );
+		Helper::halt( "did not find F and PSD columns in the header of " + psd_file );
 	      header_size = tok.size();
 	    }
 	  else
@@ -339,7 +339,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
       const double pwidth = param.has( "w" ) ? param.requires_dbl( "w" ) : 0 ;
       if ( pwidth < 0 ) Helper::halt( "cannot have negative w");
       
-      if ( f.size() != a.size() || f.size() == 0 ) Helper::halt( "bad frq=X,Y,Z psd=X,Y,Z specification" );
+      if ( f.size() != a.size() || f.size() == 0 ) Helper::halt( "frq and psd must be non-empty lists of the same length, but found " + Helper::int2str( (int)f.size() ) + " and " + Helper::int2str( (int)a.size() ) + " values" );
             
       // fixed points (no variance)
       
@@ -475,7 +475,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
 
       std::vector<double> popt = param.dblvector( "pulses" );
       if ( popt.size() != 2 )
-	Helper::halt( "expecting pulses=N,T" );
+	Helper::halt( "expecting pulses=N,T (2 values), but found " + Helper::int2str( (int)popt.size() ) );
 
       const int pn = popt[0];
       const double pt = popt[1];
@@ -551,7 +551,7 @@ void dsptools::simul( edf_t & edf , param_t & param )
       const int slot = edf.header.signal( siglab );
       
       if ( edf.header.is_annotation_channel( slot ) )
-	Helper::halt( "cannot modify an EDF Annotation channel" );
+	Helper::halt( "cannot modify an EDF Annotation channel: " + siglab );
 
       // whether adding, or completely changing, we need to make sure we have 'read'
       // this channel (i.e. to appropriately populate the edf_record_t stores.  otherwise,
@@ -606,12 +606,12 @@ void dsptools::simul_cached( edf_t & edf , param_t & param )
   
   signal_list_t signals = edf.header.signal_list( siglab );
   if ( signals.size() != 1 )
-    Helper::halt( "problem finding exactly one original signal with sig" );
+    Helper::halt( "expecting sig to match exactly one channel, but " + siglab + " matched " + Helper::int2str( (int)signals.size() ) );
   
   const int slot = signals(0);
   
   if ( edf.header.is_annotation_channel( slot ) )
-    Helper::halt( "cannot modify an EDF Annotation channel" );
+    Helper::halt( "cannot modify an EDF Annotation channel: " + siglab );
 
   // will use Fs of original signal to make new data
   const int fs = edf.header.sampling_freq( slot );
@@ -623,7 +623,7 @@ void dsptools::simul_cached( edf_t & edf , param_t & param )
   std::vector<double> zf = { -99999 , 99999 };
   if ( zero ) zf = param.dblvector( "zero" );
   if ( zf.size() == 1 ) { zf.resize(2); zf[1] = 99999; }
-  if ( zf.size() != 2 || zf[0] >= zf[1] ) Helper::halt( "expecting zero=lwr,{upr}" );
+  if ( zf.size() != 2 || zf[0] >= zf[1] ) Helper::halt( "expecting zero=lwr{,upr} with lwr < upr, but found " + Helper::stringize( zf ) );
 
   
   //
@@ -656,7 +656,7 @@ void dsptools::simul_cached( edf_t & edf , param_t & param )
   std::set<ckey_t> keys = cache->keys( "PSD:PSD" );
 
   if ( keys.size() == 0 )
-    Helper::halt( "could not find any cached PSD:PSD values for this channel" );
+    Helper::halt( "could not find any cached PSD:PSD values in cache " + cname + " (run PSD with cache first)" );
 
   // E-F = POW
   std::map<std::string,std::map<std::string,double> > pow;
@@ -681,7 +681,7 @@ void dsptools::simul_cached( edf_t & edf , param_t & param )
 
 	  double f;
 	  if ( ! Helper::str2dbl(  strata["F"]  , &f ) )
-	    Helper::halt( "problem converting string F's" );	  
+	    Helper::halt( "expecting a numeric F value in the cache, but found: " + strata["F"] );	  
 	       
 	  frqs[ f ] = strata["F"];
 	  
@@ -911,12 +911,12 @@ void dsptools::simul_fft( edf_t & edf , param_t & param )
 
   signal_list_t signals = edf.header.signal_list( siglab );
   if ( signals.size() != 1 )
-    Helper::halt( "problem finding exactly one original signal with sig" );
+    Helper::halt( "expecting sig to match exactly one channel, but " + siglab + " matched " + Helper::int2str( (int)signals.size() ) );
   
   const int slot = signals(0);
   
   if ( edf.header.is_annotation_channel( slot ) )
-    Helper::halt( "cannot modify an EDF Annotation channel" );
+    Helper::halt( "cannot modify an EDF Annotation channel: " + siglab );
 
   // will use Fs of original signal to make new data
   const int fs = edf.header.sampling_freq( slot );
@@ -926,7 +926,7 @@ void dsptools::simul_fft( edf_t & edf , param_t & param )
   std::vector<double> zf = { -9 , -8 };
   if ( zero ) zf = param.dblvector( "zero" );
   if ( zf.size() == 1 ) { zf.resize(2); zf[1] = -8; }
-  if ( zf.size() != 2 || zf[0] >= zf[1] ) Helper::halt( "expecting zero=lwr,{upr}" );
+  if ( zf.size() != 2 || zf[0] >= zf[1] ) Helper::halt( "expecting zero=lwr{,upr} with lwr < upr, but found " + Helper::stringize( zf ) );
 
   
   //

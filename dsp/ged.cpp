@@ -1327,14 +1327,14 @@ void ged_group_t::save_covar( const std::string & fname ,
         {
           auto kv = ged_parse_kv( line );
           if ( std::stoi( kv["nc"] ) != nc )
-            Helper::halt( "GED save-cov: channel count mismatch in existing file" );
+            Helper::halt( "GED save-cov: channel count mismatch in existing file (" + kv["nc"] + " channels in file, " + Helper::int2str( (int)nc ) + " here)" );
           if ( kv["mode"] != ged_input_mode_str(mode) )
-            Helper::halt( "GED save-cov: input mode mismatch in existing file" );
+            Helper::halt( "GED save-cov: input mode mismatch in existing file (" + kv["mode"] + " in file, " + ged_input_mode_str(mode) + " here)" );
           // check channel names
           std::string ch_str;
           for ( int s=0; s<nc; s++ ) ch_str += (s?",":"") + ch_names[s];
           if ( kv["ch"] != ch_str )
-            Helper::halt( "GED save-cov: channel names mismatch in existing file" );
+            Helper::halt( "GED save-cov: channel names mismatch in existing file (" + kv["ch"] + " in file, " + ch_str + " here)" );
         }
     }
 

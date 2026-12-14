@@ -71,7 +71,7 @@ std::string normalize_align(const std::string & align)
 {
   if ( align == "midpoint" ) return "mid";
   if ( align == "start" || align == "mid" || align == "stop" ) return align;
-  Helper::halt( "align must be start, mid or stop" );
+  Helper::halt( "align must be start, mid or stop, but found: " + align );
   return "mid";
 }
 
@@ -272,7 +272,7 @@ waveform_extract_result_t extract_fixed_window_waveforms(
 {
   const std::string align = normalize_align( align0 );
   if ( require != "full" )
-    Helper::halt( "fixed-window waveform extraction currently requires require=full" );
+    Helper::halt( "fixed-window waveform extraction currently requires require=full, but found: " + require );
   waveform_extract_result_t out;
   out.requested_annots = annots;
   out.requested_channels = channels;
@@ -377,7 +377,7 @@ waveform_extract_result_t extract_annotation_window_waveforms(
 {
   const std::string align = normalize_align( align0 );
   if ( require != "full" && require != "any" )
-    Helper::halt( "require must be full or any" );
+    Helper::halt( "require must be full or any, but found: " + require );
 
   waveform_extract_result_t out;
   out.requested_annots = annots;
@@ -520,7 +520,7 @@ waveform_extract_result_t lunapi_inst_t::extract_event_waveforms(
   const std::string & require ) const
 {
   if ( require != "full" && require != "any" )
-    Helper::halt( "require must be full or any" );
+    Helper::halt( "require must be full or any, but found: " + require );
   lunapi_inst_t * self = const_cast<lunapi_inst_t*>( this );
   return waveform_core::extract_fixed_window_waveforms( self->edf , annots , chs , pre_secs , post_secs , align , require );
 }

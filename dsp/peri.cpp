@@ -60,7 +60,7 @@ peri_param_t::peri_param_t( param_t & param )
     {
       // F
       std::vector<double> f = param.dblvector( "cwt" );
-      if ( f.size() != 3 ) Helper::halt( "expecting cwt=start,stop,inc" );
+      if ( f.size() != 3 ) Helper::halt( "expecting cwt=start,stop,inc (3 values), but found " + Helper::int2str( (int)f.size() ) );
       for (double ff = f[0] ; ff <= f[1] ; ff += f[2] ) cwt_f.push_back(ff);
 
       // FWHM - pick default for now
@@ -145,7 +145,7 @@ void dsptools::peri( edf_t & edf , param_t & param )
       if ( epoch_size == -1 )
 	epoch_size = S.rows();
       else if ( epoch_size != S.rows() )
-	Helper::halt( "all epochs must be a similar duration" );
+	Helper::halt( "all epochs must have the same duration: expecting " + Helper::int2str( (int)epoch_size ) + " samples but found " + Helper::int2str( (int)S.rows() ) );
       
       X[ cnt_epoch ] = S;
       

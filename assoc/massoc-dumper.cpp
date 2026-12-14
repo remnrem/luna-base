@@ -116,7 +116,7 @@ void massoc_t::massoc_dumper( edf_t & edf , param_t & param )
       else
 	{
 	  if ( es != ex.size() )
-	    Helper::halt( "epochs must be of similar size" );
+	    Helper::halt( "epochs must all be the same size: expecting " + Helper::int2str( (int)es ) + " values but found " + Helper::int2str( (int)ex.size() ) );
 	}
       
 

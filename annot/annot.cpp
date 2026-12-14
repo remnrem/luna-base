@@ -2569,7 +2569,7 @@ void annot_t::dumpxml( const std::string & filename , bool basic_dumper )
       if ( elements[e]->name == "EpochLength" ) 
 	{
 	  if ( ! Helper::str2int(  elements[e]->value , &epoch_sec ) ) 
-	    Helper::halt( "bad EpochLength" ) ;
+	    Helper::halt( "invalid EpochLength in XML annotation file: '" + elements[e]->value + "' (expecting an integer number of seconds)" ) ;
 	  std::stringstream ss ;
 	  ss << ".\t.\tEpochLength\t" << epoch_sec << "\n";
 	  res[ interval_t(0,0) ].push_back( ss.str() );
@@ -2624,13 +2624,13 @@ void annot_t::dumpxml( const std::string & filename , bool basic_dumper )
       if ( duration != NULL )
 	{
 	  if ( ! Helper::str2dbl( duration->value , &duration_sec ) ) 
-	    Helper::halt( "bad value in annotation" );	  		  
+	    Helper::halt( "invalid Duration in XML annotation for event '" + concept->value + "': '" + duration->value + "' (expecting seconds)" );	  		  
 	}
       
       if ( start != NULL ) 
 	{
 	  if ( ! Helper::str2dbl( start->value , &start_sec ) ) 
-	    Helper::halt( "bad value in annotation" );
+	    Helper::halt( "invalid Start in XML annotation for event '" + concept->value + "': '" + start->value + "' (expecting seconds)" );
 	  stop_sec = start_sec + duration_sec;
 	  start_tp = Helper::sec2tp( start_sec );
 	  stop_tp = start_tp + Helper::sec2tp( duration_sec ) ; 
@@ -3839,10 +3839,10 @@ void annotation_set_t::make( param_t & param , edf_t & edf )
 	Helper::halt( "grouped MAKE-ANNOTS requires non-empty left and right lists" );
 
       if ( op != "UNION" && op != "INTERSECTION" && op != "KEEP" && op != "DROP" )
-	Helper::halt( "grouped MAKE-ANNOTS op must be union, intersection, keep or drop" );
+	Helper::halt( "grouped MAKE-ANNOTS op must be union, intersection, keep or drop, but found: " + op );
 
       if ( match != "ANY" && match != "START" && match != "END" )
-	Helper::halt( "grouped MAKE-ANNOTS match must be any, start or end" );
+	Helper::halt( "grouped MAKE-ANNOTS match must be any, start or end, but found: " + match );
 
       if ( match != "ANY" && op != "KEEP" && op != "DROP" )
 	Helper::halt( "grouped MAKE-ANNOTS match applies only to keep and drop" );
@@ -3972,7 +3972,7 @@ void annotation_set_t::make( param_t & param , edf_t & edf )
   const bool do_dropif = expr.find( "-" ) != std::string::npos ;
 
   if ( ! ( do_union || do_intersection || do_keepif || do_dropif ) )
-    Helper::halt( "expr requires A|B, A*B, A+B or A-B form" );
+    Helper::halt( "expr requires A|B, A*B, A+B or A-B form, but found: " + expr );
   
   char delim = '|';
   if ( do_intersection ) delim = '*';
@@ -3981,7 +3981,7 @@ void annotation_set_t::make( param_t & param , edf_t & edf )
 
   std::vector<std::string> tok = Helper::parse( expr , delim );
   if ( tok.size() != 2 ) 
-    Helper::halt( "expr requires A|B, A*B, A+B or A-B form" );
+    Helper::halt( "expr requires exactly two terms (A|B, A*B, A+B or A-B), but found: " + expr );
 
   annot_t * a1 = find( tok[0] );
   annot_t * a2 = find( tok[1] );
@@ -6587,19 +6587,19 @@ int annotation_set_t::remap( const std::vector<std::string> & files , int remap_
   while ( aa != old2new.end() )
     {
       if ( aa->first == "start_hms" || aa->second == "start_hms" )
-	Helper::halt( "cannot remap to a special annotation term: start_hms" );
+	Helper::halt( "cannot remap to or from a special annotation term (start_hms): " + aa->first + " -> " + aa->second );
 
       if ( aa->first == "duration_hms" || aa->second == "duration_hms" )
-	Helper::halt( "cannot remap to a special annotation term: duration_hms" );
+	Helper::halt( "cannot remap to or from a special annotation term (duration_hms): " + aa->first + " -> " + aa->second );
 
       if ( aa->first == "duration_sec" || aa->second == "duration_sec" )
-	Helper::halt( "cannot remap to a special annotation term: duration_sec" );
+	Helper::halt( "cannot remap to or from a special annotation term (duration_sec): " + aa->first + " -> " + aa->second );
       
       if ( aa->first == "epoch_sec" || aa->second == "epoch_sec" )
-	Helper::halt( "cannot remap to a special annotation term: epoch_sec" );
+	Helper::halt( "cannot remap to or from a special annotation term (epoch_sec): " + aa->first + " -> " + aa->second );
 
       if ( aa->first == "annot_offset" || aa->second == "annot_offset" )
-	Helper::halt( "cannot remap to a special annotation term: annot_offset" );
+	Helper::halt( "cannot remap to or from a special annotation term (annot_offset): " + aa->first + " -> " + aa->second );
 
       // does the original term actually exist?
       if ( annots.find( aa->first ) != annots.end() )
@@ -6677,7 +6677,7 @@ std::set<interval_t> annotate_t::apairs( const std::set<interval_t> & a0 ,
   const bool do_dropif       = mode == "-" || mode == "drop-if";
 
   if ( ! ( do_union || do_intersection || do_keepif || do_dropif ) )
-    Helper::halt( "expr requires A|B, A*B, A+B or A-B form" );
+    Helper::halt( "annotation operation must be |, *, +, - (or union, intersection, keep-if, drop-if), but found: " + mode );
   
   // handle null cases
   if ( a0.size() == 0 || b0.size() == 0 )

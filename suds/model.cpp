@@ -193,7 +193,7 @@ bool suds_model_t::read( const std::string & modelfile ,
       if ( Helper::toupper( tok[0] ) == "NC" )
 	{
 	  if ( tok.size() != 2 )
-            Helper::halt( "expecing: NC value" );
+            Helper::halt( "expecing: NC value, but found: " + Helper::stringize( tok , " " ) );
 
 	  int nc ;
 	  if ( ! Helper::str2int( tok[1] , &nc ) )
@@ -806,9 +806,9 @@ int suds_spec_t::cols( int * t ) const
     {
       int n = arg.find( "order" )->second;
       if ( n < 0 )
-	Helper::halt( "invalid value for TIME order (0-10)" );
+	Helper::halt( "invalid value for TIME order (expecting 0-10), but found: " + Helper::int2str( (int)n ) );
       if ( n > 10 )
-	Helper::halt( "invalid value for TIME order (0-10)" );
+	Helper::halt( "invalid value for TIME order (expecting 0-10), but found: " + Helper::int2str( (int)n ) );
       *t += n;
       return n;
     }

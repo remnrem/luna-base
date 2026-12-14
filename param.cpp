@@ -178,7 +178,7 @@ bool param_t::single() const
 
 std::string param_t::single_value() const 
 { 
-  if ( ! single() ) Helper::halt( "no single value" ); 
+  if ( ! single() ) Helper::halt( "expecting a single argument, but found " + Helper::int2str( (int)size() ) + ": " + dump( "" , " " ) ); 
   
   std::map<std::string,std::string>::const_iterator ii = opt.begin();
       
@@ -193,7 +193,7 @@ std::string param_t::single_value() const
 
 std::string param_t::single_pair( std::string * value ) const 
 { 
-  if ( ! single() ) Helper::halt( "no single value/pair" ); 
+  if ( ! single() ) Helper::halt( "expecting a single argument/pair, but found " + Helper::int2str( (int)size() ) + ": " + dump( "" , " " ) ); 
   
   std::map<std::string,std::string>::const_iterator ii = opt.begin();
   

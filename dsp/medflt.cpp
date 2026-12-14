@@ -183,7 +183,7 @@ inline std::vector<double> median_filter_fast(
   std::vector<double> y((std::size_t)N);
   if (N == 0) return y;
 
-  if (window <= 0) Helper::halt( "median_filter_fast: window must be >= 1");
+  if (window <= 0) Helper::halt( "median_filter_fast: window must be >= 1, but found: " + Helper::int2str( (int)window ) );
 
   if (window > N) {
     if (too_large == WindowTooLarge::Strict) {
@@ -196,7 +196,7 @@ inline std::vector<double> median_filter_fast(
   // allow dropping top X% of values, i.e. for baseline not impacted by extremes
   // if "extremes"/events are actually somewhat common - i.e. a trimmed median
   if (drop_top_frac < 0.0 || drop_top_frac >= 1.0)
-    Helper::halt( "median_filter_fast: drop_top_frac must be in [0,1)" );
+    Helper::halt( "median_filter_fast: drop_top_frac must be in [0,1), but found: " + Helper::dbl2str( drop_top_frac ) );
   
   const int r = (int)(drop_top_frac * window); // drop top r values (floor)
   const int M = window - r;                    // effective sample count used for median

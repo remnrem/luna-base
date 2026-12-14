@@ -67,7 +67,7 @@ coarse_t::coarse_t( const std::vector< std::vector<double> > & d , const int nbi
     c1[e] = MiscMath::Z( c1[e] );
 
   // get bins based on standard normal
-  if ( nbins < 2 || nbins > 100 ) Helper::halt( "bad nbins" );
+  if ( nbins < 2 || nbins > 100 ) Helper::halt( "nbins must be between 2 and 100, but found: " + Helper::int2str( (int)nbins ) );
   
   double inc = 1.0 / (double) nbins; 
   std::vector<double> t; // size = nbins + 1;
@@ -231,7 +231,7 @@ lzw_t::lzw_t( const std::vector<int> & x , double * ratio )
   for (int i=0; i<x.size(); i++)
     {
       if ( x[i] > 25 )
-	Helper::halt( "bad state sequence in lzw_t() - cannot have more than 26 states" );
+	Helper::halt( "bad state sequence in lzw_t() - cannot have more than 26 states, but found state " + Helper::int2str( (int)x[i] ) );
 
       if ( x[i] > 0 )  // i.e. retain '?' for ambiguous states
 	s[i] = (char)(65+x[i]);

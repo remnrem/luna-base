@@ -231,7 +231,7 @@ int main( int argc , char ** argv )
 	  
 	  int lsplit = lvl.find( "=" );
 	  if ( lsplit == std::string::npos ) 
-	    Helper::halt( "bad level format, expecting level=value" );
+	    Helper::halt( "bad level format, expecting level=value, but found: " + lvl );
 	  
 	  std::string level_name = lvl.substr( 0 , lsplit );
 	  std::string level_value = lvl.substr( lsplit + 1 );

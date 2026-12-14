@@ -49,7 +49,7 @@ void pdc_t::simple_sleep_scorer( edf_t & edf , param_t & param )
   //
   
   if ( ! param.has( "pd-lib" ) ) 
-    Helper::halt( "required pdlib={library-file} option missing" );
+    Helper::halt( "required pd-lib={library-file} option missing" );
   
   std::string pdlib = param.requires( "pd-lib" );
   

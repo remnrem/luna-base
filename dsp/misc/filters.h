@@ -50,13 +50,13 @@ class MyFilter
   void low_pass( int num_taps , double sampling_frequency , double transition_frequency )
   {
     f = new Filter( LPF , num_taps , sampling_frequency , transition_frequency );
-    if( f->get_error_flag() != 0 ) Helper::halt("problem initializing LPF");    
+    if( f->get_error_flag() != 0 ) Helper::halt("problem initializing LPF (" + Helper::int2str( (int)num_taps ) + " taps, " + Helper::dbl2str( transition_frequency ) + " Hz at sr=" + Helper::dbl2str( sampling_frequency ) + ")");    
   }
   
   void high_pass( int num_taps , double sampling_frequency , double transition_frequency )
   {
     f = new Filter( HPF , num_taps , sampling_frequency , transition_frequency );
-    if( f->get_error_flag() != 0 ) Helper::halt("problem initializing HPF");    
+    if( f->get_error_flag() != 0 ) Helper::halt("problem initializing HPF (" + Helper::int2str( (int)num_taps ) + " taps, " + Helper::dbl2str( transition_frequency ) + " Hz at sr=" + Helper::dbl2str( sampling_frequency ) + ")");    
   }
   
   void band_pass( int num_taps , double sampling_frequency , double lower_frequency , double upper_frequency )

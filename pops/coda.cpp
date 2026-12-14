@@ -1496,7 +1496,7 @@ void pops_coda_t::train_model( const std::string & config_file ,
   if ( opt.early_stopping_rounds_set || ! lgbm.has_config_early_stopping )
     lgbm.early_stopping_rounds = opt.early_stopping_rounds;
   if ( lgbm.early_stopping_rounds < 0 )
-    Helper::halt( "POPS-CODA: early-stopping must be non-negative" );
+    Helper::halt( "POPS-CODA: early-stopping must be non-negative, but found: " + Helper::int2str( (int)lgbm.early_stopping_rounds ) );
 
   // Attach training data
   lgbm.attach_training_matrix( X_train );
@@ -2995,10 +2995,10 @@ void pops_coda_t::train_from_posteriors_file( const std::string & filename ,
   if ( opt.augment )
     {
       if ( opt.augment_n < 0 )
-        Helper::halt( "POPS-CODA: coda-augment-n must be non-negative" );
+        Helper::halt( "POPS-CODA: coda-augment-n must be non-negative, but found: " + Helper::int2str( (int)opt.augment_n ) );
       if ( opt.augment_pre_prob < 0 || opt.augment_trunc_prob < 0 || opt.augment_post_prob < 0 ||
            std::fabs( opt.augment_pre_prob + opt.augment_trunc_prob + opt.augment_post_prob - 1.0 ) > 1e-8 )
-        Helper::halt( "POPS-CODA: coda augmentation probabilities must be non-negative and sum to 1" );
+        Helper::halt( "POPS-CODA: coda augmentation probabilities must be non-negative and sum to 1, but found pre=" + Helper::dbl2str( opt.augment_pre_prob ) + " trunc=" + Helper::dbl2str( opt.augment_trunc_prob ) + " post=" + Helper::dbl2str( opt.augment_post_prob ) );
       if ( opt.augment_wake_chunk <= 0 || opt.augment_wake_min <= 0 ||
            opt.augment_wake_max < opt.augment_wake_min )
         Helper::halt( "POPS-CODA: invalid coda wake-augmentation duration options" );

@@ -121,7 +121,7 @@ dpp_fit_t::dpp_fit_t(param_t &param)
     Helper::halt("--dpp-fit requires outcome=quantitative or outcome=binary");
   const std::string outcome = param.value("outcome", true);
   if (outcome != "QUANTITATIVE" && outcome != "BINARY")
-    Helper::halt("outcome= must be quantitative or binary");
+    Helper::halt( "outcome= must be quantitative or binary, but found: " + param.value( "outcome" ) );
   ensure_parent_dir_exists(out_root);
   phe_label = param.requires("phe");
   if (param.has("covar")) {
@@ -1704,7 +1704,7 @@ void dpp_fit::apply(edf_t &edf, param_t &param, const dpp_specs_t &specs,
     for (char &c : requested)
       c = (char)std::toupper((unsigned char)c);
     if (requested != "RELATIVE" && requested != "ONSET" && requested != "EDF")
-      Helper::halt("vector-time= must be RELATIVE, ONSET, or EDF");
+      Helper::halt( "vector-time= must be RELATIVE, ONSET, or EDF, but found: " + requested );
     if (requested != manifest.vector_time)
       Helper::halt("DPP model=: vector-time mismatch: model=" +
                    manifest.vector_time + " requested=" + requested);

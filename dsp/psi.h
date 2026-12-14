@@ -44,7 +44,7 @@ struct psi_t {
     : data(data) , eplen( eplen ) , seglen( seglen ) , fs(fs)
   {
     if ( seglen > eplen )
-      Helper::halt( "epoch length is smaller than segment length" );
+      Helper::halt( "epoch length (" + Helper::int2str( (int)eplen ) + " samples) is smaller than segment length (" + Helper::int2str( (int)seglen ) + " samples)" );
 
     if (seglen < 2 || fs <= 0) Helper::halt("invalid PSI segment or sampling rate");
     const double duration = seglen / double(fs);

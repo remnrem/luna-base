@@ -513,7 +513,7 @@ void proc_derive( edf_t & edf , param_t & param )
 	{
 	  // class.meta
 	  std::vector<std::string> tok2 = Helper::parse( tok[i] , "." );
-	  if ( tok2.size() != 2 ) Helper::halt( "expecting list class.meta for req" );
+	  if ( tok2.size() != 2 ) Helper::halt( "req expects a comma-delimited list of class.meta terms, but found: " + tok[i] );
 	  reqs[ tok2[0] ].insert( tok2[1] );
 	}     
     }

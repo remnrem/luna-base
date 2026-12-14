@@ -331,7 +331,7 @@ int lunapi_t::includefile( const std::string & f )
 	  
 	  if ( last_grp == "" ) last_grp = line;
 	  else if ( last_grp != line )
-	    Helper::halt( "cannot nest +group/-group lines" );
+	    Helper::halt( "cannot nest +group/-group lines: found " + line + " while still inside " + last_grp );
 	  else last_grp = "";
 	  
 	  bool has_grp =

@@ -69,7 +69,7 @@ void dsptools::svd_wrapper( edf_t & edf , param_t & param )
   const double winsor_q = do_winsor ? param.requires_dbl( "winsor" ) : -1;
 
   if ( do_winsor && ( winsor_q > 0.5 || winsor_q < 0 ) )
-    Helper::halt( "winsor must be between 0 and 0.5" );
+    Helper::halt( "winsor must be between 0 and 0.5, but found: " + Helper::dbl2str( winsor_q ) );
 
   logger << "  extracting " << nc << " components from " << ns << " channels\n";
   if ( norm_chs ) logger << "  standardizing each channel to unit variance\n";

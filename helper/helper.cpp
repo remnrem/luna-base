@@ -596,7 +596,7 @@ std::map<std::string,std::string> Helper::mapize( const std::string & s , const 
   for (int i=0; i<tok.size(); i++)
     {
       std::vector<std::string> tok2 = Helper::parse( tok[i] , eq );
-      if ( tok2.size() != 2 ) Helper::halt( "invalid string for mapize()" );
+      if ( tok2.size() != 2 ) Helper::halt( "invalid key" + std::string( 1 , eq ) + "value list: expecting key" + std::string( 1 , eq ) + "value but found: " + tok[i] );
       r[ tok2[0] ] = tok2[1] ;
     }
   return r;
@@ -2187,7 +2187,7 @@ std::string Helper::xsigs( const std::string & t )
 	  int j=i-1;
 	  while ( 1 ) { 
 	    --j;
-	    if ( j < 0 ) Helper::halt( "bad format for [seq][seq], opening '[' missing" );	      
+	    if ( j < 0 ) Helper::halt( "bad format for [seq][seq], opening '[' missing in: " + t );	      
 	    if ( t[j] == '[' ) break;
 	  }
 	  
@@ -2196,7 +2196,7 @@ std::string Helper::xsigs( const std::string & t )
 	  while ( 1 ) { 
 	    ++k;
 	    if ( k == t.size() ) 
-	      Helper::halt( "bad format for [seq][seq], closing ']' missing " );    
+	      Helper::halt( "bad format for [seq][seq], closing ']' missing in: " + t );    
 	    if ( t[k] == ']' ) break;
 	  }
 	  
@@ -2214,7 +2214,7 @@ std::string Helper::xsigs( const std::string & t )
 	  // std::cout << "tok s = " << tok.size() << "\n";
 	  // for (int tt=0; tt<tok.size() ; tt++) std::cout << "tok[" << tt << "] = '" << tok[tt] << "'\n";
 	  if ( tok.size() > 2 ) 
-	    Helper::halt( "bad format for [seq][seq], not paired" );
+	    Helper::halt( "bad format for [seq][seq], not paired: " + s );
 
 	  // allow [][1:n]	  
 	  if ( tok.size() == 1 )
@@ -2250,9 +2250,9 @@ std::string Helper::xsigs( const std::string & t )
 		{
 		  int s1 , s2;
 		  if ( ! Helper::str2int( num2[0] , &s1 ) ) 
-		    Helper::halt( "bad format n:m" );
+		    Helper::halt( "bad format for n:m sequence (expecting integers), found: " + num2[0] );
 		  if ( ! Helper::str2int( num2[1] , &s2 ) ) 
-		    Helper::halt( "bad format for n:m" );
+		    Helper::halt( "bad format for n:m sequence (expecting integers), found: " + num2[1] );
 		  
 		  // expand out s1 -- s2		  
 		  if ( s1 > s2 ) 
@@ -2540,7 +2540,7 @@ void Helper::swap_in_variables( std::string * t , std::map<std::string,std::stri
 		  
 		  std::vector<std::string> tok = Helper::parse( varname , "=" );
 		  
-		  if ( tok.size() != 2 ) Helper::halt( "bad format for ${var+=value} definition" );
+		  if ( tok.size() != 2 ) Helper::halt( "bad format for ${var+=value} definition: ${" + varname + "}" );
 		  // recursively swap in any existing variables in the defiinition
 		  // ${a+=${b}} 
 		  Helper::swap_in_variables( &tok[1] , vars , allow_missing , silent );
@@ -2566,9 +2566,9 @@ void Helper::swap_in_variables( std::string * t , std::map<std::string,std::stri
 		  if ( tok.size() != 2 )
 		    {
 		      if ( exprvar )
-			Helper::halt( "bad format for ${var:=value} definition" );
+			Helper::halt( "bad format for ${var:=value} definition: ${" + varname + "}" );
 		      else
-			Helper::halt( "bad format for ${var=value} definition" );
+			Helper::halt( "bad format for ${var=value} definition: ${" + varname + "}" );
 		    }
 
 		  // variable name (may need to strip : from x:=y)
@@ -2988,7 +2988,7 @@ void Helper::repath_SL( const std::vector<std::string> & tok )
 {
   // A -- B and use std::cin for SL
   if ( tok.size() != 2 )
-    Helper::halt( "expecting exactly two arguments: old-path new-path < s.lst > new.lst" );
+    Helper::halt( "expecting exactly two arguments: old-path new-path < s.lst > new.lst, but found " + Helper::int2str( (int)tok.size() ) );
   
   const std::string s1 = tok[0];
   const std::string s2 = tok[1];
@@ -3134,7 +3134,7 @@ bool Helper::sl_slicer( const std::string & f , int n , int m , int * s1 , int *
   if ( Helper::file_extension( f , "edf" )
        || Helper::file_extension( f , "edfz" )
        || Helper::file_extension( f , "edf.gz" ) )
-    Helper::halt( "cannot use n/m slicing with EDF inputs" );
+    Helper::halt( "cannot use n/m slicing with a single EDF input (" + f + "): n/m slicing applies to sample lists" );
 
   std::ifstream IN1 = LunaIO::open_ifstream( f , std::ios::in );
   int cnt = 0;

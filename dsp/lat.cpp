@@ -92,7 +92,7 @@ lat_t::lat_t( edf_t & edf , param_t & param )
   right = param.strvector( "right" );
   
   if ( left.size() == 0 || left.size() != right.size() )
-    Helper::halt( "expecting equal left= and right= channel sets" );
+    Helper::halt( "expecting non-empty left= and right= channel sets of equal size, but found " + Helper::int2str( (int)left.size() ) + " and " + Helper::int2str( (int)right.size() ) );
 
   sum_parts.clear();
   std::set<std::string> req_chs;

@@ -107,7 +107,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
 	{
 	  std::vector<std::string> tok = Helper::parse( *ff , "|" );
 	  if ( tok.size() == 1 )
-	    Helper::halt( "expecting inputs=file|grp or file|grp|fac1|fac2|..." ); 
+	    Helper::halt( "expecting inputs=file|grp or file|grp|fac1|fac2|..., but found: " + *ff ); 
 	  else if ( tok.size() == 2 )
 	    {
 	      const std::set<std::string> empty;
@@ -367,7 +367,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
       for (int i=0; i<tok.size(); i++)
 	{
 	  std::vector<std::string> tok2 = Helper::parse( tok[i] , "/" );
-	  if ( tok2.size() != 2 ) Helper::halt( "bad fac/lvl1|lvl2 specification" );
+	  if ( tok2.size() != 2 ) Helper::halt( "bad fac/lvl1|lvl2 specification: " + tok[i] );
 	  incfaclvls[ tok2[0] ] = Helper::vec2set( Helper::parse( tok2[1] , "|" ) );
 	}
     }
@@ -379,7 +379,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
       for (int i=0; i<tok.size(); i++)
 	{
 	  std::vector<std::string> tok2 = Helper::parse( tok[i] , "/" );
-	  if ( tok2.size() != 2 ) Helper::halt( "bad fac/lvl1|lvl2 specification" );
+	  if ( tok2.size() != 2 ) Helper::halt( "bad fac/lvl1|lvl2 specification: " + tok[i] );
 	  excfaclvls[ tok2[0] ] = Helper::vec2set( Helper::parse( tok2[1] , "|" ) );
 	}
     }
@@ -406,7 +406,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
     inclvars = param.strset( "lvars" );
   
   if ( param.has( "xlvars" ) )
-    exclvars = param.strset( "xvars" );  
+    exclvars = param.strset( "xlvars" );  
   
   if ( param.has( "nvars" ) )
     {
@@ -421,7 +421,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
 		{
 		  if ( n1 >= 1 ) incnums.push_back( std::make_pair( n1-1 , n1-1 ) );		    
 		}
-	      else Helper::halt( "bad values for nvars" );
+	      else Helper::halt( "bad values for nvars (expecting integers or ranges, e.g. 1,3-5), but found: " + tok[i] );
 	    }
 	  else if ( tok2.size() == 2 )
 	    {
@@ -431,9 +431,9 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
 		  if ( n1 >= 1 && n2 >= 1 )
 		    incnums.push_back( std::make_pair( n1-1 , n2-1 ) );
 		}
-              else Helper::halt( "bad values for nvars" );
+              else Helper::halt( "bad values for nvars (expecting integers or ranges, e.g. 1,3-5), but found: " + tok[i] );
 	    }
-	  else Helper::halt( "bad values for nvars" );
+	  else Helper::halt( "bad values for nvars (expecting integers or ranges, e.g. 1,3-5), but found: " + tok[i] );
 
 	}
     }
@@ -452,7 +452,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
 		  if ( n1 >= 1 ) 
 		    excnums.push_back( std::make_pair( n1-1 , n1-1 ) );
 		}
-	      else Helper::halt( "bad values for xnvars" );
+	      else Helper::halt( "bad values for xnvars (expecting integers or ranges, e.g. 1,3-5), but found: " + tok[i] );
 	    }
 	  else if ( tok2.size() == 2 )
 	    {
@@ -462,9 +462,9 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
 		  if ( n1 >= 1 && n2 >= 1 )
 		    excnums.push_back( std::make_pair( n1-1 , n2-1 ) );
 		}
-              else Helper::halt( "bad values for xnvars" );
+              else Helper::halt( "bad values for xnvars (expecting integers or ranges, e.g. 1,3-5), but found: " + tok[i] );
 	    }
-	  else Helper::halt( "bad values for xnvars" );
+	  else Helper::halt( "bad values for xnvars (expecting integers or ranges, e.g. 1,3-5), but found: " + tok[i] );
 
 	}
     }
@@ -839,7 +839,7 @@ gpa_t::gpa_t( param_t & param , const bool prep_mode )
 	    {
 	      winsor_th = param.requires_dbl( "winsor" ) ;
 	      if ( winsor_th < 0 || winsor_th > 0.2 )
-		Helper::halt( "winsor must be set between 0 and 0.2" ); 
+		Helper::halt( "winsor must be set between 0 and 0.2, but found: " + Helper::dbl2str( winsor_th ) ); 
 	    }
 	}
       
@@ -1253,7 +1253,7 @@ void gpa_t::prep()
 	      logger << "  *** reading file " << ff->first << "\n";
 	      logger << "  *** expecting " << tok.size() << " fields, but found " << dtok.size() << "\n";
 	      logger << "  *** line [" << dat << "]\n";
-	      Helper::halt( "bad line - col # doesn't match header" );
+	      Helper::halt( "bad line in " + ff->first + ": expecting " + Helper::int2str( (int)tok.size() ) + " fields (from header), but found " + Helper::int2str( (int)dtok.size() ) );
 	    }
 
 	  // a new ID?

@@ -38,7 +38,7 @@ void dsptools::tv( edf_t & edf , param_t & param )
 {
   
   int lambda = param.requires_dbl( "lambda" );
-  if ( lambda < 0 ) Helper::halt( "lambda must be >= 0" ) ; 
+  if ( lambda < 0 ) Helper::halt( "lambda must be >= 0, but found: " + Helper::int2str( (int)lambda ) ) ; 
   
   std::string signal_label = param.requires( "sig" );
   signal_list_t signals = edf.header.signal_list( signal_label );    

@@ -419,7 +419,7 @@ std::string get_align( param_t & param )
   std::string align = param.has( "align" ) ? param.value( "align" ) : "mid";
   if ( align == "midpoint" ) align = "mid";
   if ( align != "start" && align != "mid" && align != "stop" )
-    Helper::halt( "align must be start, mid or stop" );
+    Helper::halt( "align must be start, mid or stop, but found: " + align );
   return align;
 }
 
@@ -428,7 +428,7 @@ std::string get_require_mode( param_t & param )
 {
   const std::string require = param.has( "require" ) ? param.value( "require" ) : "full";
   if ( require == "full" || require == "any" ) return require;
-  Helper::halt( "require must be full or any" );
+  Helper::halt( "require must be full or any, but found: " + require );
   return "full";
 }
 
@@ -523,13 +523,13 @@ double get_wave_left( param_t & param )
   if ( param.has( "w" ) )
     {
       const double w = param.requires_dbl( "w" );
-      if ( w < 0 ) Helper::halt( "w cannot be negative for WAVEFORM" );
+      if ( w < 0 ) Helper::halt( "w cannot be negative for WAVEFORM, but found: " + Helper::dbl2str( w ) );
       w_left = w;
     }
   if ( param.has( "w-left" ) )
     {
       w_left = param.requires_dbl( "w-left" );
-      if ( w_left < 0 ) Helper::halt( "w-left cannot be negative for WAVEFORM" );
+      if ( w_left < 0 ) Helper::halt( "w-left cannot be negative for WAVEFORM, but found: " + Helper::dbl2str( w_left ) );
     }
   return w_left;
 }
@@ -541,13 +541,13 @@ double get_wave_right( param_t & param )
   if ( param.has( "w" ) )
     {
       const double w = param.requires_dbl( "w" );
-      if ( w < 0 ) Helper::halt( "w cannot be negative for WAVEFORM" );
+      if ( w < 0 ) Helper::halt( "w cannot be negative for WAVEFORM, but found: " + Helper::dbl2str( w ) );
       w_right = w;
     }
   if ( param.has( "w-right" ) )
     {
       w_right = param.requires_dbl( "w-right" );
-      if ( w_right < 0 ) Helper::halt( "w-right cannot be negative for WAVEFORM" );
+      if ( w_right < 0 ) Helper::halt( "w-right cannot be negative for WAVEFORM, but found: " + Helper::dbl2str( w_right ) );
     }
   return w_right;
 }

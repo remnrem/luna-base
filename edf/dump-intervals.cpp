@@ -93,16 +93,16 @@ void dump_intervals( const std::string & ints ,
       double window_sec = 0;
 
       if ( tok.size() < 6 ) 
-	Helper::halt( "requires ID|signal(s)|label|start|stop|window" );
+	Helper::halt( "expecting 6 fields: ID|signal(s)|label|start|stop|window, but found " + Helper::int2str( (int)tok.size() ) );
       
       if ( ! Helper::str2int64( tok[3] , &fstart ) ) 
-	Helper::halt( "bad fstart value" );
+	Helper::halt( "bad start value (expecting an integer): " + tok[3] );
 
       if ( ! Helper::str2int64( tok[4] , &fstop ) ) 
-	Helper::halt( "bad fstop value" );
+	Helper::halt( "bad stop value (expecting an integer): " + tok[4] );
      
       if ( ! Helper::str2dbl( tok[5] , &window_sec ) ) 
-	Helper::halt( "bad fstop value" );
+	Helper::halt( "bad window value (expecting a number of seconds): " + tok[5] );
       
       if ( fstop < fstart ) Helper::halt( "fstop < fstart" );
       

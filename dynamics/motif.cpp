@@ -406,7 +406,7 @@ void dsptools::motif_discovery( edf_t & edf , param_t & param )
     {
       motif::norm_method_t method = apply_mode ? mf.norm.method : motif::NORM_ROBUST;
       if ( ! apply_mode && param.has( "norm" ) && ! motif::parse_norm( param.value( "norm" ) , &method ) )
-	Helper::halt( "MOTIF: norm= must be none, z or robust" );
+	Helper::halt( "MOTIF: norm= must be none, z or robust, but found: " + param.value( "norm" ) );
       nm = motif::fit_norm( S , method , logx );
       int nconst = 0;
       for (int f=0; f<nf; f++)
@@ -446,21 +446,21 @@ void dsptools::motif_discovery( edf_t & edf , param_t & param )
   opt.seed = param.has( "seed" ) ? (uint64_t)param.requires_int( "seed" ) : 12345;
 
   if ( opt.nreps < 1 && ! ( param.has( "null" ) && param.value( "null" ) == "none" ) )
-    Helper::halt( "MOTIF: nreps must be >= 1" );
-  if ( opt.stride < 1 ) Helper::halt( "MOTIF: stride must be >= 1" );
+    Helper::halt( "MOTIF: nreps must be >= 1, but found: " + Helper::int2str( (int)opt.nreps ) );
+  if ( opt.stride < 1 ) Helper::halt( "MOTIF: stride must be >= 1, but found: " + Helper::int2str( (int)opt.stride ) );
   if ( ! ( opt.pmin > 0 && opt.pmax > opt.pmin && opt.pmax < 1 ) )
-    Helper::halt( "MOTIF: require 0 < pmin < pmax < 1" );
-  if ( opt.pc < 0 ) Helper::halt( "MOTIF: pc must be >= 0" );
+    Helper::halt( "MOTIF: require 0 < pmin < pmax < 1, but found pmin=" + Helper::dbl2str( opt.pmin ) + " pmax=" + Helper::dbl2str( opt.pmax ) );
+  if ( opt.pc < 0 ) Helper::halt( "MOTIF: pc must be >= 0, but found: " + Helper::dbl2str( opt.pc ) );
 
   // selection: recurrence (default; null-free) or null-adjusted enrichment
   opt.select = motif::SELECT_RECUR;
   if ( param.has( "select" ) && ! motif::parse_select( param.value( "select" ) , &opt.select ) )
-    Helper::halt( "MOTIF: select= must be recur or enrich" );
+    Helper::halt( "MOTIF: select= must be recur or enrich, but found: " + param.value( "select" ) );
   opt.rec_r = 0;   // automatic
   if ( param.has( "rec-r" ) && param.value( "rec-r" ) != "auto" )
     {
       opt.rec_r = param.requires_dbl( "rec-r" );
-      if ( ! ( opt.rec_r > 0 ) ) Helper::halt( "MOTIF: rec-r must be > 0 or auto" );
+      if ( ! ( opt.rec_r > 0 ) ) Helper::halt( "MOTIF: rec-r must be > 0 or auto, but found: " + Helper::dbl2str( opt.rec_r ) );
     }
 
   // null models: the first is the primary null (drives select=enrich);
@@ -475,7 +475,7 @@ void dsptools::motif_discovery( edf_t & edf , param_t & param )
 	  if ( nl[k] == "none" ) { no_null = true; continue; }
 	  motif::null_method_t x;
 	  if ( ! motif::parse_null( nl[k] , &x ) )
-	    Helper::halt( "MOTIF: null= values must be iaaft, mphase, phase, shift or none" );
+	    Helper::halt( "MOTIF: null= values must be iaaft, mphase, phase, shift or none, but found: " + nl[k] );
 	  if ( std::find( nulls.begin() , nulls.end() , x ) == nulls.end() ) nulls.push_back( x );
 	}
       if ( no_null && ! nulls.empty() ) Helper::halt( "MOTIF: null=none cannot be combined with other nulls" );
@@ -500,27 +500,27 @@ void dsptools::motif_discovery( edf_t & edf , param_t & param )
       const std::string v = param.value( "iaaft-out" );
       if ( v == "marg" ) opt.iaaft.exact_spectrum = false;
       else if ( v == "spec" ) opt.iaaft.exact_spectrum = true;
-      else Helper::halt( "MOTIF: iaaft-out= must be marg (exact marginals) or spec (exact spectra)" );
+      else Helper::halt( "MOTIF: iaaft-out= must be marg (exact marginals) or spec (exact spectra), but found: " + v );
     }
   if ( param.has( "iaaft-rot" ) )
     {
       const std::string v = param.value( "iaaft-rot" );
       if ( v == "ls" ) opt.iaaft.weighted = true;
       else if ( v == "eq20" ) opt.iaaft.weighted = false;
-      else Helper::halt( "MOTIF: iaaft-rot= must be ls (amplitude-weighted least squares) or eq20 (unweighted)" );
+      else Helper::halt( "MOTIF: iaaft-rot= must be ls (amplitude-weighted least squares) or eq20 (unweighted), but found: " + v );
     }
   if ( param.has( "iaaft-init" ) )
     {
       const std::string v = param.value( "iaaft-init" );
       if ( v == "phase" ) opt.iaaft.shuffle_init = false;
       else if ( v == "shuffle" ) opt.iaaft.shuffle_init = true;
-      else Helper::halt( "MOTIF: iaaft-init= must be phase or shuffle" );
+      else Helper::halt( "MOTIF: iaaft-init= must be phase or shuffle, but found: " + v );
     }
-  if ( opt.iaaft.max_iter < 0 ) Helper::halt( "MOTIF: iaaft-iter must be >= 0" );
-  if ( opt.iaaft.tol < 0 ) Helper::halt( "MOTIF: iaaft-tol must be >= 0" );
+  if ( opt.iaaft.max_iter < 0 ) Helper::halt( "MOTIF: iaaft-iter must be >= 0, but found: " + Helper::int2str( (int)opt.iaaft.max_iter ) );
+  if ( opt.iaaft.tol < 0 ) Helper::halt( "MOTIF: iaaft-tol must be >= 0, but found: " + Helper::dbl2str( opt.iaaft.tol ) );
 
   if ( param.has( "score" ) && ! motif::parse_score( param.value( "score" ) , &opt.score ) )
-    Helper::halt( "MOTIF: score= must be kl, cdf, excess, logfold or soft" );
+    Helper::halt( "MOTIF: score= must be kl, cdf, excess, logfold or soft, but found: " + param.value( "score" ) );
 
   if ( param.has( "dist" ) )
     {
@@ -528,7 +528,7 @@ void dsptools::motif_discovery( edf_t & edf , param_t & param )
       if ( dm == "auto" ) opt.dist = motif::DIST_AUTO;
       else if ( dm == "direct" ) opt.dist = motif::DIST_DIRECT;
       else if ( dm == "fft" ) opt.dist = motif::DIST_FFT;
-      else Helper::halt( "MOTIF: dist= must be auto, direct or fft" );
+      else Helper::halt( "MOTIF: dist= must be auto, direct or fft, but found: " + dm );
     }
 
   const double valid_hrs = n_valid / sr / 3600.0;

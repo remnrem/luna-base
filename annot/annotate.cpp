@@ -102,7 +102,7 @@ annotate_t::annotate_t( param_t & param )
       if ( line == "" ) continue;
       std::vector<std::string> tok = Helper::quoted_parse( line , "\t " );
       if ( tok.size() != 2 )
-	Helper::halt( "expecting two tab/space delimited fields: ID  annot-file" );
+	Helper::halt( "expecting two tab/space delimited fields (ID  annot-file) in each line, but found: " + line );
       annots[ tok[0] ].insert( Helper::expand( tok[1] ) );
       ++acnt;
     }
@@ -501,7 +501,7 @@ void annotate_t::set_options( param_t & param )
       for (int i=0; i<tok.size(); i++)
 	{
 	  std::vector<std::string> tok2 = Helper::parse( tok[i] , "|" );
-	  if ( tok2.size() != 2 ) Helper::halt( "expecting rp=<annot>|<rp-tag>" );
+	  if ( tok2.size() != 2 ) Helper::halt( "expecting rp=<annot>|<rp-tag>, but found: " + tok[i] );
 	  rp_annot[ tok2[0] ] = tok2[1] ;
 	}
       use_rps = rp_annot.size() != 0;
@@ -526,8 +526,8 @@ void annotate_t::set_options( param_t & param )
 	  for (int t=0; t<tok.size(); t++)
 	    {
 	      std::vector<std::string> tok2 = Helper::parse( tok[t] , "~|" );
-	      if ( tok2.size() != 2 ) Helper::halt( "expecting annot|second format for 'f'" );
-	      if ( ! Helper::str2dbl( tok2[1] , &fval ) ) Helper::halt( "expecting annot|second format for 'f'" );
+	      if ( tok2.size() != 2 ) Helper::halt( "expecting annot|seconds (or annot~seconds) format for 'f', but found: " + tok[t] );
+	      if ( ! Helper::str2dbl( tok2[1] , &fval ) ) Helper::halt( "expecting a numeric number of seconds in annot|seconds for 'f', but found: " + tok[t] );
 	      flanking_sec_annot[ tok2[0] ] = fval ; 
 	    }
 	}
@@ -546,7 +546,7 @@ void annotate_t::set_options( param_t & param )
   if ( param.has( "offset" ) )
     {
       std::vector<double> s = param.dblvector("offset");
-      if ( s.size() != 3 ) Helper::halt( "expecting offset=size,inc,max in seconds" );
+      if ( s.size() != 3 ) Helper::halt( "expecting offset=size,inc,max in seconds (3 values), but found " + Helper::int2str( (int)s.size() ) + " value(s)" );
       if ( s[0] < 0 || s[1] <= 0 || s[2] <= 0 ) Helper::halt( "offset values must be positive" );
           
       flanking_overlap_intervals.clear();
@@ -601,7 +601,7 @@ void annotate_t::set_options( param_t & param )
 	{
 	  // parse by | and -
 	  std::vector<std::string> tok2 = Helper::parse( tok[i] , "|-" );
-	  if ( tok2.size() != 4 ) Helper::halt( "expecting contrasts=seed|annot-seed|annot" );
+	  if ( tok2.size() != 4 ) Helper::halt( "expecting contrasts=seed|annot-seed|annot, but found: " + tok[i] );
 	  // a1 b1 a2 b2 
 	  contrasts.push_back( annot_contrast_t( tok2[0], tok2[1], tok2[2], tok2[3] ) );  
 	}
@@ -719,7 +719,7 @@ void annotate_t::set_options( param_t & param )
   if ( constrained_shuffle_dur )
     {
       max_shuffle_sec = param.requires_dbl( "max-shuffle" );
-      if ( max_shuffle_sec < 0 ) Helper::halt( "max-shuffle must be positive" );
+      if ( max_shuffle_sec < 0 ) Helper::halt( "max-shuffle must be positive, but found: " + Helper::dbl2str( max_shuffle_sec ) );
     }
   else
     max_shuffle_sec = 0;
@@ -756,7 +756,7 @@ void annotate_t::set_options( param_t & param )
       std::vector<std::string> w = param.strvector( "flt" );
 
       // must be divisible by 3
-      if ( w.size() % 3 != 0 ) Helper::halt( "expecting flt=label,lwr,upr{,label2,lwr2,upr2}" );
+      if ( w.size() % 3 != 0 ) Helper::halt( "expecting flt=label,lwr,upr{,label2,lwr2,upr2} (a multiple of 3 values), but found " + Helper::int2str( (int)w.size() ) + " value(s)" );
       
       const int nw = w.size() / 3 ;
       int p = 0;
@@ -781,7 +781,7 @@ void annotate_t::set_options( param_t & param )
   // checks
   if ( flanking_sec < 0 || window_sec < 0 ) Helper::halt( "invalid negative values for 'f' and/or 'w'" );
 
-  if ( overlap_th < 0 || overlap_th > 1 ) Helper::halt( "invalid value for 'overlap' (0 - 1)" );
+  if ( overlap_th < 0 || overlap_th > 1 ) Helper::halt( "invalid value for 'overlap' (expecting 0 - 1): " + Helper::dbl2str( overlap_th ) );
 
 
   if ( midpoint ) logger << "  reducing all annotations to midpoints\n";
@@ -1120,7 +1120,7 @@ void annotate_t::prep()
     {
       // check not already present
       if ( all_annots.find( *pp ) != all_annots.end() )
-	Helper::halt( "cannot specifiy an annotation via both 'seed' and 'annot'" );
+	Helper::halt( "cannot specify an annotation via both 'seed' and 'annot': " + (*pp)->name );
       all_annots.insert( *pp );
       ++pp;
     }
@@ -4749,7 +4749,7 @@ void annotate_t::proc_chlist( const std::string & s , const bool inc )
     {
       // expect annot~ch or annot|ch
       std::vector<std::string> tok2 = Helper::parse( tok[i] , "~|" );
-      if ( tok2.size() != 2 ) Helper::halt( "expecting annot|ch or annot~ch format for chs-inc and chs-exc" );
+      if ( tok2.size() != 2 ) Helper::halt( "expecting annot|ch or annot~ch format for chs-inc and chs-exc, but found: " + tok[i] );
 
       if ( inc ) chs_inc[ tok2[0] ].insert( tok2[1] );
       else chs_exc[ tok2[0] ].insert( tok2[1] );      

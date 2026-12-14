@@ -62,7 +62,7 @@ fir_impl_t::fir_impl_t( const std::vector<double> & coefs_ )
   delayLine.resize( length );
   
   // expecting a linear-phase FIR with odd number of coefficients
-  if ( coefs.size() % 2 != 1 ) Helper::halt( "expecting odd number of taps in FIR" );
+  if ( coefs.size() % 2 != 1 ) Helper::halt( "expecting an odd number of taps in FIR, but found " + Helper::int2str( (int)coefs.size() ) );
   int del = ( coefs.size() - 1 ) / 2 ;
   
   double checksum = 0;
@@ -98,12 +98,12 @@ void dsptools::design_fir( param_t & param )
 
   const double nyquist = fs / (double)2.0;
 
-  if ( nyquist_fix > nyquist ) Helper::halt( "fix-nyquist cannot be greater than actual Nyquist" );
+  if ( nyquist_fix > nyquist ) Helper::halt( "fix-nyquist (" + Helper::dbl2str( nyquist_fix ) + " Hz) cannot be greater than the actual Nyquist (" + Helper::dbl2str( nyquist ) + " Hz)" );
 
   if ( use_ngaus )
     {
       std::vector<double> npar = param.dblvector( "ngaus" );
-      if ( npar.size() != 2 ) Helper::halt( "expecting ngaus=<freq>,<fwhm>" );
+      if ( npar.size() != 2 ) Helper::halt( "expecting ngaus=<freq>,<fwhm> (2 values), but found " + Helper::int2str( (int)npar.size() ) );
 
       int n = param.has( "n" ) ? param.requires_int( "n" ) : 0;
       if ( n <= 0 )
@@ -111,13 +111,13 @@ void dsptools::design_fir( param_t & param )
 	  if ( param.has( "dur" ) )
 	    {
 	      const double dur = param.requires_dbl( "dur" );
-	      if ( dur <= 0 ) Helper::halt( "expecting dur > 0" );
+	      if ( dur <= 0 ) Helper::halt( "expecting dur > 0, but found: " + Helper::dbl2str( dur ) );
 	      n = (int)std::llround( dur * (double)fs );
 	    }
 	  else
 	    n = 2048;
 	}
-      if ( n < 2 ) Helper::halt( "expecting n >= 2" );
+      if ( n < 2 ) Helper::halt( "expecting n >= 2, but found: " + Helper::int2str( (int)n ) );
 
       logger << " designing narrow Gaussian filter, f=" << npar[0] << "Hz, fwhm=" << npar[1]
 	     << "Hz, fs=" << fs << ", n=" << n << "\n";
@@ -182,7 +182,7 @@ void dsptools::design_fir( param_t & param )
   if ( param.has( "bandpass" ) )
     {
       std::vector<double> f = param.dblvector( "bandpass" );
-      if ( f.size() != 2 ) Helper::halt( "expect bandpass=f1,f2" );
+      if ( f.size() != 2 ) Helper::halt( "expecting bandpass=f1,f2 (2 values), but found " + Helper::int2str( (int)f.size() ) );
       f1 = f[0];
       f2 = f[1];
 
@@ -220,7 +220,7 @@ void dsptools::design_fir( param_t & param )
   if ( param.has( "bandstop" ) )
     {
       std::vector<double> f = param.dblvector( "bandstop" );
-      if ( f.size() != 2 ) Helper::halt( "expect bandstop=f1,f2" );
+      if ( f.size() != 2 ) Helper::halt( "expecting bandstop=f1,f2 (2 values), but found " + Helper::int2str( (int)f.size() ) );
       f1 = f[0];
       f2 = f[1];
 
@@ -293,10 +293,10 @@ void dsptools::design_fir( param_t & param )
 
 void dsptools::design_ngaus( const double fs , const double f , const double fwhm , const int n )
 {
-  if ( fs <= 0 ) Helper::halt( "expecting fs > 0" );
-  if ( fwhm <= 0 ) Helper::halt( "expecting ngaus FWHM > 0" );
-  if ( f < 0 || f > fs / 2.0 ) Helper::halt( "expecting ngaus frequency between 0 and Nyquist" );
-  if ( n < 2 ) Helper::halt( "expecting n >= 2" );
+  if ( fs <= 0 ) Helper::halt( "expecting fs > 0, but found: " + Helper::dbl2str( fs ) );
+  if ( fwhm <= 0 ) Helper::halt( "expecting ngaus FWHM > 0, but found: " + Helper::dbl2str( fwhm ) );
+  if ( f < 0 || f > fs / 2.0 ) Helper::halt( "expecting ngaus frequency between 0 and Nyquist (" + Helper::dbl2str( fs / 2.0 ) + " Hz), but found: " + Helper::dbl2str( f ) );
+  if ( n < 2 ) Helper::halt( "expecting n >= 2, but found: " + Helper::int2str( (int)n ) );
 
   const std::string label = "ngaus_" + Helper::dbl2str( f ) + "_" + Helper::dbl2str( fwhm ) + "_" + Helper::int2str( n );
 
@@ -894,7 +894,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   if ( ngaus )
     {    
       npar = param.dblvector( "ngaus" );
-      if ( npar.size() !=2 ) Helper::halt( "expecting ngaus=<freq>,<fwhm>" );      
+      if ( npar.size() !=2 ) Helper::halt( "expecting ngaus=<freq>,<fwhm> (2 values), but found " + Helper::int2str( (int)npar.size() ) );      
     }
   const double ngaus_f = ngaus ? npar[0] : 0 ;
   const double ngaus_fwhm = ngaus ? npar[1] : 0 ;
@@ -917,11 +917,11 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   if ( use_kaiser )
     {
       ripple = param.has( "ripple" ) ? param.dblvector( "ripple" ) : std::vector<double>{0.01};
-      if ( ripple.empty() || ripple.size() > 2 ) Helper::halt( "expecting one or two Kaiser ripple values" );
+      if ( ripple.empty() || ripple.size() > 2 ) Helper::halt( "expecting one or two Kaiser ripple values, but found " + Helper::int2str( (int)ripple.size() ) );
       if ( param.has( "tw" ) )
         {
           tw = param.dblvector( "tw" );
-          if ( tw.empty() || tw.size() > 2 ) Helper::halt( "expecting one or two Kaiser transition widths" );
+          if ( tw.empty() || tw.size() > 2 ) Helper::halt( "expecting one or two Kaiser transition widths (tw), but found " + Helper::int2str( (int)tw.size() ) );
         }
     }
 
@@ -965,7 +965,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   if ( param.has( "fft-block" ) )
     {
       fft_block = param.requires_int( "fft-block" );
-      if ( *fft_block < 0 ) Helper::halt( "fft-block must be zero or a positive number of samples" );
+      if ( *fft_block < 0 ) Helper::halt( "fft-block must be zero or a positive number of samples, but found: " + Helper::int2str( (int)*fft_block ) );
       if ( ! use_fft || ngaus ) Helper::halt( "fft-block requires FFT-based FIR filtering" );
     }
   
@@ -973,7 +973,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
     {
       ftype = fir_t::BAND_PASS;
       std::vector<double> f = param.dblvector( "bandpass" );
-      if ( f.size() != 2 ) Helper::halt( "expecting bandpass=f1,f2" );
+      if ( f.size() != 2 ) Helper::halt( "expecting bandpass=f1,f2 (2 values), but found " + Helper::int2str( (int)f.size() ) );
       f1 = f[0];
       f2 = f[1];
     }
@@ -981,7 +981,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
     {
       ftype = fir_t::BAND_STOP;
       std::vector<double> f = param.dblvector( "bandstop" );
-      if ( f.size() != 2 ) Helper::halt( "expecting bandstop=f1,f2" );
+      if ( f.size() != 2 ) Helper::halt( "expecting bandstop=f1,f2 (2 values), but found " + Helper::int2str( (int)f.size() ) );
       f1 = f[0];
       f2 = f[1];
     }
@@ -1050,7 +1050,7 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
 
       const double nyquist = Fs[s] / (double)2.0;      
       if ( nyquist_fix > nyquist )
-	Helper::halt( "fix-nyquist cannot be greater than actual Nyquist" );
+	Helper::halt( "fix-nyquist (" + Helper::dbl2str( nyquist_fix ) + " Hz) cannot be greater than the actual Nyquist (" + Helper::dbl2str( nyquist ) + " Hz) for " + signals.label(s) );
       
       if ( f1 > nyquist - nyquist_fix )
 	{
@@ -1220,7 +1220,7 @@ std::vector<double> fir_t::create1TransSinc(int windowLength, double transFreq, 
     window[halfLength] = val;
   }
   else if (type == HIGH_PASS) 
-    Helper::halt("create1TransSinc: For high pass filter, window length must be odd");
+    Helper::halt("create1TransSinc: for high pass filter, window length must be odd, but found " + Helper::int2str( (int)windowLength ) );
    
   // This has the effect of inverting all weight values
   if (type == HIGH_PASS) ft = -ft;
@@ -1265,7 +1265,7 @@ std::vector<double> fir_t::create2TransSinc(int windowLength, double trans1Freq,
     window[halfLength] = val;
   }
   else 
-    Helper::halt("create1TransSinc: For band pass and band stop filters, window length must be odd");
+    Helper::halt("create2TransSinc: for band pass and band stop filters, window length must be odd, but found " + Helper::int2str( (int)windowLength ) );
   
   // Swap transition points if Band Stop
   if (type == BAND_STOP) {
@@ -1364,9 +1364,9 @@ std::vector<double> fir_t::createWindow( const std::vector<double> * in, enum wi
 void fir_t::calculateKaiserParams(double ripple, double transWidth, double sampFreq, int *windowLength, double *beta)
 {
   if ( ! std::isfinite( ripple ) || ripple <= 0 || ripple >= 1 )
-    Helper::halt( "Kaiser ripple must be between 0 and 1" );
+    Helper::halt( "Kaiser ripple must be between 0 and 1, but found: " + Helper::dbl2str( ripple ) );
   if ( ! std::isfinite( transWidth ) || transWidth <= 0 || ! std::isfinite( sampFreq ) || sampFreq <= 0 )
-    Helper::halt( "Kaiser transition width and sampling rate must be positive and finite" );
+    Helper::halt( "Kaiser transition width and sampling rate must be positive and finite, but found tw=" + Helper::dbl2str( transWidth ) + " and sr=" + Helper::dbl2str( sampFreq ) );
   // Calculate delta w
   double dw = 2 * M_PI * transWidth / sampFreq;
   
@@ -1376,7 +1376,7 @@ void fir_t::calculateKaiserParams(double ripple, double transWidth, double sampF
   // Calculate filter order
   const double m = a > 21 ? ceil((a-7.95) / (2.285*dw)) : ceil(5.79/dw);
   if ( ! std::isfinite( m ) || m > std::numeric_limits<int>::max() - 2 )
-    Helper::halt( "Kaiser transition width requires too many FIR taps" );
+    Helper::halt( "Kaiser transition width (tw=" + Helper::dbl2str( transWidth ) + " Hz at " + Helper::dbl2str( sampFreq ) + " Hz) requires too many FIR taps: use a larger tw" );
   
   *windowLength = static_cast<int>(m) + 1;
   

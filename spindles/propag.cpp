@@ -231,7 +231,7 @@ double sp_props_t::analyse( const std::set<double> & f ,
   // for now, assume a single frequency only
   
   if ( f.size() != 1 ) 
-    Helper::halt( "expecting a single frequency for prop()" );
+    Helper::halt( "expecting a single frequency for prop(), but found: " + Helper::int2str( (int)f.size() ) );
 
   uint64_t frq = *f.begin() * 1e9;
   

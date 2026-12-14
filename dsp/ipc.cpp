@@ -242,19 +242,19 @@ void dsptools::ipc( edf_t & edf , param_t & param )
       ipc_param.gate_use_quantile = true;
       ipc_param.gate_quantile = param.requires_dbl( "q" );
       if ( ! std::isfinite(ipc_param.gate_quantile) || ipc_param.gate_quantile < 0.0 || ipc_param.gate_quantile > 1.0 )
-        Helper::halt( "IPC q must be finite and between 0 and 1" );
+        Helper::halt( "IPC q must be finite and between 0 and 1, but found: " + Helper::dbl2str( ipc_param.gate_quantile ) );
     }
   if ( param.has( "th" ) )
     {
       ipc_param.gate_use_quantile = false;
       ipc_param.gate_abs = param.requires_dbl( "th" );
-      if ( ! std::isfinite(ipc_param.gate_abs) || ipc_param.gate_abs < 0 ) Helper::halt("IPC th must be finite and nonnegative");
+      if ( ! std::isfinite(ipc_param.gate_abs) || ipc_param.gate_abs < 0 ) Helper::halt("IPC th must be finite and nonnegative, but found: " + Helper::dbl2str( ipc_param.gate_abs ) );
     }
   if ( param.has( "edge" ) )
     {
       ipc_param.edge_drop_sec = param.requires_dbl( "edge" );
       if ( ! std::isfinite(ipc_param.edge_drop_sec) || ipc_param.edge_drop_sec < 0.0 || ! std::isfinite(ipc_param.edge_drop_sec * sr) )
-        Helper::halt( "IPC edge must be finite and nonnegative" );
+        Helper::halt( "IPC edge must be finite and nonnegative, but found: " + Helper::dbl2str( ipc_param.edge_drop_sec ) );
     }
 
   const bool lag_output = param.has( "w" );
@@ -262,7 +262,7 @@ void dsptools::ipc( edf_t & edf , param_t & param )
   const double lag_seconds = lag_output ? param.requires_dbl("w") : 0;
   if ( ! std::isfinite(lag_seconds) || lag_seconds < 0 ||
        ! std::isfinite(lag_seconds * sr) || lag_seconds * sr >= std::numeric_limits<int>::max() - 1 )
-    Helper::halt("IPC w must be finite, nonnegative, and representable as a sample lag");
+    Helper::halt("IPC w must be finite, nonnegative, and representable as a sample lag, but found: " + Helper::dbl2str( lag_seconds ) );
   const int max_lag = std::llround(lag_seconds * sr);
 
   // channel(s) to add

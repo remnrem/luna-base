@@ -504,7 +504,7 @@ int suds_indiv_t::proc_build_feature_matrix( suds_helper_t * helper )
     ? helper->param.requires_dbl( "segment-overlap" ) : 2 ;
   
   if ( helper->edf.timeline.epoch_length() < fft_segment_size )
-    Helper::halt( "Welch segment size (segment-sec) cannot be greater than epoch length" );
+    Helper::halt( "Welch segment size (segment-sec=" + Helper::dbl2str( fft_segment_size ) + ") cannot be greater than epoch length (" + Helper::dbl2str( helper->edf.timeline.epoch_length() ) + ")" );
   
   window_function_t window_function = WINDOW_TUKEY50;	   
   if      ( helper->param.has( "no-window" ) ) window_function = WINDOW_NONE;

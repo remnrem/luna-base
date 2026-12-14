@@ -281,7 +281,7 @@ combine_emg_t::combine_emg_t( edf_t & edf , param_t & param )
   const double fs = edf.header.sampling_freq( cand_n[0] );
   for ( int i = 1 ; i < nc ; ++i )
     if ( std::fabs( edf.header.sampling_freq( cand_n[i] ) - fs ) > 1e-4 )
-      Helper::halt( "requires all candidate channels to have the same sample rate" );
+      Helper::halt( "requires all candidate channels to have the same sample rate: " + cand_lab[0] + " is " + Helper::dbl2str( fs ) + " Hz but " + cand_lab[i] + " is " + Helper::dbl2str( edf.header.sampling_freq( cand_n[i] ) ) + " Hz" );
   if ( fs <= 0 ) Helper::halt( "invalid sample rate" );
 
   for ( int i = 0 ; i < nc ; ++i ) ensure_uV( edf , cand_n[i] );

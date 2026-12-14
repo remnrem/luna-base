@@ -614,12 +614,12 @@ void cpt_wrapper( param_t & param )
 
 		      // freqs
 		      double ff;
-		      if ( ! Helper::str2dbl( ii3->first , &ff ) ) Helper::halt( "problem with F non-numeric value" );
+		      if ( ! Helper::str2dbl( ii3->first , &ff ) ) Helper::halt( "problem with F non-numeric value, but found: " + ii3->first );
 		      col2f[ col_name ] = ff;
 
 		      // time
 		      double tt;
-		      if ( ! Helper::str2dbl( ii4->first , &tt ) ) Helper::halt( "problem with T non-numeric value" );
+		      if ( ! Helper::str2dbl( ii4->first , &tt ) ) Helper::halt( "problem with T non-numeric value, but found: " + ii4->first );
 		      col2t[ col_name ] = tt;
 
 		      // vars

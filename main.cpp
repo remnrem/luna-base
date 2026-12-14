@@ -2366,15 +2366,15 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
 	  
 	  std::vector<std::string> tok = Helper::parse( term , "/" );
 	  if ( tok.size() != 2 )
-	    Helper::halt( "expecting n/m format ID specification: use id= if the ID contains '/'" );
+	    Helper::halt( "expecting n/m format ID specification (found: " + term + "): use id= if the ID contains '/'" );
 	  
 	  int n = 0 , m = 0;
 	  if ( ! Helper::str2int( tok[0] , &n ) )
-	    Helper::halt( "expecting integer n/m format for sample specification" );
+	    Helper::halt( "expecting integer n/m format for sample specification, but found: " + term );
 	  if ( ! Helper::str2int( tok[1] , &m ) )
-	    Helper::halt( "expecting integer n/m format for sample specification" );
+	    Helper::halt( "expecting integer n/m format for sample specification, but found: " + term );
 	  if ( n < 1 || m < 1 || n > m )
-	    Helper::halt( "expecting integer n/m format for sample specification, n & m >= 1 and n <= m" );
+	    Helper::halt( "expecting integer n/m format for sample specification, n & m >= 1 and n <= m, but found: " + term );
 	  
 	  int s1 = 0, s2 = 0;
 	  bool okay = Helper::sl_slicer( cmd_t::input , n , m , &s1, &s2 );
@@ -2490,7 +2490,7 @@ void include_param_file( const std::string & paramfile )
 	      
 	      if ( last_grp == "" ) last_grp = line;
 	      else if ( last_grp != line )
-		Helper::halt( "cannot nest +group/-group lines" );
+		Helper::halt( "cannot nest +group/-group lines: found " + line + " while still inside " + last_grp );
 	      else last_grp = "";
 	      
 	      bool has_grp =
@@ -3347,18 +3347,18 @@ int parse_ascii_fs_arg( const std::string & raw )
   if ( raw.find( '/' ) == std::string::npos )
     {
       if ( Helper::str2int( raw , &fs ) ) return fs;
-      Helper::halt( "--fs requires an integer or rational value (e.g. 200, -15, 1/15, 4/60)" );
+      Helper::halt( "--fs requires an integer or rational value (e.g. 200, -15, 1/15, 4/60), but found: " + raw );
     }
 
   std::vector<std::string> tok = Helper::quoted_parse( raw , "/" );
   if ( tok.size() != 2 )
-    Helper::halt( "--fs requires an integer or rational value (e.g. 200, -15, 1/15, 4/60)" );
+    Helper::halt( "--fs requires an integer or rational value (e.g. 200, -15, 1/15, 4/60), but found: " + raw );
 
   int num = 0;
   int den = 0;
 
   if ( ! Helper::str2int( tok[0] , &num ) || ! Helper::str2int( tok[1] , &den ) )
-    Helper::halt( "--fs requires an integer or rational value (e.g. 200, -15, 1/15, 4/60)" );
+    Helper::halt( "--fs requires an integer or rational value (e.g. 200, -15, 1/15, 4/60), but found: " + raw );
 
   if ( num <= 0 || den <= 0 )
     Helper::halt( "--fs rational values must have positive numerator and denominator" );

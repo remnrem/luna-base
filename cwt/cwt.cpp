@@ -431,7 +431,7 @@ void CWT::run_wrapped()
 
 namespace {
 
-typedef std::tuple<int,int,double,double,double,int> wavelet_key_t; // mode, srate, fc, fb|fwhm, wlen, length
+typedef std::tuple<int,double,double,double,double,int> wavelet_key_t; // mode, srate, fc, fb|fwhm, wlen, length
 
 struct wavelet_cache_t {
   std::mutex mutex;
@@ -525,16 +525,8 @@ void CWT::store_fast( const int fi , const dcomp * conv , const bool keep_comple
   if ( keep_complex )
     conv_complex[fi].assign( conv , conv + n );
 
-  // power |X|^2, averaged over trials
   std::vector<double> & power = rawpower[fi];
-  power.assign( num_pnts , 0 );
-  for ( int i = 0; i < num_pnts; ++i )
-    {
-      double x = 0;
-      for ( int t = 0; t < num_trials; ++t )
-	x += std::norm( conv[ i + t * num_pnts ] );
-      power[i] = num_trials > 1 ? x / (double)num_trials : x;
-    }
+  compute_power( conv , power );
 
   // whole-trace mean, the reference for dB in result()
   double b = 0;
@@ -543,20 +535,46 @@ void CWT::store_fast( const int fi , const dcomp * conv , const bool keep_comple
 }
 
 
-void CWT::run_fast()
+void CWT::compute_power(const dcomp * conv, std::vector<double> & power) const
+{
+  // power |X|^2, averaged over trials
+  power.assign( num_pnts , 0 );
+  for ( int i = 0; i < num_pnts; ++i )
+    {
+      double x = 0;
+      for ( int t = 0; t < num_trials; ++t )
+	x += std::norm( conv[ i + t * num_pnts ] );
+      power[i] = num_trials > 1 ? x / (double)num_trials : x;
+    }
+}
+
+void CWT::for_each_power(const std::function<void(int, std::vector<double> &)> & visit)
+{
+  ran_legacy = false;
+  run_fast( visit );
+}
+
+void CWT::run_fast(const std::function<void(int, std::vector<double> &)> & visit)
 {
   eegpower.clear();
+  conv_complex.clear();
+  std::vector<double> row;
   rawpower.assign( num_frex , std::vector<double>() );
   ph.assign( num_frex , std::vector<double>() );
   baseline.assign( num_frex , 0 );
   if ( store_real_imag ) conv_complex.assign( num_frex , std::vector<dcomp>() );
 
   std::vector<dcomp> eegfftX;
+  double timeframe = 0;
   for ( int fi = 0; fi < num_frex; fi++ )
     {
       // as legacy: timeline per wavelet (fixed window under alt_spec)
-      if ( ! alt_spec ) set_timeframe( fc[fi] );
-      else set_timeframe( 50.0 / wlen[fi] );
+      const double current_timeframe = alt_spec ? 50.0 / wlen[fi] : fc[fi];
+      if ( current_timeframe != timeframe )
+        {
+          set_timeframe( current_timeframe );
+          timeframe = current_timeframe;
+        }
 
       if ( eegfftX.size() != n_conv_pow2 )
         eegfftX = data_spectrum( *data , n_conv_pow2 );
@@ -573,7 +591,13 @@ void CWT::run_fast()
       if ( offset < 0 || std::size_t(offset) + data->size() > convolution.size() )
         Helper::halt( "invalid CWT convolution geometry" );
 
-      store_fast( fi , convolution.data() + offset , store_real_imag );
+      if ( visit )
+        {
+          compute_power( convolution.data() + offset , row );
+          visit( fi , row );
+        }
+      else
+        store_fast( fi , convolution.data() + offset , store_real_imag );
     }
 }
 

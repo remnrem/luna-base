@@ -49,9 +49,9 @@ cfc_t::cfc_t( const std::vector<double> & d ,
 	      const double ripple )
   : d(d), a1(a1), a2(a2), b1(b1), b2(b2), sr(sr), tw(tw), ripple(ripple)
 { 
-  if ( a2 <= a1 ) Helper::halt("cfc: invalid lower frequency band");
-  if ( b2 <= b1 ) Helper::halt("cfc: invalid upper frequency band");
-  if ( a2 >= b1 ) Helper::halt("cfc: invalid lower/upper frequency band combination");
+  if ( a2 <= a1 ) Helper::halt("cfc: invalid lower frequency band (upper edge must exceed lower edge): " + Helper::dbl2str( a1 ) + "-" + Helper::dbl2str( a2 ) );
+  if ( b2 <= b1 ) Helper::halt("cfc: invalid upper frequency band (upper edge must exceed lower edge): " + Helper::dbl2str( b1 ) + "-" + Helper::dbl2str( b2 ) );
+  if ( a2 >= b1 ) Helper::halt("cfc: lower band (a) must lie entirely below the upper band (b), but found a=" + Helper::dbl2str( a1 ) + "-" + Helper::dbl2str( a2 ) + " and b=" + Helper::dbl2str( b1 ) + "-" + Helper::dbl2str( b2 ) );
 
 }
 
@@ -67,7 +67,7 @@ void dsptools::cfc( edf_t & edf , param_t & param )
   if ( ! param.has( "b" ) ) Helper::halt( "CFC requires a=lwr,upr b=lwr,upr" );
   std::vector<double> fa = param.dblvector("a");
   std::vector<double> fb = param.dblvector("b");
-  if ( fa.size() != 2 || fb.size() !=2 ) Helper::halt( "CFC requires a=lwr,upr b=lwr,upr" );
+  if ( fa.size() != 2 || fb.size() !=2 ) Helper::halt( "CFC requires two values each for a=lwr,upr and b=lwr,upr, but found " + Helper::int2str( (int)fa.size() ) + " and " + Helper::int2str( (int)fb.size() ) );
 
 
   //

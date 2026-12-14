@@ -817,8 +817,8 @@ std::vector<double> pdc_obs_t::entropy() const
 void pdc_t::entropy_heuristic( int m_min , int m_max , int t_min , int t_max , bool by_cat )
 {
 
-  if ( m_min < 2 || m_max > 7 ) Helper::halt("invalid m ranges");
-  if ( t_min < 1 || t_max > 5 ) Helper::halt("invalid t ranges");
+  if ( m_min < 2 || m_max > 7 ) Helper::halt( "invalid m range (expecting 2 to 7): " + Helper::int2str( (int)m_min ) + " to " + Helper::int2str( (int)m_max ) );
+  if ( t_min < 1 || t_max > 5 ) Helper::halt( "invalid t range (expecting 1 to 5): " + Helper::int2str( (int)t_min ) + " to " + Helper::int2str( (int)t_max ) );
   
   const int n = obs.size();
   if ( n == 0 ) Helper::halt( "no time series loaded" );

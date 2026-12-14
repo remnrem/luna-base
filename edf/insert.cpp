@@ -193,7 +193,7 @@ edf_inserter_t::edf_inserter_t( edf_t & edf , param_t & param )
   std::vector<std::string> pairs = param.strvector( "pairs" );
 
   if ( pairs.size() == 0 || pairs.size() % 2 )
-    Helper::halt( "expecting an even number of channels pairs=sig1,sig2,sig1,sig2,... (or run in insert mode with offset= arg)" );
+    Helper::halt( "expecting an even number of channels pairs=sig1,sig2,sig1,sig2,... (or run in insert mode with offset= arg), but found: " + Helper::int2str( (int)pairs.size() ) + " channels" );
 
   const int np = pairs.size() / 2;
 
@@ -227,7 +227,7 @@ edf_inserter_t::edf_inserter_t( edf_t & edf , param_t & param )
   const bool user_end   = param.has( "end" );
   double ylen_sec = param.has( "len" ) ? param.requires_dbl( "len" ) : 300;
   double yinc_sec = param.has( "inc" ) ? param.requires_dbl( "inc" ) : 60;
-  if ( yinc_sec <= 0 ) Helper::halt( "inc must be greater than 0" );
+  if ( yinc_sec <= 0 ) Helper::halt( "inc must be greater than 0, but found: " + Helper::dbl2str( yinc_sec ) );
   const int ysteps = param.has( "steps" ) ? param.requires_int( "steps" ) : INT_MAX;
   const double min_peak = param.has( "min-peak" ) ? param.requires_dbl( "min-peak" ) : 0.3;
   const bool do_warn = ! param.has( "no-warn" );
@@ -237,9 +237,9 @@ edf_inserter_t::edf_inserter_t( edf_t & edf , param_t & param )
   const double fit_outlier_sd = param.has( "fit-outlier-sd" ) ? param.requires_dbl( "fit-outlier-sd" ) : 3.0;
   const int fit_outlier_passes = param.has( "fit-outlier-passes" ) ? param.requires_int( "fit-outlier-passes" ) : 2;
   if ( fit_outlier_sd <= 0 )
-    Helper::halt( "fit-outlier-sd must be > 0" );
+    Helper::halt( "fit-outlier-sd must be > 0, but found: " + Helper::dbl2str( fit_outlier_sd ) );
   if ( fit_outlier_passes < 0 )
-    Helper::halt( "fit-outlier-passes must be >= 0" );
+    Helper::halt( "fit-outlier-passes must be >= 0, but found: " + Helper::int2str( (int)fit_outlier_passes ) );
   const bool auto_try_mode = param.has( "auto-try" );
   const bool manual_try_windows = param.has( "try-start" ) || param.has( "try-len" ) || param.has( "try-inc" );
   const bool try_windows = auto_try_mode || manual_try_windows;
@@ -251,7 +251,7 @@ edf_inserter_t::edf_inserter_t( edf_t & edf , param_t & param )
   const double filt_low  = param.has( "filt-low" )  ? param.requires_dbl( "filt-low" )  : 0.5;
   const double filt_high = param.has( "filt-high" ) ? param.requires_dbl( "filt-high" ) : 15.0;
   if ( do_filter && filt_low >= filt_high )
-    Helper::halt( "filt-low must be less than filt-high" );
+    Helper::halt( "filt-low (" + Helper::dbl2str( filt_low ) + ") must be less than filt-high (" + Helper::dbl2str( filt_high ) + ")" );
   if ( do_filter && filt_high >= sr / 2.0 )
     Helper::halt( "filt-high must be less than Nyquist (" + Helper::dbl2str( sr/2.0 ) + " Hz)" );
 
@@ -277,7 +277,7 @@ edf_inserter_t::edf_inserter_t( edf_t & edf , param_t & param )
     {
       offsets = param.dblvector( "offset-range" );
       if ( offsets.size() != 2 || offsets[1] <= offsets[0] )
-	Helper::halt( "expecting offset-range=min,max" );
+	Helper::halt( "expecting offset-range=min,max with min < max, but found: " + Helper::stringize( offsets ) );
       logger << "  using absolute user offset-range: " << offsets[0] << " to " << offsets[1] << " seconds\n";
       if ( header_offset_valid )
 	logger << "  note: user offset-range is absolute; header-derived offset "
@@ -290,7 +290,7 @@ edf_inserter_t::edf_inserter_t( edf_t & edf , param_t & param )
 	Helper::halt( "offset-margin requires valid EDF header start times in both files" );
       const double margin = param.requires_dbl( "offset-margin" );
       if ( margin <= 0 )
-	Helper::halt( "offset-margin must be > 0" );
+	Helper::halt( "offset-margin must be > 0, but found: " + Helper::dbl2str( margin ) );
       offsets.push_back( header_offset - margin );
       offsets.push_back( header_offset + margin );
       logger << "  using header-derived offset with user margin: "

@@ -50,14 +50,14 @@ void dsptools::pac( edf_t & edf , param_t & param )
   for (int i=0;i<sf4p.size();i++) 
     {
       double x;
-      if ( ! Helper::str2dbl( sf4p[i] , &x ) ) Helper::halt( "not valid freq for ph=" );
+      if ( ! Helper::str2dbl( sf4p[i] , &x ) ) Helper::halt( "not a valid frequency for ph=: " + sf4p[i] );
       f4p.push_back( x );
     }		
 			       
   for (int i=0;i<sf4a.size();i++) 
     {
       double x;
-      if ( ! Helper::str2dbl( sf4a[i] , &x ) ) Helper::halt( "not valid freq for amp=" );
+      if ( ! Helper::str2dbl( sf4a[i] , &x ) ) Helper::halt( "not a valid frequency for amp=: " + sf4a[i] );
       f4a.push_back( x );
     }		
   

@@ -67,7 +67,7 @@ void dsptools::psi_wrapper( edf_t & edf , param_t & param )
   int sr = Fs[ 0 ];
   for (int s=1;s<ns;s++)
     if ( Fs[s] != sr )
-      Helper::halt( "all sampling rates must be similar for PSI" );
+      Helper::halt( "all sampling rates must be the same for PSI: " + signals.label(0) + " is " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz" );
   
   //
   // Epoch or whole trace?

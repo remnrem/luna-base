@@ -479,7 +479,7 @@ void fit_impl( param_t & param, const format_t & format )
   const std::string corr_file = param.has( "corr-matrix" )
     ? param.requires( "corr-matrix" ) : "";
   const int requested_nc = param.has( "nc" ) ? param.requires_int( "nc" ) : 10;
-  if ( requested_nc < 1 ) Helper::halt( "nc must be positive" );
+  if ( requested_nc < 1 ) Helper::halt( "nc must be positive, but found: " + Helper::int2str( (int)requested_nc ) );
   const std::vector<row_t> rows = read_rows( files, format );
 
   std::set<std::string> name_set;
@@ -1255,7 +1255,7 @@ static void fit_hdstats_panels( param_t & param )
   if ( files.empty() ) Helper::halt("--hdstats-pc requires data=<feature files>");
   const auto rows=read_rows(files,hdstats_format);
   const int default_nc=param.has("nc") ? param.requires_int("nc") : 1;
-  if ( default_nc<1 ) Helper::halt("nc must be positive");
+  if ( default_nc<1 ) Helper::halt( "nc must be positive, but found: " + Helper::int2str( (int)default_nc ) );
   std::vector<fitted_panel_t> panels;
   for ( const auto & def : panel_definitions() )
     {
@@ -1338,7 +1338,7 @@ static void fit_json_hdstats_panels( param_t & param )
   if ( param.has("nc") )
     {
       const int nc = param.requires_int("nc");
-      if ( nc < 1 ) Helper::halt("nc must be positive");
+      if ( nc < 1 ) Helper::halt( "nc must be positive, but found: " + Helper::int2str( (int)nc ) );
       for ( int i = 0; i < (int)layout.panels.size(); ++i )
         {
           layout.panels[i].n_components = nc;
@@ -1348,7 +1348,7 @@ static void fit_json_hdstats_panels( param_t & param )
   const bool rotate = param.yesno("rotate",true);
   const std::string pc_select_stage = param.has("pc-select-stage") ? param.requires("pc-select-stage") : "pre-rotation";
   if ( pc_select_stage != "pre-rotation" && pc_select_stage != "post-rotation" )
-    Helper::halt("pc-select-stage must be pre-rotation or post-rotation");
+    Helper::halt( "pc-select-stage must be pre-rotation or post-rotation, but found: " + pc_select_stage );
   const bool post_rotation_selection = pc_select_stage == "post-rotation";
   if ( post_rotation_selection && !rotate )
     Helper::halt("pc-select-stage=post-rotation requires rotate=T");
@@ -1743,7 +1743,7 @@ std::vector<hdstats_pc::component_score_t> hdstats_pc::project_components(
     const std::string & file, const feature_map_t & features, const double min_loading )
 {
   if ( ! std::isfinite(min_loading) || min_loading < 0.0 )
-    Helper::halt("pc-min-loading must be a finite non-negative value");
+    Helper::halt( "pc-min-loading must be a finite non-negative value, but found: " + Helper::dbl2str( min_loading ) );
   feature_map_t effective_features = features;
   derive_nrem_features(&effective_features);
   if ( is_json_hdstats_model(file) ) return project_json_components(file,effective_features,min_loading);
@@ -1798,7 +1798,7 @@ void hdstats_pc::describe( const std::string & file, std::ostream & out, const d
                            const std::string & descriptor )
 {
   if ( ! std::isfinite(min_loading) || min_loading < 0.0 )
-    Helper::halt("min-loading must be a finite non-negative value");
+    Helper::halt( "min-loading must be a finite non-negative value, but found: " + Helper::dbl2str( min_loading ) );
   if ( is_json_hdstats_model(file) )
     { describe_json_model(file,out,min_loading,descriptor); return; }
   if ( ! descriptor.empty() ) Helper::halt("HDSTATS descriptors are supported for self-contained JSON models only");

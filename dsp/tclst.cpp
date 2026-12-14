@@ -55,7 +55,7 @@ void dsptools::tclst( edf_t & edf , param_t & param )
   std::vector<double> Fs = edf.header.sampling_freq( signals );  
   for (int s=1;s<Fs.size();s++) 
     if ( Fs[s] != Fs[0] ) 
-      Helper::halt( "sample rates must be similar across signals for TCLST" );
+      Helper::halt( "sample rates must be the same across signals for TCLST: " + signals.label(0) + " is " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz" );
   
 
   // --------------------------------------------------------------------------------
@@ -112,7 +112,7 @@ void dsptools::tclst( edf_t & edf , param_t & param )
     }
 
   if ( k1 > k2 || k1 < 0 || k2 < 0 )
-    Helper::halt( "bad specification of k/k1/k2" );
+    Helper::halt( "bad specification of k/k1/k2 (need 0 <= k1 <= k2): k1=" + Helper::int2str( (int)k1 ) + " k2=" + Helper::int2str( (int)k2 ) );
 
   // hierarchical complete-linkage clustering
   // (if -1, use silhouette, and replace hcK w/ selected value)
@@ -154,7 +154,7 @@ void dsptools::tclst( edf_t & edf , param_t & param )
   const double half_window2 = param.has( "w" ) ? param.requires_dbl( "w" ) : param.requires_dbl( "w2" );
 
   if ( half_window1 < 0 || half_window2 < 0 || half_window1 + half_window2 == 0 )
-    Helper::halt( "invalid windows (w, w1 and/or w2) " );
+    Helper::halt( "invalid windows (w, w1 and/or w2 must be non-negative, and not both zero): w1=" + Helper::dbl2str( half_window1 ) + " w2=" + Helper::dbl2str( half_window2 ) );
 
   const int half_points1 = half_window1 * Fs[0] ;
   const int half_points2 = half_window2 * Fs[0] ;
@@ -205,7 +205,7 @@ void dsptools::tclst( edf_t & edf , param_t & param )
   
   const double f_lwr = filter ? param.requires_dbl( "f-lwr" ) : 0 ;
   const double f_upr = filter ? param.requires_dbl( "f-upr" ) : 100 ;
-  if ( f_lwr >= f_upr ) Helper::halt( "f-lwr must be lower than f-upr" );
+  if ( f_lwr >= f_upr ) Helper::halt( "f-lwr (" + Helper::dbl2str( f_lwr ) + ") must be lower than f-upr (" + Helper::dbl2str( f_upr ) + ")" );
   const double fir_ripple = param.has( "ripple" ) ? param.requires_dbl( "ripple" ) : 0.01;
   const double fir_tw = param.has( "tw" ) ? param.requires_dbl( "tw" ) : 0.5;
 
@@ -406,7 +406,7 @@ void dsptools::tclst( edf_t & edf , param_t & param )
       // --------------------------------------------------------------------------------
       
       if ( verbose_interval >= ni )
-	Helper::halt( "bad report=interval specified" );
+	Helper::halt( "bad report=interval specified: " + Helper::int2str( (int)verbose_interval ) + ", but there are only " + Helper::int2str( (int)ni ) + " intervals" );
       
       Eigen::MatrixXd P0, X0, F0;
       if ( verbose_interval >= 0 )

@@ -228,7 +228,7 @@ void plm::plm_param_t::parse( param_t & param )
       const std::string m = Helper::toupper( param.value( "method" ) );
       if ( m == "WASM" ) detector = DET_WASM;
       else if ( m == "ADAPTIVE" ) detector = DET_ADAPTIVE;
-      else Helper::halt( "LM: method must be 'wasm' or 'adaptive'" );
+      else Helper::halt( "LM: method must be 'wasm' or 'adaptive', but found: " + param.value( "method" ) );
     }
 
   if ( param.has( "onset" ) )      onset = param.requires_dbl( "onset" );

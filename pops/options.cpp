@@ -293,7 +293,7 @@ void pops_opt_t::set_options( param_t & param )
 
   posterior_resolution = param.has( "resolution" ) ? param.requires_int( "resolution" ) : 30;
   if ( posterior_resolution != 30 && posterior_resolution != 5 )
-    Helper::halt( "resolution must be 30 or 5" );
+    Helper::halt( "resolution must be 30 or 5, but found: " + Helper::int2str( (int)posterior_resolution ) );
 
   emit_pp = param.has( "emit-pp" ) ? param.yesno( "emit-pp" ) : false;
   posterior_channels = "";
@@ -313,14 +313,14 @@ void pops_opt_t::set_options( param_t & param )
            posterior_channels != "STAGE1" &&
            posterior_channels != "CODA" &&
            posterior_channels != "BOTH" )
-        Helper::halt( "posterior-channels must be one of E, CODA or BOTH" );
+        Helper::halt( "posterior-channels must be one of E, CODA or BOTH, but found: " + posterior_channels );
     }
 
   if ( param.has( "posterior-prefix" ) )
     {
       std::vector<std::string> tok = param.strvector( "posterior-prefix" );
       if ( tok.size() < 1 || tok.size() > 2 )
-        Helper::halt( "posterior-prefix expects PREFIX or STG1_PREFIX,CODA_PREFIX" );
+        Helper::halt( "posterior-prefix expects PREFIX or STG1_PREFIX,CODA_PREFIX, but found: " + param.value( "posterior-prefix" ) );
       posterior_prefix_stage1 = tok[0];
       posterior_prefix_coda = tok.size() == 2 ? tok[1] : tok[0];
     }
@@ -412,7 +412,7 @@ void pops_opt_t::set_options( param_t & param )
   if ( param.has( "fix" ) )
     {
       fixed_n = param.intvector( "fix" );
-      if ( fixed_n.size() != 5 ) Helper::halt( "expecting 5 values for fix=W,R,NR..." );
+      if ( fixed_n.size() != 5 ) Helper::halt( "expecting 5 values for fix=W,R,NR..., but found: " + Helper::int2str( (int)fixed_n.size() ) + " values" );
       sample_fixed_n = true;
     }
   
@@ -426,14 +426,14 @@ void pops_opt_t::set_options( param_t & param )
       std::vector<std::string> tok = Helper::parse( param.value( "alias" ) , "|" );
       
       if ( tok.size() != 2 ) 
-	Helper::halt( "bad format for alias=main,main2,...|second,second2,..." );
+	Helper::halt( "bad format for alias=main,main2,...|second,second2,..., but found: " + param.value( "alias" ) );
       
       // primary1,primary2,...|secondary1,secondary2,...
       // i.e. both sides should have same number of elements
       std::vector<std::string> pri = Helper::parse( tok[0] , "," );
       std::vector<std::string> sec = Helper::parse( tok[1] , "," );
       if ( pri.size() != sec.size() )
-	Helper::halt( "bad format for alias=main,main2,...|second,second2,..." );
+	Helper::halt( "bad format for alias=main,main2,...|second,second2,..., but found: " + param.value( "alias" ) );
       
       
       // but to map multiple aliases, can do =
@@ -463,12 +463,12 @@ void pops_opt_t::set_options( param_t & param )
       std::vector<std::string> tok = param.strvector( "replace" );
       
       if ( tok.size() % 2 != 0 )
-	Helper::halt( "expecting replace=old,new(,old,new) - i.e. an even number of args" );
+	Helper::halt( "expecting replace=old,new(,old,new) - i.e. an even number of args, but found: " + Helper::int2str( (int)tok.size() ) + " args" );
       
       for (int i=0; i<tok.size(); i+=2 )
 	{
 	  if (  tok[i] == tok[i+1] )
-	    Helper::halt( "invalid replacement (same label)" );
+	    Helper::halt( "invalid replacement (same label), but found: " + tok[i] );
 	  replacements[ tok[i] ] = tok[i+1];
 	  replacements_rmap[ tok[i+1] ] = tok[i];	  
 	}

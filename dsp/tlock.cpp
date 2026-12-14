@@ -53,7 +53,7 @@ void dsptools::tlock( edf_t & edf , param_t & param )
   
   for (int s=1;s<Fs.size();s++) 
     if ( Fs[s] != Fs[0] ) 
-      Helper::halt( "sample rates must be similar across signals for TLOCK" );
+      Helper::halt( "sample rates must be the same across signals for TLOCK: " + signals.label(0) + " is " + Helper::dbl2str( Fs[0] ) + " Hz but " + signals.label(s) + " is " + Helper::dbl2str( Fs[s] ) + " Hz" );
   
   
   //
@@ -144,7 +144,7 @@ void dsptools::tlock( edf_t & edf , param_t & param )
   //
   
   const double half_window = by_epoch ? 0 : param.requires_dbl( "w" );
-  if ( (!by_epoch) && half_window <= 0 ) Helper::halt( "w must be a positive number" );
+  if ( (!by_epoch) && half_window <= 0 ) Helper::halt( "w must be a positive number, but found: " + Helper::dbl2str( half_window ) );
 
   
   
@@ -155,7 +155,7 @@ void dsptools::tlock( edf_t & edf , param_t & param )
   const double norm_pct = param.has( "np" ) ? param.requires_dbl( "np" ) : -1 ;
 
   if ( norm_pct > 0.5 )
-    Helper::halt( "expecting np between 0 and 0.5" );
+    Helper::halt( "expecting np between 0 and 0.5, but found: " + Helper::dbl2str( norm_pct ) );
   
   const bool zero_trace = param.has( "zero" ) ? param.yesno( "zero" ) : false ; 
   
@@ -763,7 +763,7 @@ void tlock_t::epoch_builder( const int slot )
 	{
 	  //std::cout << " np = " << np << " np1 " << np1 << "\n";
 	  if ( abs( np - np1 ) > 1 )
-	    Helper::halt( "cannot have variable-sized epochs in TLOCK" );
+	    Helper::halt( "cannot have variable-sized epochs in TLOCK: found epochs of " + Helper::int2str( (int)np ) + " and " + Helper::int2str( (int)np1 ) + " samples" );
 	}
       
       // otherwise, add this interval to the tlock 	      
@@ -961,7 +961,7 @@ void tlock_t::add( const std::vector<double> * x ,
 	{
 	  // expect radians, -PI .. +PI
 	  double deg = ( M_PI + (*x)[i] ) * 180.0 / M_PI;
-	  if ( deg < 0 || deg > 360 ) Helper::halt( "value not a valid angle" );
+	  if ( deg < 0 || deg > 360 ) Helper::halt( "value not a valid angle (expecting radians, -pi to +pi): " + Helper::dbl2str( (*x)[i] ) );
 	  int ia = deg / wa;
 	  if ( ia == angle_bins ) ia = 0;
 	  // store index

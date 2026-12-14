@@ -264,8 +264,8 @@ void dfa_t::set_windows( double sr1 , double l , int mexp , int c )
 void dfa_t::set_windows_seconds( double sr1 , double lwr_sec , double upr_sec , int c )
 {
   sr = sr1;
-  if ( c < 2 ) Helper::halt( "bad DFA values" );
-  if ( lwr_sec <= 0 || upr_sec <= 0 || upr_sec <= lwr_sec ) Helper::halt( "bad DFA min/max values" );
+  if ( c < 2 ) Helper::halt( "bad DFA values: the number of scales must be at least 2, but found " + Helper::int2str( (int)c ) );
+  if ( lwr_sec <= 0 || upr_sec <= 0 || upr_sec <= lwr_sec ) Helper::halt( "bad DFA min/max window values (need 0 < min < max seconds): " + Helper::dbl2str( lwr_sec ) + " / " + Helper::dbl2str( upr_sec ) );
 
   w.resize( c );
   t.resize( c );
@@ -283,13 +283,13 @@ void dfa_t::set_windows_seconds( double sr1 , double lwr_sec , double upr_sec , 
 void dfa_t::set_windows_classical( double sr1 , int np , int c )
 {
   sr = sr1;
-  if ( c < 2 ) Helper::halt( "bad DFA values" );
-  if ( np < 16 ) Helper::halt( "bad DFA trace length for classical grid" );
+  if ( c < 2 ) Helper::halt( "bad DFA values: the number of scales must be at least 2, but found " + Helper::int2str( (int)c ) );
+  if ( np < 16 ) Helper::halt( "DFA trace too short for the classical grid: need at least 16 samples, but found " + Helper::int2str( (int)np ) );
 
   const int lwr = 4;
   const int upr = np / 4;
 
-  if ( upr < lwr ) Helper::halt( "bad DFA trace length for classical grid" );
+  if ( upr < lwr ) Helper::halt( "DFA trace too short for the classical grid: " + Helper::int2str( (int)np ) + " samples" );
 
   std::set<int> windows;
 

@@ -222,7 +222,7 @@ void dsptools::rolling_standardize( edf_t & edf , param_t & param )
   const double w = param.requires_dbl( "w" );
 
   if ( w < 1 )
-    Helper::halt( "w must be at least 1 second" );
+    Helper::halt( "w must be at least 1 second, but found: " + Helper::dbl2str( w ) );
   
   // get signals
   signal_list_t signals = edf.header.signal_list( param.value( "sig" ) );

@@ -1813,7 +1813,7 @@ void pops_indiv_t::level1( edf_t & edf )
 	const std::string lib      = spec.arg.find( "lib" )->second;
 	int step_sec = 300;
 	if ( ! Helper::str2int( spec.arg.find( "step" )->second , &step_sec ) )
-	  Helper::halt( "bad SFM step= value" );
+	  Helper::halt( "bad SFM step= value (expecting an integer number of seconds): " + spec.arg.find( "step" )->second );
 
 	const std::string group_key = sig_list + "|" + modality + "|" + path + "|" + lib + "|" + Helper::int2str( step_sec );
 	if ( sfm_done.find( group_key ) != sfm_done.end() ) continue;

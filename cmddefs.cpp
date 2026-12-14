@@ -5786,32 +5786,42 @@ void cmddefs_t::init()
             "oscillatory structure varies jointly over frequency and characteristic "
             "time interval or cycle count. It is useful when a simple band-power "
             "summary is too coarse and the target phenomenon spans both time and "
-            "frequency scales." );
+            "frequency scales. Contiguous segments are transformed independently. "
+            "FIP reports mean incremental power over eligible samples, and ZIP reports "
+            "the fraction of retained mass at a frequency." );
 
   add_param( "FIP" , "sig" , "C3,C4" , "Channels to analyse" );
-  add_param( "FIP" , "t-lwr" , "0.1" , "Lower time bound" );
-  add_param( "FIP" , "t-upr" , "4" , "Upper time bound" );
-  add_param( "FIP" , "t-inc" , "0.1" , "Time increment" );
-
-  add_param( "FIP" , "f-lwr" , "0.1" , "Lower frequency bound" );
-  add_param( "FIP" , "f-upr" , "0.1" , "Lower frequency bound" );
-  add_param( "FIP" , "f-inc" , "0.1" , "Frequecy increment (Hz), linear" );
-  add_param( "FIP" , "f-log" , "20" , "Instead of f-inc, uniform on log scale, e.g. 20 steps" );
-
-
-  add_param( "FIP" , "by-cycles" , "" , "Use cycles instead of time" );
-  add_param( "FIP" , "c-lwr" , "1" , "Lower cycle value" );
-  add_param( "FIP" , "c-upr" , "7" , "Upper cycle value" );
-  add_param( "FIP" , "c-inc" , "1" , "Cycle increment" );
-  add_param( "FIP" , "cycles" , "12" , "Set CWT cycles" );
-
-  add_param( "FIP" , "th" , "2" , "Set Z-scale (CWT) threshold" );
-  add_param( "FIP" , "log" , "" , "Log-scale Z (CWT)" );
-  add_param( "FIP" , "norm" , "" , "Set CWT cycles" );
+  add_param( "FIP" , "t-lwr" , "0.1" , "Lower duration bound in seconds" );
+  add_param( "FIP" , "t-upr" , "4" , "Exclusive upper duration bound in seconds" );
+  add_param( "FIP" , "t-inc" , "0.1" , "Duration bin width in seconds" );
+  add_param( "FIP" , "f-lwr" , "1" , "Lower frequency bound in Hz" );
+  add_param( "FIP" , "f-upr" , "20" , "Upper frequency bound in Hz" );
+  add_param( "FIP" , "f-inc" , "1" , "Linear frequency increment in Hz" );
+  add_param( "FIP" , "f-log" , "20" , "Number of log-spaced frequencies, including both bounds" );
+  add_param( "FIP" , "by-cycles" , "" , "Express durations in nominal cycles (duration times center frequency)" );
+  add_param( "FIP" , "c-lwr" , "1" , "Lower duration bound in cycles" );
+  add_param( "FIP" , "c-upr" , "7" , "Exclusive upper duration bound in cycles" );
+  add_param( "FIP" , "c-inc" , "1" , "Duration bin width in cycles" );
+  add_param( "FIP" , "cycles" , "7" , "Use this many cycles to set Morlet width. Omit for frequency-dependent FWHM. Zero selects envelope mode" );
+  add_param( "FIP" , "envelope" , "" , "Analyse spline envelopes and rescaled raw signal in place of the CWT" );
+  add_param( "FIP" , "th" , "0" , "Minimum starting height as a multiple of segment mean after transformations" );
+  add_param( "FIP" , "log" , "" , "Apply signed log(1 + abs(value)) before normalization and thresholding" );
+  add_param( "FIP" , "norm" , "" , "Min-max scale each contiguous segment and frequency to [0,1]" );
+  add_param( "FIP" , "pattern-spectrum" , "" , "Use time-symmetric connected excursions and censor components touching either edge" );
+  add_param( "FIP" , "verbose" , "" , "Log analysed segments and frequencies" );
+  add_param( "FIP" , "annot" , "N2,N3" , "Stratify by annotation class. Assign mass in proportion to overlapping samples, keeping each excursion's full duration. Point annotations have zero exposure" );
+  add_param( "FIP" , "annot-contained" , "" , "Count only excursions fully contained in a single instance of the requested annotation class" );
 
   add_table( "FIP" , "CH,TBIN,F" , "F/I plot" );
-  add_var( "FIP", "CH,TBIN,F" , "FIP" , " FIP value" , VT_REAL );
-  add_var( "FIP", "CH,TBIN,F" , "ZIP" , " ZIP value" , VT_REAL );
+  add_var( "FIP", "CH,TBIN,F" , "FIP" , "Mean incremental power in the duration bin over eligible samples" , VT_REAL );
+  add_var( "FIP", "CH,TBIN,F" , "ZIP" , "Share of retained mass in the duration bin, missing when the row has zero mass" , VT_REAL );
+
+  add_table( "FIP" , "CH,ANNOT,F,TBIN" , "Frequency/interval plot stratified by annotation class" );
+  add_var( "FIP", "CH,ANNOT,F,TBIN", "FIP", "Mean incremental power per eligible annotated sample", VT_REAL );
+  add_var( "FIP", "CH,ANNOT,F,TBIN", "ZIP", "Share of retained mass in the duration bin", VT_REAL );
+  add_table( "FIP" , "CH,ANNOT,F" , "Eligible exposure by annotation class" );
+  add_var( "FIP", "CH,ANNOT,F", "SEC", "Seconds of eligible annotated samples, counting same-class overlap once", VT_REAL );
+  add_var( "FIP", "CH,ANNOT,F", "N", "Number of annotation instances with eligible samples", VT_INT );
 
   //
   // FFT

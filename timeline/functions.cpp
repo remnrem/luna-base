@@ -239,7 +239,7 @@ void timeline_t::annot2signal( const param_t & param )
   // SR of new signals: may be fractional/sub-1Hz (e.g. sr=0.2 with 30s
   // records), but must give an integer number of samples per EDF record
   const double sr = param.requires_dbl( "sr" );
-  if ( sr <= 0 ) Helper::halt( "sr must be positive" );
+  if ( sr <= 0 ) Helper::halt( "sr must be positive, but found: " + Helper::dbl2str( sr ) );
 
   const double nspr_d = sr * edf->header.record_duration;
   const int nspr = (int) std::lround( nspr_d );
@@ -431,7 +431,7 @@ void timeline_t::signal2annot( const param_t & param )
   const int nq = eq ? param.requires_int( "q" ) : 0 ; 
 
   if ( eq && ( nq < 1 || nq > 200 ) )
-    Helper::halt( "q value must be between 2 and 200" );
+    Helper::halt( "q value must be between 1 and 200, but found: " + Helper::int2str( (int)nq ) );
 
   double th = 0;
   if ( etop ) th = param.requires_dbl( "pos" );
@@ -441,7 +441,7 @@ void timeline_t::signal2annot( const param_t & param )
 
   if ( etopp || ebotp )
     if ( th <= 0 || th >= 1 )
-      Helper::halt( "percentile thresholds must be between 0 and 1" );
+      Helper::halt( "percentile thresholds must be between 0 and 1, but found: " + Helper::dbl2str( th ) );
    
   //
   // get encodings (although Q-encodings and topp/botp are signal specific, so do below)
@@ -461,11 +461,11 @@ void timeline_t::signal2annot( const param_t & param )
     {
       // make 'encoding2' style string
       std::vector<double> b = param.dblvector("bins");
-      if ( b.size() != 3 ) Helper::halt( "expecting bins=min,max,n" );
+      if ( b.size() != 3 ) Helper::halt( "expecting bins=min,max,n, but found: " + Helper::int2str( (int)b.size() ) + " values" );
       const int n = b[2];
       const double bmin = b[0];
       const double bmax = b[1];
-      if ( bmin >= bmax || n == 0 ) Helper::halt( "expecting bins=min,max,m" );
+      if ( bmin >= bmax || n == 0 ) Helper::halt( "expecting bins=min,max,n with min < max and n > 0, but found: " + Helper::stringize( b ) );
       const double binc = (b[1] - b[0] ) / (double)n;
       logger << "  setting " << n << " bins of interval size " << binc << "\n";
 
@@ -830,7 +830,7 @@ void timeline_t::signal2annot_cuts( const param_t & param )
   // compared to all other waves
   const bool sel_mag = param.has( "mag-percentile" );
   const double th_mag = sel_mag ? param.requires_dbl( "mag-percentile" ) : 0 ;
-  if ( sel_mag && ( th_mag <= 0 || th_mag > 1 ) ) Helper::halt( "mag-percentile must be between 0 and 1" );
+  if ( sel_mag && ( th_mag <= 0 || th_mag > 1 ) ) Helper::halt( "mag-percentile must be between 0 and 1, but found: " + Helper::dbl2str( th_mag ) );
 
   // norm values and only take is above th_magz
   const bool sel_magz = param.has( "mag-z" );
@@ -3777,7 +3777,7 @@ void timeline_t::annot_crosstabs( const param_t & param )
   if ( do_offset )
     {
       const auto v = param.dblvector( "offset" );
-      if ( v.size() != 3 ) Helper::halt( "AXA expects offset=width,increment,max" );
+      if ( v.size() != 3 ) Helper::halt( "AXA expects offset=width,increment,max, but found: " + Helper::int2str( (int)v.size() ) + " values" );
       if ( ! std::isfinite(v[0]) || ! std::isfinite(v[1]) || ! std::isfinite(v[2]) ||
            v[0] <= 0 || v[1] <= 0 || v[2] < 0 ||
            (v[0] + v[2]) * globals::tp_1sec >= std::ldexp(1.0, 63) ||

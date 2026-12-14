@@ -61,14 +61,14 @@ void dsptools::log_transform( edf_t & edf , param_t & param )
     {
       fixed_offset = param.requires_dbl( "offset" );
       if ( fixed_offset < 0 )
-	Helper::halt( "LOG offset must be >= 0" );
+	Helper::halt( "LOG offset must be >= 0, but found: " + Helper::dbl2str( fixed_offset ) );
       logger << "  LOG: using fixed offset " << fixed_offset << " -> log(x + " << fixed_offset << ")\n";
     }
   else
     {
       eps_th = param.has( "eps" ) ? param.requires_dbl( "eps" ) : 0.01;
       if ( eps_th <= 0 || eps_th > 0.2 )
-	Helper::halt( "LOG eps must be between 0 and 0.2 (as a proportion, e.g. 0.01 = 1st percentile)" );
+	Helper::halt( "LOG eps must be between 0 and 0.2 (as a proportion, e.g. 0.01 = 1st percentile), but found: " + Helper::dbl2str( eps_th ) );
       logger << "  LOG: using data-driven offset = 0.1 x "
 	     << Helper::dbl2str( eps_th * 100.0 , 4 ) << "th percentile\n";
     }

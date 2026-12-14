@@ -353,7 +353,7 @@ void Helper::merge_EDFs( const std::vector<std::string> & tok )
       const int np_exp = nr * edfs[0]->header.n_samples[s];
       
       if ( np_obs != np_exp )
-	Helper::halt( "expected and observed number of sample points did not align" );
+	Helper::halt( "expected and observed number of sample points did not align for " + edfs[0]->header.label[s] + ": expected " + Helper::int2str( (int)np_exp ) + " but found " + Helper::int2str( (int)np_obs ) );
       
       // add the signal to the merged EDF
       medf.add_signal( edfs[0]->header.label[ s ] , edfs[0]->header.sampling_freq( s ) , dt );

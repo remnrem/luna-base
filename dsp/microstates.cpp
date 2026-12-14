@@ -323,7 +323,7 @@ void dsptools::microstates( edf_t & edf , param_t & param )
 	{
 	  std::vector<double> pr = param.dblvector( "ambig" );
 	  //if ( ! ( pr.size() == 1 || pr.size() == 2 ) ) Helper::halt( "ambig expects two args" );
-	  if ( pr.size() != 2 ) Helper::halt( "ambig expects two args" );
+	  if ( pr.size() != 2 ) Helper::halt( "ambig expects two values, but found " + Helper::int2str( (int)pr.size() ) );
 
 	  // e.g. 1.1 --> 10% increase in best over second best
 	  const double th1 = pr[0] ;
@@ -807,7 +807,7 @@ microstates_t::microstates_t( param_t & param , const std::string & subj_id_, co
   if ( param.has( "kmers" ) )
     {
       std::vector<int> k = param.intvector( "kmers" );
-      if ( k.size() != 3 && k.size() != 4 ) Helper::halt( "expecting 3 or 4 args for kmers=min,max,nreps(,w)" );
+      if ( k.size() != 3 && k.size() != 4 ) Helper::halt( "expecting 3 or 4 values for kmers=min,max,nreps(,w), but found " + Helper::int2str( (int)k.size() ) );
       kmers_min = k[0];
       kmers_max = k[1];
       kmers_nreps = k[2];
@@ -2485,7 +2485,7 @@ std::string ms_kmer_t::first_permute( std::string str )
   while ( next_permutation( str.begin() , str.end() ) );
   // should not happen, i.e. str should always be a possible first key
   // if no similar contiguous states
-  Helper::halt( "invalid sequence given" );
+  Helper::halt( "invalid sequence given: " + str );
   return "";
 
 }
@@ -2850,7 +2850,7 @@ void microstates_t::aggregate2edf( const Data::Matrix<double> & X ,
       //
 
       if ( ! edf_t::append( edfname , channels , data ) )
-	Helper::halt( "problem appending new data" );
+	Helper::halt( "problem appending new data to " + edfname );
       
     }
 
@@ -3051,7 +3051,7 @@ std::string ms_kmer_t::modified_random_draw( const std::string & l , const int w
   std::map<char,int>::const_iterator ll = urns.begin();
   while ( ll != urns.end() )
     {
-      if ( ll->second != 0 ) Helper::halt( "bad" );
+      if ( ll->second != 0 ) Helper::halt( "internal error in microstate sequence permutation: unused states remain" );
       ++ll;
     }
   
@@ -3128,7 +3128,7 @@ void ms_prototypes_t::map_to_canonicals( const std::string & filename )
   const int nmaps = tok.size() - 1 ; 
   
   if ( tok[0] != "CH" ) 
-    Helper::halt( "column 1 should have header 'CH'" );
+    Helper::halt( "column 1 should have header 'CH' in " + filename2 + ", but found: " + tok[0] );
   
   std::vector<std::string> classes;
 
@@ -3148,7 +3148,7 @@ void ms_prototypes_t::map_to_canonicals( const std::string & filename )
       if ( IN1.eof() ) break;
       if ( line == "" ) continue;
       std::vector<std::string> tok = Helper::parse( line , "\t " );
-      if ( tok.size() != nmaps + 1 ) Helper::halt( "bad ... " );
+      if ( tok.size() != nmaps + 1 ) Helper::halt( "bad format in " + filename2 + ": expecting " + Helper::int2str( (int)nmaps + 1 ) + " columns (CH plus one per map), but found " + Helper::int2str( (int)tok.size() ) + ":\n" + line );
       
       const std::string & channel = tok[0];
 
@@ -3456,7 +3456,7 @@ ms_cmp_maps_t::ms_cmp_maps_t( const std::map<std::string,std::map<std::string,st
       Eigen::MatrixXd FX;
       
       const int nt = fixed->cols();
-      if ( nt < nk ) Helper::halt( "template contains fewer prototypes than data" );
+      if ( nt < nk ) Helper::halt( "template contains fewer prototypes (" + Helper::int2str( (int)nt ) + ") than requested states (" + Helper::int2str( (int)nk ) + ")" );
       if ( fixed->rows() != nc ) 
 	{
 	  logger << "  template = " << fixed->rows() << " channels\n"
@@ -3471,7 +3471,7 @@ ms_cmp_maps_t::ms_cmp_maps_t( const std::map<std::string,std::map<std::string,st
       while ( cc != chs.end() )
 	{
 	  if ( ch2row.find( *cc ) == ch2row.end() )
-	    Helper::halt( "mismatch of channel labels" );	  
+	    Helper::halt( "channel " + *cc + " not found in the fixed template map" );	  
 	  for (int j=0; j<nt; j++)
 	    FX(rn,j) = (*fixed)(ch2row[*cc],j);
 	  ++rn;
@@ -4489,7 +4489,7 @@ void dsptools::ms_cmp_maps( param_t & param )
   std::string id, ch, k, dummy;
   IN1 >> id >> ch >> k >> dummy;
   if ( id != "ID" || ch != "CH" || k != "K" || dummy != "A" )
-    Helper::halt( "bad format" );
+    Helper::halt( "bad format in " + infile + ": expecting header ID CH K A, but found: " + id + " " + ch + " " + k + " " + dummy );
   
   while ( ! IN1.eof() )
     {
@@ -4579,7 +4579,7 @@ void dsptools::ms_label_maps( param_t & param )
   
   const double th = param.has( "th" ) ? param.requires_dbl( "th" ) : 0 ; 
   
-  if ( th < 0 || th > 1 ) Helper::halt( "invalid 'th' value - expecting 0 -- 1" );
+  if ( th < 0 || th > 1 ) Helper::halt( "invalid 'th' value - expecting 0 -- 1, but found: " + Helper::dbl2str( th ) );
   
   if ( th > 0 )
     logger << "  only assigning maps with spatial r >= " << th << " to matched template\n";

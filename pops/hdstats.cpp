@@ -4444,7 +4444,7 @@ void proc_hdstats( edf_t & edf, param_t & param )
                     " and the core-* options (e.g. spt=F is now core-mode=recording)" );
   par.core_mode = param.has( "core-mode" ) ? param.value( "core-mode" ) : "spt";
   if ( par.core_mode != "spt" && par.core_mode != "primary-island" && par.core_mode != "recording" && par.core_mode != "annot" )
-    Helper::halt( "core-mode must be spt, primary-island, recording or annot" );
+    Helper::halt( "core-mode must be spt, primary-island, recording or annot, but found: " + par.core_mode );
   par.core_qc = param.has( "core-qc" ) ? param.yesno( "core-qc" ) : false;
   // All core-* duration parameters share one convention: the bare name is
   // seconds, and a "-mins" sibling is the mutually-exclusive minutes alias.
@@ -4537,7 +4537,7 @@ void proc_hdstats( edf_t & edf, param_t & param )
     {
       const double fixed_hours = param.requires_dbl( "fixed" );
       if ( ! std::isfinite( fixed_hours ) || fixed_hours <= 0.0 )
-        Helper::halt( "fixed= must be a finite positive core duration in hours" );
+        Helper::halt( "fixed= must be a finite positive core duration in hours, but found: " + Helper::dbl2str( fixed_hours ) );
       par.fixed = true;
       par.fixed_duration_sec = fixed_hours * 3600.0;
     }
@@ -4562,7 +4562,7 @@ void proc_hdstats( edf_t & edf, param_t & param )
     Helper::halt( "model-desc requires pc-proj=<HDSTATS-PC V3 model>" );
   par.pc_min_loading = param.has( "pc-min-loading" ) ? param.requires_dbl( "pc-min-loading" ) : 0.10;
   if ( ! std::isfinite(par.pc_min_loading) || par.pc_min_loading < 0.0 )
-    Helper::halt( "pc-min-loading must be a finite non-negative value" );
+    Helper::halt( "pc-min-loading must be a finite non-negative value, but found: " + Helper::dbl2str( par.pc_min_loading ) );
   const bool emit_main_metrics = par.pc_proj.empty() ||
     ( param.has( "pc-all" ) && param.yesno( "pc-all" ) );
   par.do_ultradian = param.has( "ultradian" ) ? param.yesno( "ultradian" ) : true;
@@ -4616,14 +4616,14 @@ void proc_hdstats( edf_t & edf, param_t & param )
   if ( par.do_ultradian )
     {
       if ( ! std::isfinite( par.ultra_fwhm_sec ) || par.ultra_fwhm_sec <= 0.0 )
-        Helper::halt( "ultra-fwhm must be positive seconds" );
+        Helper::halt( "ultra-fwhm must be positive seconds, but found: " + Helper::dbl2str( par.ultra_fwhm_sec ) );
       if ( ! std::isfinite( par.ultra_prominence ) || par.ultra_prominence <= 0.0 )
-        Helper::halt( "ultra-prominence must be positive" );
+        Helper::halt( "ultra-prominence must be positive, but found: " + Helper::dbl2str( par.ultra_prominence ) );
       if ( ! std::isfinite( par.ultra_min_sleep_support )
            || par.ultra_min_sleep_support <= 0.0 || par.ultra_min_sleep_support > 1.0 )
-        Helper::halt( "ultra-min-sleep-support must be in (0,1]" );
+        Helper::halt( "ultra-min-sleep-support must be in (0,1], but found: " + Helper::dbl2str( par.ultra_min_sleep_support ) );
       if ( !std::isfinite( par.ultra_max_condition ) || par.ultra_max_condition <= 1.0 )
-        Helper::halt( "ultra-condition-max must be greater than 1" );
+        Helper::halt( "ultra-condition-max must be greater than 1, but found: " + Helper::dbl2str( par.ultra_max_condition ) );
     }
 
   if ( par.do_longrange )
@@ -4631,11 +4631,11 @@ void proc_hdstats( edf_t & edf, param_t & param )
       if ( ! par.annot_name.empty() )
         Helper::halt( "longrange requires the global trace; use longrange=F with annot=" );
       if ( par.lr_min_duration_sec <= 0.0 )
-        Helper::halt( "lr-min-duration must be positive" );
+        Helper::halt( "lr-min-duration must be positive, but found: " + Helper::dbl2str( par.lr_min_duration_sec ) );
       for ( double x : par.lr_lags_sec )
-        if ( x <= 0.0 ) Helper::halt( "all lr-lags must be positive seconds" );
+        if ( x <= 0.0 ) Helper::halt( "all lr-lags must be positive seconds, but found: " + Helper::dbl2str( x ) );
       for ( double x : par.lr_windows_sec )
-        if ( x <= 0.0 ) Helper::halt( "all lr-windows must be positive seconds" );
+        if ( x <= 0.0 ) Helper::halt( "all lr-windows must be positive seconds, but found: " + Helper::dbl2str( x ) );
     }
 
   auto hd_join_secs = []( const std::vector<double> & v ) {

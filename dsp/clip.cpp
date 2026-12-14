@@ -58,10 +58,10 @@ void dsptools::clip( edf_t & edf , param_t & param )
   double pct_max_th = pct_max ? param.requires_dbl( "upr-pct" ) : 0 ;
 
   if ( pct_min && ( pct_min_th <= 0 || pct_min_th >= 1 ) )
-    Helper::halt( "pct_min_th must be between 0 and 1" ); 
+    Helper::halt( "lwr-pct must be between 0 and 1 (exclusive), but found: " + Helper::dbl2str( pct_min_th ) ); 
 
   if ( pct_max && ( pct_max_th <= 0 || pct_max_th >= 1 ) )
-    Helper::halt( "pct_max_th must be between 0 and 1" ); 
+    Helper::halt( "upr-pct must be between 0 and 1 (exclusive), but found: " + Helper::dbl2str( pct_max_th ) ); 
   
   //
   // nothing to do 

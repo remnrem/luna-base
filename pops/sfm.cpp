@@ -127,7 +127,7 @@ pops_sfm_result_t pops_sfm_t::run( edf_t & edf ,
   res.window_pool = Eigen::MatrixXd::Constant( ne , embedding_dim , std::numeric_limits<double>::quiet_NaN() );
   res.position    = Eigen::MatrixXd::Constant( ne , 2 , std::numeric_limits<double>::quiet_NaN() );
 
-  if ( step_sec <= 0 ) Helper::halt( "SFM step= must be positive" );
+  if ( step_sec <= 0 ) Helper::halt( "SFM step= must be positive, but found: " + Helper::int2str( (int)step_sec ) );
 
   // last_time_point_tp is the tp of the last representable instant
   // (inclusive), not one-past-the-end -- e.g. edf.timeline.epoch() for the

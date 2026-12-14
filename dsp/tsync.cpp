@@ -64,7 +64,7 @@ void dsptools::tsync( edf_t & edf , param_t & param )
       signal_list_t signals = edf.header.signal_list( signal_label , no_annotations );
       
       if ( signals.size() == 0 )
-	Helper::halt( "problem locating signals" );
+	Helper::halt( "could not find any signals matching: " + signal_label );
       
       std::vector<double> FsV = edf.header.sampling_freq( signals );
       
@@ -214,7 +214,7 @@ void dsptools::tsync( edf_t & edf , param_t & param )
       signal_list_t signals_mag = edf.header.signal_list( signal_label , no_annotations );
       
       if ( signals_phase.size() != signals_mag.size() || signals_phase.size() == 0 )
-	Helper::halt( "problem locating signals with associated _ht_ph and _ht_mag components" );
+	Helper::halt( "could not find matching _ht_ph and _ht_mag channels for all of: " + Helper::stringize( sig_roots ) + " (found " + Helper::int2str( (int)signals_phase.size() ) + " phase and " + Helper::int2str( (int)signals_mag.size() ) + " magnitude channels)" );
       
       std::vector<double> FsP = edf.header.sampling_freq( signals_phase );
       std::vector<double> FsM = edf.header.sampling_freq( signals_mag );

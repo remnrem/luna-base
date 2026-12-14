@@ -159,7 +159,7 @@ void psc_t::construct( param_t & param , const bool nmf_mode )
       // even N,  cmd,var,cmd,var,etc
       // cmd-var=SPINDLES,DENS,SPINDLES,AMP
       std::vector<std::string> tok = param.strvector( "cmd-var" );
-      if ( tok.size() % 2 == 1 ) Helper::halt( "expecting even number of cmd,var,cmd,var pairs" );
+      if ( tok.size() % 2 == 1 ) Helper::halt( "expecting cmd-var to have an even number of values (cmd,var,cmd,var,...), but found " + Helper::int2str( (int)tok.size() ) );
       for (int i=0; i<tok.size(); i+=2)
 	var2cmd[ tok[i+1] ] = tok[i];
     }
@@ -425,7 +425,7 @@ void psc_t::construct( param_t & param , const bool nmf_mode )
 		  col2ch2[ col_name ] = ctok.size() == 2 ? ctok[1] : "." ; 
 		  
 		  double ff;
-		  if ( ! Helper::str2dbl( ii3->first , &ff ) ) Helper::halt( "problem with F non-numeric value" );
+		  if ( ! Helper::str2dbl( ii3->first , &ff ) ) Helper::halt( "expecting a numeric F value, but found: " + ii3->first );
 		  col2f[ col_name ] = ff;
 		  col2var[ col_name ] = ii4->first;
 
@@ -1418,7 +1418,7 @@ void psc_t::construct( param_t & param , const bool nmf_mode )
 	  else if ( ctok.size() == 2 )  
 	    V1 << "\t." << "\t" << ctok[0] << "\t" << ctok[1] ;
 	  else 
-	    Helper::halt( "bad format in vname/channel");
+	    Helper::halt( "bad format in channel for variable " + vname[k] + ": expecting CH or CH1.CH2, but found: " + col2ch[ vname[k] ] );
 	  
 	  // freq
 	  V1 << "\t" << col2f[ vname[k] ];
@@ -1624,7 +1624,7 @@ void psc_t::attach( param_t & param )
 
   IN1 >> dummy;
   if ( dummy != "__PSC_PROJ_V1" )
-    Helper::halt( "bad format for projection file" );
+    Helper::halt( "bad format for projection file " + infile + ": expecting a __PSC_PROJ_V1 header, but found: " + dummy );
   
   IN1 >> dummy >> nv;
   vname.resize( nv );
@@ -1701,13 +1701,13 @@ void psc_t::attach( param_t & param )
   std::vector<int> to0( nc , keep.size() != 0 );
   for (int i=0; i<drop.size(); i++)
     {
-      if ( drop[i] < 1 || drop[i] > nc ) Helper::halt( "drop parameter out of range" );
+      if ( drop[i] < 1 || drop[i] > nc ) Helper::halt( "drop value out of range (expecting 1 to " + Helper::int2str( (int)nc ) + "): " + Helper::int2str( (int)drop[i] ) );
       to0[ drop[i] - 1 ] = true; // nb. convert 1-based input to 0-base
     }
   
   for (int i=0; i<keep.size(); i++)
     {
-      if ( keep[i] < 1 || keep[i] > nc ) Helper::halt( "keep parameter out of range" );
+      if ( keep[i] < 1 || keep[i] > nc ) Helper::halt( "keep value out of range (expecting 1 to " + Helper::int2str( (int)nc ) + "): " + Helper::int2str( (int)keep[i] ) );
       to0[ keep[i] - 1 ] = false; // nb. convert 1-based input to 0-base 
     }  
 
@@ -1778,7 +1778,7 @@ void psc_t::project( edf_t & edf , param_t & param )
     {
       std::vector<std::string> tok = Helper::parse( vname[i] , "~" );
       if ( tok.size() != 3 ) 
-	Helper::halt( "bad format for PSC vnames, expecting 3 fields, '~'-delimited" );
+	Helper::halt( "bad format for PSC variable name, expecting 3 '~'-delimited fields (CH~F~VAR), but found: " + vname[i] );
 
 
       // can we find this value in the cache?  
@@ -1845,7 +1845,7 @@ void psc_t::project( edf_t & edf , param_t & param )
 	{
 	  double f;
 	  if ( ! Helper::str2dbl( tok[1] , &f ) ) 
-	    Helper::halt( "bad frequency value in PSC vname" );
+	    Helper::halt( "bad frequency value in PSC variable name " + vname[i] + ": " + tok[1] );
 	  
 	  key.add( "F" , f );
 	  

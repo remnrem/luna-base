@@ -221,7 +221,7 @@ void pops_specs_t::read( const std::string & f )
       
       const std::string & block1 = tok[0];
       if ( block1.size() == 1 || block1[ block1.size() - 1 ] != ':' )
-	Helper::halt( "expecting colon after block name\n block: <feature> <args>" );      
+	Helper::halt( "expecting colon after block name (block: <feature> <args>), but found: " + block1 );      
       const std::string & block = Helper::toupper( tok[0].substr( 0 , block1.size() - 1 ) ) ;
 
       //
@@ -255,7 +255,7 @@ void pops_specs_t::read( const std::string & f )
 	    {
 	      // assuming CH1,CH2
 	      std::vector<std::string> tok3 = Helper::parse( tok2[0] , "," );
-	      if ( tok3.size() != 2 ) Helper::halt( "expecting comma-delimited pair of signals 'COH sig1,sig2'" );
+	      if ( tok3.size() != 2 ) Helper::halt( "expecting comma-delimited pair of signals 'COH sig1,sig2', but found: " + tok2[0] );
 	      
 	      // check each
 	      std::string channel1_label = tok3[0];
@@ -630,7 +630,7 @@ void pops_specs_t::check_args()
 	  int n1 = spec.narg( "from" );
 	  int n2 = spec.narg( "to" );
 	  if ( n2 < n1 || n1 < 3 || n1 > 7 || n2 < 3 || n2 > 7 )
-	    Helper::halt( "from=x and to=y must be between 3 and 7" );	  
+	    Helper::halt( "from=x and to=y must be between 3 and 7 (with x <= y), but found from=" + Helper::int2str( (int)n1 ) + " to=" + Helper::int2str( (int)n2 ) );	  
         }
 
       
@@ -686,7 +686,7 @@ void pops_specs_t::check_args()
 	  if ( spec.arg.find( "half-window" ) == spec.arg.end() )
 	    Helper::halt( ftr2lab[ pops_feature_t::POPS_DERIV ] + " requires 'half-window' (epochs) ");	  
 	  const int hw = spec.narg( "half-window" );
-	  if ( hw <= 0 || hw > 100 ) Helper::halt( "expecting half-window between 1 and 100 for DERIV" );
+	  if ( hw <= 0 || hw > 100 ) Helper::halt( "expecting half-window between 1 and 100 for DERIV, but found: " + Helper::int2str( (int)hw ) );
 	}
 
       
@@ -706,7 +706,7 @@ void pops_specs_t::check_args()
 	    spec.arg[ "output" ] = "tokens";
 	  const std::string & o = spec.arg[ "output" ];
 	  if ( o != "tokens" && o != "epoch-pool" && o != "window-pool" && o != "position" )
-	    Helper::halt( "SFM output= must be one of tokens, epoch-pool, window-pool, position" );
+	    Helper::halt( "SFM output= must be one of tokens, epoch-pool, window-pool, position, but found: " + o );
 	  if ( spec.arg.find( "modality" ) == spec.arg.end() )
 	    spec.arg[ "modality" ] = "BAS";
 	  if ( spec.arg.find( "lib" ) == spec.arg.end() )
@@ -1041,9 +1041,9 @@ int pops_spec_t::cols( int * t )
     {
       int n = narg( "order" );
       if ( n < 1 )
-	Helper::halt( "invalid value for TIME order (1-4)" );
+	Helper::halt( "invalid value for TIME order (expecting 1-4), but found: " + Helper::int2str( (int)n ) );
       if ( n > 4 )
-	Helper::halt( "invalid value for TIME order (1-4)" );
+	Helper::halt( "invalid value for TIME order (expecting 1-4), but found: " + Helper::int2str( (int)n ) );
       *t += n;
       return n;
     }

@@ -195,7 +195,7 @@ void pops_t::make_level2_library( param_t & param )
       if ( param.value( "dump" ) == "test" )
 	is_trainer = false;      
       else if ( param.value( "dump" ) != "training" )
-       	Helper::halt( "'dump' must be set to either 'training' or 'test'" );
+       	Helper::halt( "'dump' must be set to either 'training' or 'test', but found: " + param.value( "dump" ) );
       
       dump_file = param.requires( "file" );
     }
@@ -396,7 +396,7 @@ void pops_t::make_level2_library( param_t & param )
   else if ( ! lgbm.has_config_early_stopping )
     lgbm.early_stopping_rounds = 10;
   if ( lgbm.early_stopping_rounds < 0 )
-    Helper::halt( "early-stopping must be non-negative" );
+    Helper::halt( "early-stopping must be non-negative, but found: " + Helper::int2str( (int)lgbm.early_stopping_rounds ) );
   
   
   //  

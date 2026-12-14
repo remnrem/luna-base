@@ -975,7 +975,7 @@ void  chep_mask_fixed( edf_t & edf , param_t & param )
   if ( calc_maxxed )
     {
       std::vector<double> x = param.dblvector( "max" );
-      if ( x.size() != 2 ) Helper::halt( "max requires 2 params: max=<value>,<prop>" );
+      if ( x.size() != 2 ) Helper::halt( "max requires 2 values, max=<value>,<prop>, but found " + Helper::int2str( (int)x.size() ) );
       max_value = x[0];
       max_threshold = x[1];
       logger << "  flagging epochs with " << max_threshold << " proportion |X| > " << max_value << "\n";
@@ -985,7 +985,7 @@ void  chep_mask_fixed( edf_t & edf , param_t & param )
   const double minmax_threshold = calc_minmax ? param.requires_dbl( "min-max" ) : 0 ;
   if ( calc_minmax )
     {
-      if ( minmax_threshold <= 0 )  Helper::halt( "expecting min-max to be > 0" );
+      if ( minmax_threshold <= 0 )  Helper::halt( "expecting min-max to be > 0, but found: " + Helper::dbl2str( minmax_threshold ) );
       logger << "  flagging epochs with a max |X| less than " << minmax_threshold << "\n";
     }
 
@@ -2153,7 +2153,7 @@ void    spike_signal( edf_t & edf , int s1 , int s2 , double wgt , const std::st
   const std::vector<double> * d2 = slice2.pdata();
   const int sz2 = d2->size();
   
-  if ( sz1 != sz2 ) Helper::halt( "problem in SPIKE, unequal channel lengths" );
+  if ( sz1 != sz2 ) Helper::halt( "problem in SPIKE, unequal channel lengths: " + edf.header.label[ s1 ] + " (" + Helper::int2str( sz1 ) + " samples) and " + edf.header.label[ s2 ] + " (" + Helper::int2str( sz2 ) + " samples); channels must have the same sample rate" );
       
   // apply SPIKE
   std::vector<double> spiked( sz1 , 0);

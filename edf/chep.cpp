@@ -168,7 +168,7 @@ void timeline_t::proc_chep( edf_t & edf , param_t & param )
       else if ( p.size() == 2 ) 
 	edf.timeline.collapse_chep2epoch( signals , p[0] , p[1] ); 
       else 
-	Helper::halt( "expecting with 0, 1 or 2 args: epochs=prop{,n}" );
+	Helper::halt( "expecting epochs with 0, 1 or 2 values (epochs=prop{,n}), but found " + Helper::int2str( (int)p.size() ) );
     }
 
 
@@ -194,7 +194,7 @@ void timeline_t::proc_chep( edf_t & edf , param_t & param )
 	p = param.dblvector( "channels" );
       
       if ( p.size() == 1 ) p.push_back(0);
-      else if ( p.size() != 2 ) Helper::halt( "expecting channels or drop-channels with 0, 1 or 2 args" );
+      else if ( p.size() != 2 ) Helper::halt( "expecting channels or drop-channels with 0, 1 or 2 values (prop{,n}), but found " + Helper::int2str( (int)p.size() ) );
 
       // just alter CHEP mask (i.e. blank out whole row)
       // OR, actually drop the channel from the EDF?

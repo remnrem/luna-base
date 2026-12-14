@@ -142,7 +142,7 @@ void nsrr_t::annot_remapping( const std::string & s )
   definition.primary = raw_label( tok[0] );
   definition.strict = true;
   if ( definition.primary.find( "|" ) != std::string::npos )
-    Helper::halt( "primary annotation labels cannot contain pipe (|) characters" );
+    Helper::halt( "primary annotation labels cannot contain pipe (|) characters: " + definition.primary );
   for ( size_t j = 1; j < tok.size(); ++j )
     definition.aliases.push_back( raw_label( tok[j] ) );
   definitions.push_back( definition );

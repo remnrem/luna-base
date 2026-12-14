@@ -3142,7 +3142,7 @@ Token TokenFunctions::fn_vec_extract( const Token & tok , const Token & idx , co
 	{
 	  int ix = ii[i] - 1;
 	  if ( ix < 0 || ix >= tokve.size() )
-	    Helper::halt( "bad index" );
+	    Helper::halt( "bad vector index: " + Helper::int2str( ii[i] ) + " (expecting 1 to " + Helper::int2str( (int)tokve.size() ) + ")" );
 	  ve.push_back( tokve[ ix ] );
 	}
     }

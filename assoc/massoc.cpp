@@ -797,16 +797,16 @@ void massoc_t::save( const std::vector<std::string> & iids,
   const int ncol = X.cols();
   
   if ( colids.size() != ncol )
-    Helper::halt( "mismatch in # of cols" );
+    Helper::halt( "mismatch in # of cols: " + Helper::int2str( (int)colids.size() ) + " column IDs for " + Helper::int2str( ncol ) + " columns" );
   
   if ( rowids.size() != nrow )
-    Helper::halt( "mismatch in # of rows" );
+    Helper::halt( "mismatch in # of rows: " + Helper::int2str( (int)rowids.size() ) + " row IDs for " + Helper::int2str( nrow ) + " rows" );
 
   if ( eids.size() != nrow )
-    Helper::halt( "mismatch in # of rows" );
+    Helper::halt( "mismatch in # of rows: " + Helper::int2str( (int)eids.size() ) + " epoch IDs for " + Helper::int2str( nrow ) + " rows" );
   
   if ( iids.size() != nrow )
-    Helper::halt( "mismatch in # of rows" );
+    Helper::halt( "mismatch in # of rows: " + Helper::int2str( (int)iids.size() ) + " individual IDs for " + Helper::int2str( nrow ) + " rows" );
   
   // save data
 

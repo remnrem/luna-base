@@ -123,7 +123,7 @@ std::vector<double> dsptools::resample( const std::vector<double> * d ,
       if ( r )
 	{
 	  logger << src_strerror ( r ) << "\n";
-	  Helper::halt( "problem in resample()" );
+	  Helper::halt( std::string( "problem in resample() from " ) + Helper::dbl2str( sr1 ) + " to " + Helper::dbl2str( sr2 ) + " Hz: " + src_strerror( r ) );
 	}
 
       // libsamplerate can stop early (e.g. extreme downsampling of short
@@ -312,7 +312,7 @@ void dsptools::resample_channel_zoh( edf_t & edf , param_t & param )
   //  i.e. to take 1/N Hz signals and ZOH upsample by a factor of N 
 
   const double osr = param.has( "osr" ) ? param.requires_dbl( "osr" ) : 0 ;
-  if ( osr < 0 ) Helper::halt( "expect osr > 0 " );
+  if ( osr < 0 ) Helper::halt( "expecting osr >= 0, but found: " + Helper::dbl2str( osr ) );
 
   const bool hard_fail = param.has( "halt" );
   

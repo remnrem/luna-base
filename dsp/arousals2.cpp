@@ -435,7 +435,7 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
     ( param.empty( "eval-by-bin" ) || param.yesno( "eval-by-bin" , true , true ) );
   const double manual_min_overlap = param.has( "manual-min-overlap" ) ?
     param.requires_dbl( "manual-min-overlap" ) : 0.0;
-  if ( manual_min_overlap < 0 ) Helper::halt( "AROUSALS manual-min-overlap must be non-negative" );
+  if ( manual_min_overlap < 0 ) Helper::halt( "AROUSALS manual-min-overlap must be non-negative, but found: " + Helper::dbl2str( manual_min_overlap ) );
 
   const bool NO_ANNOTS = true;
   const std::string eeg_signal_label = param.has( "eeg" ) ? param.value( "eeg" ) : "";
@@ -454,14 +454,14 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
 
   const double pre_sleep_sec = param.has( "pre-sleep" ) ? param.requires_dbl( "pre-sleep" ) : 10.0;
   if ( ! std::isfinite( pre_sleep_sec ) || pre_sleep_sec < 0 )
-    Helper::halt( "AROUSALS pre-sleep must be finite and non-negative" );
+    Helper::halt( "AROUSALS pre-sleep must be finite and non-negative, but found: " + Helper::dbl2str( pre_sleep_sec ) );
 
   bool wake_bridge = true;
   if ( param.has( "wake-bridge" ) && ! param.empty( "wake-bridge" ) )
     {
       const std::string v = param.value( "wake-bridge" );
       if ( ! arousals2_bool_token( v ) )
-        Helper::halt( "wake-bridge must be T/F (or Y/N, 1/0)" );
+        Helper::halt( "wake-bridge must be T/F (or Y/N, 1/0), but found: " + v );
       wake_bridge = arousals2_true_token( v );
     }
 
@@ -479,7 +479,7 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
   const double epoch_win = param.has( "win" ) ? param.requires_dbl( "win" ) : 4.0;
   const double epoch_inc = param.has( "inc" ) ? param.requires_dbl( "inc" ) : 0.5;
   if ( epoch_win < 1 || epoch_inc <= 0 || epoch_win < epoch_inc )
-    Helper::halt( "invalid epoch win/inc values" );
+    Helper::halt( "invalid epoch win/inc values (need win >= 1, inc > 0 and win >= inc): win=" + Helper::dbl2str( epoch_win ) + " inc=" + Helper::dbl2str( epoch_inc ) );
 
   int ne = edf.timeline.set_epoch( epoch_win , epoch_inc );
   logger << "  deriving arousal features for " << ne << " "
@@ -588,9 +588,9 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
            ! std::isfinite( hp.spindle_merge_gap ) || ! std::isfinite( hp.spindle_frac ) )
         Helper::halt( "invalid non-finite spindle-detection parameter" );
       if ( hp.spindle_f_lwr <= 0 || hp.spindle_f_upr <= hp.spindle_f_lwr )
-        Helper::halt( "invalid spindle-f-lwr/spindle-f-upr" );
+        Helper::halt( "invalid spindle-f-lwr/spindle-f-upr (need 0 < lwr < upr): " + Helper::dbl2str( hp.spindle_f_lwr ) + " / " + Helper::dbl2str( hp.spindle_f_upr ) );
       if ( hp.spindle_min_dur <= 0 || hp.spindle_max_dur <= hp.spindle_min_dur )
-        Helper::halt( "invalid spindle-min-dur/spindle-max-dur" );
+        Helper::halt( "invalid spindle-min-dur/spindle-max-dur (need 0 < min < max): " + Helper::dbl2str( hp.spindle_min_dur ) + " / " + Helper::dbl2str( hp.spindle_max_dur ) );
       if ( hp.spindle_min_cycles < 1 )
         Helper::halt( "spindle-min-cycles must be >= 1" );
       if ( hp.spindle_cv_th <= 0 )
@@ -626,7 +626,7 @@ arousals2_t::arousals2_t( edf_t & edf , param_t & param )
     Helper::halt( "invalid arousal-detection local window or smoothing parameter" );
   if ( hp.min_dur <= 0 || hp.arousal_dur < hp.min_dur ||
        hp.max_dur < hp.arousal_dur || hp.long_dur <= hp.max_dur )
-    Helper::halt( "invalid arousal-detection duration parameter ordering" );
+    Helper::halt( "invalid arousal-detection duration parameter ordering (need 0 < min-dur <= arousal-dur <= max-dur < long-dur): " + Helper::dbl2str( hp.min_dur ) + ", " + Helper::dbl2str( hp.arousal_dur ) + ", " + Helper::dbl2str( hp.max_dur ) + ", " + Helper::dbl2str( hp.long_dur ) );
   if ( hp.eeg_sustained_th < 0 )
     Helper::halt( "eeg-sustained-th must be non-negative" );
   if ( hp.duration_level_frac <= 0 || hp.duration_level_frac > 1 )

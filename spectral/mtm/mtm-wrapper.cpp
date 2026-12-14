@@ -248,7 +248,7 @@ void mtm::wrapper( edf_t & edf , param_t & param )
            slope_range[0] >= slope_range[1] ||
            slope_range[0] <= 0 ||
            slope_range[1] <= 0 )
-	Helper::halt( "expecting slope=lwr,upr" );
+	Helper::halt( "expecting slope=lwr,upr with 0 < lwr < upr, but found: " + param.value( "slope" ) );
     }
 
   // outlier threshold to remove individual PSD points when calculating a single slope  
@@ -818,7 +818,7 @@ void mtm::wrapper( edf_t & edf , param_t & param )
 		      // optionally (ratio1) add +1 to denom, so it is always defined
 		      
 		      if ( b1 == UNKNOWN_BAND || b2 == UNKNOWN_BAND )
-			Helper::halt( "unknown band values in ratios" );
+			Helper::halt( "unknown band in ratio " + tok[0] + "/" + tok[1] + ": expecting known bands, e.g. ratio=ALPHA/BETA" );
 		      
 		      // i.e. all segments for this epoch/interval
 		      const std::vector<double> & p1 = bandaid.track_band[ b1 ];

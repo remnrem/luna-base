@@ -187,7 +187,7 @@ annot_t * spectral_power( edf_t & edf ,
   const bool peak_per_epoch = param.has( "epoch-peaks" ) || param.has( "peaks-epoch" );
   std::vector<double> peak_range(2); peak_range[0] = 0 ; peak_range[1] = 99999;
   if ( param.has( "peaks-frq" ) ) peak_range = param.dblvector( "peaks-frq" );
-  if ( peak_range.size() != 2 || peak_range[0] >= peak_range[1] ) Helper::halt( "bad peaks-frq=lwr,upr" );
+  if ( peak_range.size() != 2 || peak_range[0] >= peak_range[1] ) Helper::halt( "expecting peaks-frq=lwr,upr with lwr < upr, but found: " + param.value( "peaks-frq" ) );
 
   //
   // spectral slope
@@ -203,7 +203,7 @@ annot_t * spectral_power( edf_t & edf ,
 	   slope_range[0] >= slope_range[1] ||
 	   slope_range[0] <= 0 ||
 	   slope_range[1] <= 0 )
-	Helper::halt( "expecting slope=lwr,upr" );
+	Helper::halt( "expecting slope=lwr,upr with 0 < lwr < upr, but found: " + param.value( "slope" ) );
     }
 
   // outlier threshold to remove individual PSD points when calculating a single slope
