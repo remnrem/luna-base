@@ -377,9 +377,11 @@ class PWELCH
 	 bool calc_seg_sd = false , 
 	 bool average_adj = false ,
 	 bool use_nextpow2 = false ,
-	 bool do_normalization = true ) 
+	 bool do_normalization = true ,
+	 int median_bins = -1 ) 
    : PWELCH( data.data() , data.size() , Fs , M , noverlap_segments , W ,
-             use_median , calc_seg_sd , average_adj , use_nextpow2 , do_normalization )
+             use_median , calc_seg_sd , average_adj , use_nextpow2 , do_normalization ,
+	     median_bins )
   {}
 
  PWELCH( const double * data ,
@@ -392,11 +394,13 @@ class PWELCH
          bool calc_seg_sd = false ,
          bool average_adj = false ,
          bool use_nextpow2 = false ,
-         bool do_normalization = true )
+         bool do_normalization = true ,
+	 int median_bins = -1 )
    : data(data) , total_points(total_points) , Fs(Fs) , M(M) , noverlap_segments(noverlap_segments) ,
      window(W),
      use_median(use_median), calc_seg_sd(calc_seg_sd),
-     average_adj(average_adj) , use_nextpow2( use_nextpow2)  , do_normalization(do_normalization) 
+     average_adj(average_adj) , use_nextpow2( use_nextpow2)  , do_normalization(do_normalization) ,
+     median_bins( median_bins ) 
   {
 
     // calculate implied overlap in actual data-points the above
@@ -497,6 +501,10 @@ class PWELCH
 
   // median-averaging instead of mean
   bool use_median;
+
+  // with use_median: if >= 0, take medians only for bins 0 .. median_bins-1
+  // (higher bins then hold the segment mean); -1 (default) means all bins
+  int median_bins;
 
   // get SD of segments
   bool calc_seg_sd;

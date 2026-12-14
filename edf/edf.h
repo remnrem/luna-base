@@ -356,7 +356,7 @@ public:
 
   std::string                filename;
 
-  // LSF v1 eagerly reconstructs the existing record store.
+  // LSF eagerly loads its selected samples and keeps exact onsets in the timeline.
   bool                       lsf_input;
 
   std::string                id;
@@ -501,6 +501,7 @@ public:
 
   void update_signal( int s , const std::vector<double> * , int16_t * dmin = NULL , int16_t * dmax = NULL , 
 		      const double * pmin = NULL , const double * pmax = NULL );
+  void update_signal( int s , std::vector<double> && values );
 
   void shift( int s , int tp , bool wrap = true ); 
 
@@ -598,6 +599,8 @@ public:
 
   
 private:
+  void update_signal_impl( int s , const std::vector<double> & values , int16_t * dmin , int16_t * dmax ,
+                           const double * pmin , const double * pmax , std::vector<double> * owned_values );
   std::shared_ptr<dense_sample_store_t> dense_samples;
   bool dense_quantize_updates = false;
   

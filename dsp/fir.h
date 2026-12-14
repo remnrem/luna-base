@@ -29,6 +29,8 @@
 #include <cstdlib>
 #include <complex>
 
+#include "fftw/transform.h"
+
 struct param_t;
 
 struct edf_t;
@@ -45,9 +47,11 @@ struct fir_impl_t {
   fir_impl_t( const std::vector<double> & coefs_ ); 
   
   std::vector<double> filter( const std::vector<double> * x );
+  std::vector<double> filter( luna_fft::buffer<const double> x );
 
   std::vector<double> fft_filter( const std::vector<double> * x );
   std::vector<double> blocked_fft_filter( const std::vector<double> & x , std::size_t block_size );
+  std::vector<double> blocked_fft_filter( luna_fft::buffer<const double> x , std::size_t block_size );
   
   double getOutputSample(double inputSample) 
   {

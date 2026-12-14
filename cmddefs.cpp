@@ -3242,7 +3242,7 @@ void cmddefs_t::init()
   add_verb( "FILTER" ,
             "Apply one filtering mode in place to one or more signals.\n"
             "FILTER chooses among: a Kaiser-window FIR design "
-            "(ripple + tw + one of bandpass/lowpass/highpass/bandstop), a fixed-order "
+            "(the default for bandpass/lowpass/highpass/bandstop when order is absent), a fixed-order "
             "windowed FIR design (order + optional window + one band specification), an "
             "external FIR coefficient file (file), a narrow-band Gaussian filter (ngaus), "
             "or an IIR Butterworth/Chebyshev filter (butterworth or chebyshev + one band "
@@ -3252,8 +3252,9 @@ void cmddefs_t::init()
   add_param( "FILTER" , "lowpass"  , "35"  , "Low-pass filter cutoff frequency" );
   add_param( "FILTER" , "highpass" , "0.3" , "High-pass filter cutoff frequency" );
   add_param( "FILTER" , "bandstop" , "55,65" , "Band-stop filter with lower and upper cutoff frequencies" );
-  add_param( "FILTER" , "ripple" , "0.02" , "Kaiser-window ripple specification" );
-  add_param( "FILTER" , "tw" , "1" , "Kaiser-window transition width (Hz)" );
+  add_param( "FILTER" , "kaiser" , "" , "Select the Kaiser-window FIR design" );
+  add_param( "FILTER" , "ripple" , "0.01,0.01" , "Kaiser ripple (default 0.01). Use one value for both edges, or lower,upper for a two-edge filter." );
+  add_param( "FILTER" , "tw" , "0.15,5" , "Kaiser transition width in Hz. Use one value or lower,upper. Default is half each cutoff, limited to 0.05–5 Hz and at most half the band width for bands wider than 0.1 Hz." );
   add_param( "FILTER" , "order" , "100" , "Fixed FIR order when not using Kaiser-window design" );
   add_param( "FILTER" , "file" , "coef.txt" , "Read FIR coefficients from this external file" );
   add_param( "FILTER" , "rectangular" , "" , "Use a rectangular FIR window" );
@@ -3261,12 +3262,12 @@ void cmddefs_t::init()
   add_param( "FILTER" , "hann" , "" , "Use a Hann FIR window" );
   add_param( "FILTER" , "blackman" , "" , "Use a Blackman FIR window" );
   add_param( "FILTER" , "fft" , "T" , "Use FFT-based FIR convolution (default T)" );
-  add_param( "FILTER" , "fft-block" , "65536" , "Output samples per overlapping FFT block (default 65536). Set 0 for the whole-recording FFT." );
+  add_param( "FILTER" , "fft-block" , "60000" , "Override the automatic FIR FFT block size with this many output samples per block. The automatic size targets a 65,536-point FFT and grows for longer kernels. Set 0 for the whole-recording FFT." );
   add_param( "FILTER" , "fix-nyquist" , "0.5" , "Clamp upper transition frequencies below Nyquist by this amount (Hz)" );
   add_param( "FILTER" , "ngaus" , "13,2" , "Use a narrow-band Gaussian filter centered at freq with this FWHM" );
   add_param( "FILTER" , "butterworth" , "4" , "Use an IIR Butterworth filter of this order" );
   add_param( "FILTER" , "chebyshev" , "4,0.5" , "Use an IIR Chebyshev filter with order and epsilon" );
-  add_param( "FILTER" , "timing" , "" , "Log per-channel extraction, filtering, and signal update times in seconds" );
+  add_param( "FILTER" , "timing" , "" , "Log per-channel extraction, filtering, and signal update times in seconds, and the FIR FFT and block lengths" );
   add_param( "FILTER" , "silent" , "" , "Suppress filtering progress messages" );
 
   //
@@ -4673,7 +4674,7 @@ void cmddefs_t::init()
   add_param( "RUN-POPS" , "lib" , "s2a" , "POPS library root (e.g. currently s2a or hyp1)" );
   add_param( "RUN-POPS" , "path" , "." , "Base path for POPS resources" );
   add_param( "RUN-POPS" , "filter" , "T" , "Band-pass filter copied signals before POPS (no effect for lib=hyp1)" );
-  add_param( "RUN-POPS" , "fft-block" , "0" , "Override the FFT block size for the preprocessing band-pass filter. Set 0 for the whole-recording FFT." );
+  add_param( "RUN-POPS" , "fft-block" , "0" , "Override the automatic FIR FFT block size for the preprocessing band-pass filter. Set 0 for the whole-recording FFT." );
   add_param( "RUN-POPS" , "edger" , "T" , "Run EDGER on the copied signals" );
   add_param( "RUN-POPS" , "resolution" , "30|5" , "Posterior stream resolution: 30-second epochs (default) or 5-second stride/native posterior rows" );
   add_param( "RUN-POPS" , "emit-pp" , "" , "Emit PP_* posterior channels/signals to the in-memory EDF using the active stream (stage-1 unless CODA rescoring is requested)" );
@@ -5941,6 +5942,7 @@ void cmddefs_t::init()
   add_param( "IRASA" , "hamming" , "" , "Use a Hamming window (default)" );
   add_param( "IRASA" , "tukey50" , "" , "Use a Tukey(50%) window" );
   add_param( "IRASA" , "fast" , "" , "Use fast linear resampling" );
+  add_param( "IRASA" , "threads" , "4" , "Compute the up/down-sampled spectra on this many threads (default 1)" );
   add_param( "IRASA" , "band" , "yes" , "Report complete standard band-power summaries within lwr/upr (use band=no to disable)" );
   add_param( "IRASA" , "slow" , "0.5-1" , "Override the slow-wave band" );
   add_param( "IRASA" , "delta" , "1-4" , "Override the delta band" );

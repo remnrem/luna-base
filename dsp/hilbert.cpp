@@ -34,6 +34,8 @@
 
 
 
+bool hilbert_t::exact_length = false;
+
 hilbert_t::hilbert_t( const std::vector<double> & d , const bool store ) : input(d)
 {
 
@@ -107,11 +109,31 @@ void hilbert_t::proc()
 
   // Analytic signal: leave DC and even Nyquist unscaled. Negative
   // frequencies in the zero-initialized full spectrum stay zero.
-  std::vector<dcomp> ht(n);
-  luna_fft::r2c(n, input, ht);
-  for (int i = 1; i <= (n-1)/2; ++i) ht[i] *= 2;
-  luna_fft::c2c(n, ht, ht, luna_fft::direction::backward);
-  for (auto &value : ht) value *= 1. / n;
+  //
+  // FFT length m: n (exact_length: circular transform at the trace
+  // length), or by default the next efficient length >= n with the input
+  // zero-padded. These are identical when n is already efficient; else the
+  // padded version differs at the level of the finite-record edge error
+  // (and is as accurate vs. a known analytic signal), but avoids slow
+  // large-prime FFT lengths.
+
+  const int m = exact_length || n <= 1 ? n : luna_fft::good_size( n );
+
+  std::vector<dcomp> ht(m);
+
+  if ( m == n )
+    luna_fft::r2c(m, input, ht);
+  else
+    {
+      std::vector<double> padded( m , 0.0 );
+      std::copy( input.begin() , input.end() , padded.begin() );
+      luna_fft::r2c(m, padded, ht);
+    }
+
+  for (int i = 1; i <= (m-1)/2; ++i) ht[i] *= 2;
+  luna_fft::c2c(m, ht, ht, luna_fft::direction::backward);
+  for (auto &value : ht) value *= 1. / m;
+  ht.resize( n );
 
   // 4) Store phase, magnitude
 

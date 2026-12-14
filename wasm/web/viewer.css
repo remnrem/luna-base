@@ -132,13 +132,6 @@ footer { padding: 0 1rem .8rem; text-align: center; font-size: .83rem; }
   main { padding: .45rem; }
 }
 
-#moonbeam { margin-top: .65rem; }
-#moonbeam-status:empty, #moonbeam-files:empty { display: none; }
-#moonbeam-files { max-height: 13rem; overflow: auto; margin: .4rem 0; padding-left: 1.25rem; }
-#moonbeam-files li { margin-bottom: .35rem; }
-#moonbeam-files small { display: block; overflow-wrap: anywhere; }
-
-
 #special-variables { margin-top: .5rem; }
 #special-variables label { display: block; margin: .35rem 0; }
 .quick { gap: .6rem; align-items: flex-start; }

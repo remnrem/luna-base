@@ -22,6 +22,7 @@
 #include "helper/worker_context.h"
 #include "eval.h"
 #include "dsp/project.h"
+#include "dsp/hilbert.h"
 #include "param.h"
 #include "luna.h"
 #include "resp/resp_desat_link.h"
@@ -795,15 +796,10 @@ bool cmd_t::read( const std::string * str , bool silent )
 // Evaluate commands
 //
 
-namespace {
-bool use_dense_sample_store = false;
-bool quantize_dense_updates = false;
-}
-
 bool cmd_t::eval( edf_t & edf ) 
 {
-  if ( use_dense_sample_store )
-    edf.enable_dense_sample_store( quantize_dense_updates );
+  if ( globals::use_dense_sample_store )
+    edf.enable_dense_sample_store( globals::quantize_dense_updates );
 
   
   //
@@ -5982,14 +5978,14 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
 {
   if ( Helper::iequals( tok0 , "sample-store" ) )
     {
-      if ( Helper::iequals( tok1 , "dense" ) ) use_dense_sample_store = true;
-      else if ( Helper::iequals( tok1 , "record" ) ) use_dense_sample_store = false;
+      if ( Helper::iequals( tok1 , "dense" ) ) globals::use_dense_sample_store = true;
+      else if ( Helper::iequals( tok1 , "record" ) ) globals::use_dense_sample_store = false;
       else Helper::halt( "sample-store expects dense or record" );
       return;
     }
   if ( Helper::iequals( tok0 , "dense-quantize-updates" ) )
     {
-      quantize_dense_updates = Helper::yesno( tok1 );
+      globals::quantize_dense_updates = Helper::yesno( tok1 );
       return;
     }
 
@@ -6130,6 +6126,14 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
       return;
     }
 
+  // resampling: legacy-resample=T uses libsamplerate directly
+  // rather than the default polyphase implementation
+  if ( Helper::iequals( tok0 , "legacy-resample" ) )
+    {
+      globals::legacy_resample = Helper::yesno( tok1 );
+      return;
+    }
+
   
   
   if ( Helper::iequals( tok0 , "show-assignments" ) )
@@ -6156,6 +6160,14 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
   if ( Helper::iequals( tok0 , "digital" ) )
     {
       globals::read_digital_values = Helper::yesno( tok1 );
+      return;
+    }
+
+  // Hilbert transform: exact-length (circular) FFT instead of the default
+  // zero-padding to an efficient FFT length
+  if ( Helper::iequals( tok0 , "hilbert-exact" ) )
+    {
+      hilbert_t::set_exact_length( Helper::yesno( tok1 ) );
       return;
     }
 

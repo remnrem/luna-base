@@ -998,7 +998,7 @@ static void test_fft(lunapi_t *, std::vector<test_result_t> &R, bool V)
     std::vector<double> x(43);
     for (int i = 0; i < 43; ++i) x[i] = std::cos(0.6*i) + (i == 10 ? 5. : 0.);
     double worst = 0;
-    for (int block : {0, 1, 10, 43})
+    for (int block : {0, 1, 10, 22, 43})
       {
         auto result = fir.blocked_fft_filter(x, block);
         for (int i = 0; i < 43; ++i)
@@ -1009,7 +1009,10 @@ static void test_fft(lunapi_t *, std::vector<test_result_t> &R, bool V)
             worst = std::max(worst, std::abs(result.at(i) - expected));
           }
       }
-    record(R, "fft/direct-fir", worst < 1e-12, "centered convolution and short blocks", V);
+    const double one_sample = 2.0;
+    const auto short_direct = fir.filter({&one_sample, 1});
+    record(R, "fft/direct-fir", worst < 1e-12 && short_direct == std::vector<double>{1.0},
+           "centered convolution, paired blocks with partial tails, and a trace shorter than the filter delay", V);
   } catch (const std::exception &e) { record(R, "fft/direct-fir", false, e.what(), V); }
 }
 

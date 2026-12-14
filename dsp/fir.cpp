@@ -33,9 +33,25 @@
 #include "dsp/ngaus.h"
 #include "dsp/conv.h"
 
+#include <algorithm>
+#include <iomanip>
+#include <limits>
+#include <optional>
+#include <set>
+#include <sstream>
+
 extern logger_t logger;
 
 extern writer_t writer;
+
+static constexpr std::size_t max_fir_fft_size = 1u << 30;
+
+static int fir_fft_length( std::size_t samples , std::size_t tail , std::size_t block_size )
+{
+  const auto padded = std::min( samples , block_size + tail ) + tail;
+  if ( padded > max_fir_fft_size ) Helper::halt( "FIR FFT length exceeds supported range" );
+  return MiscMath::nextpow2( padded );
+}
 
 
 fir_impl_t::fir_impl_t( const std::vector<double> & coefs_ ) 
@@ -639,15 +655,55 @@ std::vector<double> dsptools::design_highpass_fir( int order , double fs , doubl
 // apply FIR
 //
 
-std::vector<double> dsptools::apply_fir( const std::vector<double> & x ,
-					 int fs,
-					 fir_t::filterType ftype ,
-					 int mode ,  // Kaiser window (1) or fixed order (2)
-					 const std::vector<double> & ripple , const std::vector<double> & tw , // if using Kaiser window approach
-					 double f1, double f2 ,             
-					 int order , fir_t::windowType window ,  // if using fixed # of taps
-					 const bool use_fft , const std::string & fir_file ,
-					 int fft_block )
+namespace dsptools {
+
+static std::size_t automatic_fir_block_size( std::size_t samples , std::size_t taps )
+{
+  const std::size_t tail = taps - 1;
+  // A full block needs neighboring samples and room for the convolution tail.
+  const std::size_t padding = 2 * tail;
+  std::size_t fft_size = 65536;
+  while ( padding > fft_size / 4 && fft_size < max_fir_fft_size ) fft_size *= 2;
+
+  // Use one transform if the whole convolution fits in the target length.
+  if ( padding >= fft_size || samples <= fft_size - tail ) return 0;
+  return fft_size - padding;
+}
+
+// frequencies where |H|^2 crosses power_fraction * peak power (0.5 = -3 dB, 0.25 = -6 dB)
+static std::vector<double> fir_half_power_edges( const std::vector<double> & coefficients , int fs ,
+                                                 double power_fraction = 0.5 )
+{
+  const auto padded = std::clamp<std::size_t>( 8 * coefficients.size() , 16384 , 262144 );
+  const int nfft = MiscMath::nextpow2( std::max( coefficients.size() , padded ) );
+  const double bin_hz = static_cast<double>( fs ) / nfft;
+  std::vector<double> input( coefficients );
+  input.resize( nfft );
+  std::vector<dcomp> response( nfft/2 + 1 );
+  luna_fft::r2c( nfft , input , response );
+
+  double peak_power = 0;
+  for ( const auto & bin : response ) peak_power = std::max( peak_power , std::norm( bin ) );
+  if ( peak_power == 0 || ! std::isfinite( peak_power ) ) return {};
+
+  const double half_power = peak_power * power_fraction;
+  std::vector<double> edges;
+  for ( std::size_t i = 1; i < response.size(); ++i )
+    {
+      const double lo = std::norm( response[i-1] );
+      const double hi = std::norm( response[i] );
+      if ( (lo < half_power) != (hi < half_power) )
+        edges.push_back( (i - 1 + (half_power - lo) / (hi - lo)) * bin_hz );
+    }
+  return edges;
+}
+
+static std::vector<double> apply_fir_buffer( luna_fft::buffer<const double> x ,
+                                             int fs , fir_t::filterType ftype , int mode ,
+                                             const std::vector<double> & ripple , const std::vector<double> & tw ,
+                                             double f1 , double f2 , int order , fir_t::windowType window ,
+                                             bool use_fft , const std::string & fir_file , std::optional<int> fft_block ,
+                                             bool report = false , bool report_fft = false )
 {
 
   //
@@ -682,19 +738,29 @@ std::vector<double> dsptools::apply_fir( const std::vector<double> & x ,
   
   bool kaiser = mode == 1 && ftype != fir_t::EXTERNAL; 
   bool fixed_order = mode != 1 && ftype != fir_t::EXTERNAL;
-  bool kaiser_high_and_low = ripple.size() == 2 && tw.size() == 2; 
+  const bool separate_edges = ripple.size() == 2 && tw.size() == 2;
   
   if ( kaiser )
     {
       if ( ftype == fir_t::BAND_PASS ) 
 	{
-	  if ( kaiser_high_and_low ) 
+	  if ( separate_edges )
 	    fc = design_bandpass_fir( ripple[0] , ripple[1] , tw[0] , tw[1], fs , f1, f2 );
 	  else
 	    fc = design_bandpass_fir( ripple[0] , tw[0] , fs , f1, f2 );
 	}
       else if ( ftype == fir_t::BAND_STOP )
-	fc = design_bandstop_fir( ripple[0] , tw[0] , fs , f1, f2 );
+        {
+          if ( separate_edges )
+            {
+              // Spectral inversion keeps the two independently designed transitions.
+              fc = design_bandpass_fir( ripple[0] , ripple[1] , tw[0] , tw[1] , fs , f1 , f2 );
+              for ( double & coefficient : fc ) coefficient = -coefficient;
+              fc[fc.size()/2] += 1.0;
+            }
+          else
+            fc = design_bandstop_fir( ripple[0] , tw[0] , fs , f1 , f2 );
+        }
       else if ( ftype == fir_t::LOW_PASS )
 	fc = design_lowpass_fir( ripple[0] , tw[0] , fs , f1 );
       else if ( ftype == fir_t::HIGH_PASS )
@@ -713,18 +779,97 @@ std::vector<double> dsptools::apply_fir( const std::vector<double> & x ,
     }
 
 
-  //
-  // Apply FIR 
-  //
-  
   fir_impl_t fir_impl ( fc );
 
-  if ( ! use_fft ) return fir_impl.filter( &x );
-  return fft_block > 0 ? fir_impl.blocked_fft_filter( x , fft_block )
-                      : fir_impl.fft_filter( &x );
+  if ( report )
+    {
+      std::ostringstream msg;
+      msg << "  " << ( kaiser ? "Kaiser" : fixed_order ? fir_t::window( window ) : "External" ) << " FIR";
+      if ( ftype != fir_t::EXTERNAL )
+        msg << " " << ( ftype == fir_t::BAND_PASS ? "band-pass" : ftype == fir_t::BAND_STOP ? "band-stop" :
+                        ftype == fir_t::LOW_PASS ? "low-pass" : "high-pass" );
+      msg << ", zero phase, order " << fc.size() - 1 << ", fs " << fs << " Hz";
+      const auto edges = fir_half_power_edges( fc , fs );
+      if ( edges.empty() )
+        msg << ", no -3 dB crossings";
+      else if ( edges.size() > 2 )
+        msg << ", " << edges.size() << " crossings at -3 dB";
+      else
+        {
+          msg << ", -3 dB at " << std::setprecision(4) << edges.front();
+          if ( edges.size() == 2 ) msg << " and " << edges.back();
+          msg << " Hz";
+        }
+      logger << msg.str() << "\n";
+
+      // detail line: -6 dB edges (the design cutoffs for windowed-sinc filters),
+      // Kaiser transition width(s) and stop-band attenuation, and kernel span
+      std::ostringstream detail;
+      detail << std::setprecision(4);
+      const auto edges6 = fir_half_power_edges( fc , fs , 0.25 );
+      if ( ! edges6.empty() && edges6.size() <= 2 )
+        {
+          detail << "-6 dB at " << edges6.front();
+          if ( edges6.size() == 2 ) detail << " and " << edges6.back();
+          detail << " Hz, ";
+        }
+      if ( kaiser && ! tw.empty() && ! ripple.empty() )
+        {
+          // only report edges that act: an edge at 0 Hz or at/above Nyquist
+          // (e.g. after the Nyquist clamp) leaves that side of the filter inert
+          const bool two_edges = ftype == fir_t::BAND_PASS || ftype == fir_t::BAND_STOP;
+          std::vector<int> active;
+          if ( ! two_edges ) active.push_back( 0 );
+          else
+            {
+              if ( f1 > 0 && f1 < fs / 2.0 ) active.push_back( 0 );
+              if ( f2 > 0 && f2 < fs / 2.0 ) active.push_back( 1 );
+            }
+          auto edge_value = [&]( const std::vector<double> & v , int e ) {
+            return separate_edges && e < (int)v.size() ? v[e] : v[0];
+          };
+          auto list = [&]( const std::vector<double> & v , bool to_db ) {
+            std::ostringstream ss;
+            ss << std::setprecision( to_db ? 3 : 4 );
+            for ( std::size_t i = 0; i < active.size(); ++i )
+              {
+                const double x = edge_value( v , active[i] );
+                if ( i > 0 && x == edge_value( v , active[0] ) && active.size() == 2 ) continue;
+                if ( i > 0 ) ss << " and ";
+                ss << ( to_db ? -20.0 * log10( x ) : x );
+              }
+            return ss.str();
+          };
+          if ( ! active.empty() )
+            detail << "transition " << list( tw , false ) << " Hz, stop-band "
+                   << list( ripple , true ) << " dB, ";
+        }
+      detail << std::setprecision(4) << "kernel " << ( fc.size() - 1 ) / (double)fs << " s";
+      logger << "    " << detail.str() << "\n";
+    }
+
+  if ( ! use_fft ) return fir_impl.filter( x );
+  const std::size_t block_size = fft_block ? std::max( 0 , *fft_block ) : automatic_fir_block_size( x.size , fc.size() );
+  if ( report_fft )
+    {
+      const auto output = block_size == 0 ? x.size : std::min( x.size , block_size );
+      logger << "  FIR FFT length " << fir_fft_length( x.size , fc.size() - 1 , output )
+             << ", block " << output << " output samples\n";
+    }
+  return fir_impl.blocked_fft_filter( x , block_size );
   
 }
 
+}
+
+std::vector<double> dsptools::apply_fir( const std::vector<double> & x , int fs , fir_t::filterType ftype ,
+                                         int mode , const std::vector<double> & ripple , const std::vector<double> & tw ,
+                                         double f1 , double f2 , int order , fir_t::windowType window ,
+                                         bool use_fft , const std::string & fir_file , int fft_block )
+{
+  return apply_fir_buffer( x , fs , ftype , mode , ripple , tw , f1 , f2 ,
+                           order , window , use_fft , fir_file , fft_block );
+}
 
 void dsptools::apply_fir( edf_t & edf , param_t & param )
 {
@@ -759,7 +904,8 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   // FIR design method
   //
 
-  const bool use_kaiser = param.has( "tw" ) || param.has( "ripple" );
+  const bool use_kaiser = param.has( "kaiser" ) || param.has( "tw" ) || param.has( "ripple" ) ||
+                          ( ! param.has( "order" ) && ! from_file && ! ngaus );
 
   const bool fixed_order = ! ( use_kaiser || from_file || ngaus ) ;
 
@@ -770,8 +916,13 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   std::vector<double> ripple, tw;
   if ( use_kaiser )
     {
-      ripple = param.dblvector( "ripple" ) ;
-      tw = param.dblvector( "tw" );
+      ripple = param.has( "ripple" ) ? param.dblvector( "ripple" ) : std::vector<double>{0.01};
+      if ( ripple.empty() || ripple.size() > 2 ) Helper::halt( "expecting one or two Kaiser ripple values" );
+      if ( param.has( "tw" ) )
+        {
+          tw = param.dblvector( "tw" );
+          if ( tw.empty() || tw.size() > 2 ) Helper::halt( "expecting one or two Kaiser transition widths" );
+        }
     }
 
   //
@@ -810,10 +961,11 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   //
   
   const bool use_fft = param.has( "fft" ) ? param.yesno( "fft" ) : true;
-  const int fft_block = param.has( "fft-block" ) ? param.requires_int( "fft-block" ) : default_fir_fft_block;
+  std::optional<int> fft_block;
   if ( param.has( "fft-block" ) )
     {
-      if ( fft_block < 0 ) Helper::halt( "fft-block must be zero or a positive number of samples" );
+      fft_block = param.requires_int( "fft-block" );
+      if ( *fft_block < 0 ) Helper::halt( "fft-block must be zero or a positive number of samples" );
       if ( ! use_fft || ngaus ) Helper::halt( "fft-block requires FFT-based FIR filtering" );
     }
   
@@ -851,6 +1003,9 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   else if ( ! ngaus ) 
     Helper::halt( "need to specify FIR type as bandpass, bandstop, lowpass, highpass (or file or ngaus)" );
 
+  const bool two_edges = ftype == fir_t::BAND_PASS || ftype == fir_t::BAND_STOP;
+  if ( use_kaiser && ! ngaus && ! from_file && ! two_edges && ( tw.size() == 2 || ripple.size() == 2 ) )
+    Helper::halt( "specify a single Kaiser transition width and ripple for lowpass or highpass" );
 
   const double nyquist_fix = param.has( "fix-nyquist" ) ? param.requires_dbl( "fix-nyquist" ) : 0 ; 
 
@@ -861,14 +1016,14 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
 
   std::string signal_label = param.requires( "sig" );
   
-  signal_list_t signals = edf.header.signal_list( signal_label );      
+  signal_list_t signals = edf.header.signal_list( signal_label , true );
 
   std::vector<double> Fs = edf.header.sampling_freq( signals );
   
   const int ns = signals.size();
 
-  if ( ! silent ) 
-    logger << "  filtering channel(s):";
+  if ( ! silent ) report_filter_channels( signals );
+  std::set<double> reported_rates;
   
   //
   // Process each signal
@@ -877,17 +1032,14 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
   for (int s=0; s<ns; s++)
     {
 
-      //
-      // skip annotation channels
-      //
-      
-      if ( edf.header.is_annotation_channel( signals(s) ) ) continue;
-
-      if ( ! silent ) 
-	logger << " " << signals.label(s);
+      const bool report = ! silent && reported_rates.insert( Fs[s] ).second;
+      const int fs = Fs[s];
 
       if ( ngaus )
 	{
+          if ( report )
+            logger << "  Gaussian band-pass, center " << ngaus_f << " Hz, FWHM " << ngaus_fwhm
+                   << " Hz, fs " << fs << " Hz\n";
 	  apply_ngaus( edf, signals(s) , ngaus_f, ngaus_fwhm , timing );
 	  continue;
 	}
@@ -902,33 +1054,66 @@ void dsptools::apply_fir( edf_t & edf , param_t & param )
       
       if ( f1 > nyquist - nyquist_fix )
 	{
-	  logger << "  *** adjusting transition frequencies for Nyquist: " << f1 << " -> " << nyquist - nyquist_fix << " Hz\n";
+	  if ( report ) logger << "  *** adjusting transition frequencies for Nyquist: " << f1 << " -> " << nyquist - nyquist_fix << " Hz\n";
 	  af1 = nyquist - nyquist_fix;
 	}
       
       if ( f2 > nyquist - nyquist_fix )
 	{
-	  logger << "  *** adjusting transition frequencies for Nyquist: " << f2 << " -> " << nyquist - nyquist_fix << " Hz\n";
+	  if ( report ) logger << "  *** adjusting transition frequencies for Nyquist: " << f2 << " -> " << nyquist - nyquist_fix << " Hz\n";
 	  af2 = nyquist - nyquist_fix;
 	}
 
-      apply_fir( edf , signals(s) , ftype , use_kaiser ? 1 : 2 ,
-		 ripple, tw ,
-		 af1 , af2 ,
-		 order , window , 
-		 use_fft , fir_file , timing , fft_block );
+      auto channel_tw = tw;
+      auto channel_ripple = ripple;
+      if ( use_kaiser && ftype != fir_t::EXTERNAL )
+        {
+          if ( channel_tw.empty() )
+            {
+              const double ceiling = two_edges ? std::clamp( (af2-af1)/2 , 0.05 , 5.0 ) : 5.0;
+              channel_tw.push_back( std::clamp( af1/2 , 0.05 , ceiling ) );
+              if ( two_edges ) channel_tw.push_back( std::clamp( af2/2 , 0.05 , ceiling ) );
+            }
+          if ( two_edges && ( channel_tw.size() == 2 || channel_ripple.size() == 2 ) )
+            {
+              channel_tw.resize( 2 , channel_tw.front() );
+              channel_ripple.resize( 2 , channel_ripple.front() );
+            }
+
+          // warn (only) if a transition band extends below 0 Hz or above Nyquist:
+          // it then overlaps its mirror image, and attenuation near DC / Nyquist
+          // falls short of the requested stop-band (the filter is unchanged)
+          if ( report && ! channel_tw.empty() )
+            {
+              const double eps = 1e-9;
+              const bool lower_edge = ftype == fir_t::HIGH_PASS || two_edges;
+              const double tw_lo = channel_tw.front();
+              const double tw_hi = two_edges ? channel_tw.back() : channel_tw.front();
+              const double f_hi = two_edges ? af2 : af1;
+              if ( lower_edge && af1 > 0 && tw_lo / 2 > af1 + eps )
+                logger << "  *** warning: transition band at " << af1 << " Hz (tw=" << tw_lo
+                       << ") extends below 0 Hz; response near DC will not meet the design"
+                       << " (suggest tw <= " << 2 * af1 << ")\n";
+              if ( ftype != fir_t::HIGH_PASS && f_hi < nyquist && f_hi + tw_hi / 2 > nyquist + eps )
+                logger << "  *** warning: transition band at " << f_hi << " Hz (tw=" << tw_hi
+                       << ") extends above Nyquist (" << nyquist << " Hz); response near Nyquist will not meet the design"
+                       << " (suggest tw <= " << 2 * ( nyquist - f_hi ) << ")\n";
+            }
+        }
+      filter_signal( edf , signals(s) , timing , [&]( luna_fft::buffer<const double> data ) {
+        return apply_fir_buffer( data , fs , ftype , use_kaiser ? 1 : 2 , channel_ripple , channel_tw ,
+                                 af1 , af2 , order , window , use_fft , fir_file , fft_block , report , report && timing );
+      } );
       
     }
 
-  if ( ! silent ) 
-    logger << "\n";
 }
 
 
 void dsptools::apply_ngaus( edf_t & edf , int s , const double ngaus_f ,
                             const double ngaus_fwhm , bool timing )
 {
-  filter_signal( edf , s , timing , [&]( const std::vector<double> & data ) {
+  filter_signal( edf , s , timing , [&]( luna_fft::buffer<const double> data ) {
     const int fs = edf.header.sampling_freq( s );
     return narrow_gaussian_t::filter( data , fs , ngaus_f , ngaus_fwhm );
   } );
@@ -940,10 +1125,10 @@ void dsptools::apply_fir( edf_t & edf , int s , fir_t::filterType ftype ,
                          const bool use_fft , const std::string & fir_file , bool timing ,
                          int fft_block )
 {
-  filter_signal( edf , s , timing , [&]( const std::vector<double> & data ) {
+  filter_signal( edf , s , timing , [&]( luna_fft::buffer<const double> data ) {
     const int fs = edf.header.sampling_freq( s );
-    return apply_fir( data , fs , ftype , mode , ripple , tw , f1 , f2 ,
-                      order , window , use_fft , fir_file , fft_block );
+    return apply_fir_buffer( data , fs , ftype , mode , ripple , tw , f1 , f2 ,
+                             order , window , use_fft , fir_file , fft_block );
   } );
 }
 
@@ -1178,6 +1363,10 @@ std::vector<double> fir_t::createWindow( const std::vector<double> * in, enum wi
 // Window Length (windowLength) will be set
 void fir_t::calculateKaiserParams(double ripple, double transWidth, double sampFreq, int *windowLength, double *beta)
 {
+  if ( ! std::isfinite( ripple ) || ripple <= 0 || ripple >= 1 )
+    Helper::halt( "Kaiser ripple must be between 0 and 1" );
+  if ( ! std::isfinite( transWidth ) || transWidth <= 0 || ! std::isfinite( sampFreq ) || sampFreq <= 0 )
+    Helper::halt( "Kaiser transition width and sampling rate must be positive and finite" );
   // Calculate delta w
   double dw = 2 * M_PI * transWidth / sampFreq;
   
@@ -1185,11 +1374,11 @@ void fir_t::calculateKaiserParams(double ripple, double transWidth, double sampF
   double a = -20.0 * log10(ripple);
   
   // Calculate filter order
-  int m;
-  if (a>21) m = ceil((a-7.95) / (2.285*dw));
-  else m = ceil(5.79/dw);
+  const double m = a > 21 ? ceil((a-7.95) / (2.285*dw)) : ceil(5.79/dw);
+  if ( ! std::isfinite( m ) || m > std::numeric_limits<int>::max() - 2 )
+    Helper::halt( "Kaiser transition width requires too many FIR taps" );
   
-  *windowLength = m + 1;
+  *windowLength = static_cast<int>(m) + 1;
   
   if (a<=21) *beta = 0.0;
   else if (a<=50) *beta = 0.5842 * pow(a-21, 0.4) + 0.07886 * (a-21);
@@ -1393,34 +1582,30 @@ double fir_t::modZeroBessel(double x)
 
 
 
-std::vector<double> fir_impl_t::filter( const std::vector<double> * x ) 
+std::vector<double> fir_impl_t::filter( const std::vector<double> * x )
 {
-  
+  return filter( luna_fft::buffer<const double>( *x ) );
+}
+
+std::vector<double> fir_impl_t::filter( luna_fft::buffer<const double> x )
+{
   if ( length % 2 == 0 ) Helper::halt("fir_impl_t requries odd # of coeffs");
-  
-  const int n = x->size();
-  
-  const int delay_idx = (length-1)/2;
-  
-  std::vector<double> r( n ) ;
-  
-  const double * p = &(*x)[0];
-  
-  // burn in
-  for (int i=0;i<delay_idx;i++) 
-    getOutputSample( *(p++) );
-  
-  // process
-  int j = 0;
-  for (int i=delay_idx;i<n;i++) 
-    r[j++] = getOutputSample( *(p++) );
-  
-  // zero-pad end of signal
-  for (int i=0;i<delay_idx;i++) 
-    r[j++] = getOutputSample( 0 );
-  
+  if ( x.size == 0 ) return {};
+
+  const std::size_t delay = (length-1)/2;
+  std::vector<double> r( x.size );
+
+  for ( std::size_t i = 0; i < delay; ++i )
+    getOutputSample( i < x.size ? x.data[i] : 0.0 );
+
+  std::size_t j = 0;
+  for ( std::size_t i = delay; i < x.size; ++i )
+    r[j++] = getOutputSample( x.data[i] );
+
+  for ( ; j < r.size(); ++j )
+    r[j] = getOutputSample( 0 );
+
   return r;
-  
 }
 
 
@@ -1433,32 +1618,55 @@ std::vector<double> fir_impl_t::fft_filter(const std::vector<double> *x)
 std::vector<double> fir_impl_t::blocked_fft_filter(const std::vector<double> &x,
                                                    std::size_t block_size)
 {
-  if (x.empty()) return {};
-  if (block_size == 0 || block_size > x.size()) block_size = x.size();
+  return blocked_fft_filter(luna_fft::buffer<const double>(x), block_size);
+}
+
+std::vector<double> fir_impl_t::blocked_fft_filter(luna_fft::buffer<const double> x,
+                                                   std::size_t block_size)
+{
+  if (x.size == 0) return {};
+  if (block_size == 0 || block_size > x.size) block_size = x.size;
 
   // One padded geometry for all blocks, including the shorter edge blocks.
   const std::size_t delay = (length - 1) / 2;
-  const auto longest = std::min(x.size(), block_size + 2 * delay);
-  const auto padded = longest + coefs.size() - 1;
-  if (padded > (1u << 30)) Helper::halt("FIR FFT length exceeds supported range");
-  const int n = MiscMath::nextpow2(padded);
-  std::vector<double> scratch(n);
+  const int n = fir_fft_length(x.size, coefs.size() - 1, block_size);
+  const int bins = n/2 + 1;
+  // Pair neighboring blocks when the batch buffers fit in about 4 MiB.
+  const int batch_size = x.size > block_size && n <= (1 << 17) ? 2 : 1;
+  std::vector<double> scratch(std::size_t(batch_size) * n);
   std::copy(coefs.begin(), coefs.end(), scratch.begin());
-  std::vector<dcomp> kernel(n/2 + 1), spectrum(n/2 + 1);
+  std::vector<dcomp> kernel(bins), spectra(std::size_t(batch_size) * bins);
   luna_fft::r2c(n, scratch, kernel);
 
-  std::vector<double> result(x.size());
-  for (std::size_t start = 0; start < x.size(); start += block_size)
+  std::vector<double> result(x.size);
+  struct block_t { std::size_t stop, offset; } blocks[2];
+  std::size_t start = 0;
+  while (start < x.size)
     {
-      const auto stop = std::min(x.size(), start + block_size);
-      const auto first = start - std::min(delay, start);
-      const auto last = std::min(x.size(), stop + delay);
-      std::copy(x.begin() + first, x.begin() + last, scratch.begin());
-      std::fill(scratch.begin() + (last - first), scratch.end(), 0.);
-      luna_fft::r2c(n, scratch, spectrum);
-      for (std::size_t k = 0; k < spectrum.size(); ++k) spectrum[k] *= kernel[k];
-      luna_fft::c2r(n, spectrum, scratch);
-      for (auto i = start; i < stop; ++i) result[i] = scratch[i - first + delay] / n;
+      int count = 0;
+      for (auto next = start; count < batch_size && next < x.size; ++count)
+        {
+          const auto stop = next + std::min(block_size, x.size - next);
+          const auto first = next - std::min(delay, next);
+          const auto last = stop + std::min(delay, x.size - stop);
+          auto *row = scratch.data() + std::size_t(count) * n;
+          const auto copied = std::copy(x.data + first, x.data + last, row);
+          std::fill(copied, row + n, 0.);
+          blocks[count] = {stop, next - first + delay};
+          next = stop;
+        }
+      luna_fft::r2c(n, scratch, spectra, count);
+      for (int b = 0; b < count; ++b)
+        {
+          auto *spectrum = spectra.data() + std::size_t(b) * bins;
+          for (int k = 0; k < bins; ++k) spectrum[k] *= kernel[k];
+        }
+      luna_fft::c2r(n, spectra, scratch, count);
+      for (int b = 0; b < count; ++b)
+        {
+          const auto *sample = scratch.data() + std::size_t(b) * n + blocks[b].offset;
+          for (; start < blocks[b].stop; ++start) result[start] = *sample++ / n;
+        }
     }
   return result;
 }

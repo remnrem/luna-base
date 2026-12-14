@@ -39,8 +39,12 @@ Eigen::VectorXd narrow_gaussian_t::filter( const Eigen::VectorXd & d , int sr, d
 
 std::vector<double> narrow_gaussian_t::filter( const std::vector<double> & d , int sr, double f , double fwhm )
 {
+  return filter( luna_fft::buffer<const double>( d ) , sr , f , fwhm );
+}
 
-  const int n = d.size();
+std::vector<double> narrow_gaussian_t::filter( luna_fft::buffer<const double> d , int sr , double f , double fwhm )
+{
+  const int n = d.size;
   std::vector<double> hz = MiscMath::linspace( 0, sr, n );
   const int nf = hz.size();
   

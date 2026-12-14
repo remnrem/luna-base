@@ -23,6 +23,7 @@
 #define __IRASA_H__
 
 #include <vector>
+#include <cstdint>
 
 struct edf_t;
 struct param_t;
@@ -36,7 +37,8 @@ struct irasa_t {
   irasa_t( edf_t & edf ,
 	   param_t & param,
 	   const std::vector<double> & x ,
-	   const int sr ,
+	   const std::vector<uint64_t> & tp ,
+	   const double sr ,
 	   const double epoch_sec,
 	   const int ne, 
 	   const double h_min ,
@@ -58,7 +60,8 @@ struct irasa_t {
 	   cache_t<double> * cache , 
 	   const bool cache_epochs ,
 	   const bool silent ,
-	   const bool calc_dynamcs 
+	   const bool calc_dynamcs ,
+	   const int threads = 1 
 	   );
 
   

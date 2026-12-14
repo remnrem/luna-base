@@ -594,9 +594,35 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
       tpxslow = *slice.nonconst_ptimepoints();      
       logger << "  attached SO/phase channel " << ext_ch << " SR=" << srslow << "Hz\n";
     }
-  
-  
-   
+
+  logger << "  wavelet: ";
+  if ( alt_spec )
+    logger << "frequency-specific FWHM";
+  else
+    logger << num_cycles << " cycles";
+  logger << ", smoothing " << moving_window_sec << " s";
+  if ( winsorize ) logger << ", winsorizing at " << winsorize_th;
+  logger << "\n";
+
+  if ( estimate_empirical_thresholds )
+    logger << "  estimating empirical thresholds"
+           << ( use_empirical_thresholds ? " for detection" : "" ) << "\n";
+
+  if ( ! using_precomputed && ( ! estimate_empirical_thresholds || use_empirical_thresholds ) )
+    {
+      if ( use_zpks )
+        logger << "  local peak detection\n";
+      if ( ! use_empirical_thresholds )
+        {
+          logger << "  amplitude thresholds: core " << multiplicative_threshold << "x, flank " << boundary_threshold << "x";
+          if ( maximal_threshold > 0 ) logger << ", max " << maximal_threshold << "x";
+          if ( ! use_zpks ) logger << " (" << ( use_median ? "median" : "mean" ) << "-based)";
+          logger << "\n";
+        }
+      logger << "  duration limits: core " << min0_dur_sec << " s, spindle "
+             << min_dur_sec << "-" << max_dur_sec << " s\n";
+    }
+
   //
   // For each signal, over the whole signal
   //
@@ -626,6 +652,8 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	{
 	  Helper::halt( "sample rate for sig and so/phase channels must be the same; use RESAMPLE" );
 	}
+
+      logger << "\n  SPINDLES " << signals.label(s) << " (" << Fs[s] << " Hz)\n";
       
       //
       // Output
@@ -678,9 +706,12 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
       //
       
       CWT cwt;
-      
+
       cwt.set_sampling_rate( Fs[s] );
-      
+
+      // only power (results/result/raw_result) is used here: skip phase
+      cwt.set_phase( false );
+
       for (int fi=0;fi<frq.size();fi++)
 	{
 	  if ( alt_spec )
@@ -824,15 +855,10 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
           
       for (int fi=0; fi<frq.size(); fi++)
 	{
-	  
-	  logger << "\n  detecting spindles around F_C " << frq[fi] << "Hz for " << signals.label(s) << "\n";
-	  
-	  if ( alt_spec ) 
-	    logger << "  wavelet with FWHM(T) " << fwhm[fi];       
-	  else
-	    logger << "  wavelet with " << num_cycles << " cycles";       
 
-	  logger << ", smoothing window " << moving_window_sec << "s\n";
+	  logger << "    " << frq[fi] << " Hz";
+	  if ( alt_spec ) logger << " (FWHM " << fwhm[fi] << " s)";
+	  logger << "\n";
 
 	  //
 	  // Output stratifier: F_C
@@ -862,7 +888,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	  std::vector<bool> winsorized_sp;
 	  if ( winsorize )
 	    {
-	      logger << "  winsorizing at " << winsorize_th << "\n";
 	      winsorized_sp.resize( results.size() , false );
 	      MiscMath::winsorize( &results , winsorize_th ,
 				   1 ,  // 1 = one-sided, not that it should matter
@@ -905,11 +930,8 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 		    std::cout << "AV\t" << adj_vals[i] << "\n";
 		}
 
-	      logger << "  estimated empirical thresholds as " << empirical_threshold << "\n";
-
 	      if ( use_empirical_thresholds )
 		{
-		  logger << "  setting thresholds to empirical value, " << empirical_threshold << "\n";
 		  multiplicative_threshold = empirical_threshold;
 		  boundary_threshold = multiplicative_threshold * 0.5;
 		  maximal_threshold = multiplicative_threshold * 10;
@@ -946,18 +968,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	      
 	    }
 	
-	  // report thresholds
-
-	  logger << "  detection thresholds (core, flank, max)  = "
-		 << multiplicative_threshold << ", "
-		 << boundary_threshold;
-	  if ( maximal_threshold > 0 ) 	 
-	    logger << ", " << maximal_threshold;
-	  logger << "x" << "\n";
-	  
-	  logger << "  core duration threshold (core, min, max) = " << min0_dur_sec << ", "
-		 << min_dur_sec << ", " << max_dur_sec << "s" << "\n";	  
-
 	  // Set up threshold values as a matrix;  typically, these will use the same mean, 
 	  // and so every value will be identical, but allow for the case where we have
 	  // e.g. a local sliding window average instead of the whole-night baseline
@@ -1032,14 +1042,12 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 		  spindles1_start.push_back( prespins[i].start_sp );
 		  spindles1_stop.push_back( prespins[i].stop_sp );
 		}
-	      logger << "  attached " << n <<  " precomputed spindles...\n";
+	      logger << "      " << n << " precomputed spindles\n";
 	      
 	    }	  
 	  else if ( use_zpks )
 	    {
 	      
-	      logger << "  robust detection of local peaks\n"; 
-
 	      // all durations for smoothedZ() in sample-points:
 
 	      // prior window to consider ( in sample-points) 
@@ -1075,8 +1083,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	  else
 	    {
 	      
-	      logger << "  basic " << ( use_median ? "median" : "mean" ) << "-based multiplicative threshold rule\n";
-
 	      int start = 0;
 	      int stop = 0;
 	      int scnt = 0;
@@ -1280,9 +1286,8 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 
 	  int nspindles_postmerge = spindles.size();
 	  
-	  logger << "  merged nearby intervals: from " 
-		 << spindles1.size() << " to " 
-		 << spindles.size() << " unique events\n";
+	  if ( spindles1.size() != spindles.size() )
+	    logger << "      merged candidates: " << spindles1.size() << " -> " << spindles.size() << "\n";
 	  
 
 
@@ -1482,8 +1487,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	  
 	  double observed_frq = means["FRQ"];
 	  
-	  logger << "  estimated spindle frequency is " << observed_frq << "\n";
-
 
 	  //
 	  // Save spindle locations and CWT coefficients for subsequent propagation analyses?
@@ -2539,8 +2542,10 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 
 	  bool empty = spindles.size() == 0; 
 	  
-	  if ( ! empty )
-	    logger << "  estimated spindle density is " << spindles.size() / t_minutes << "\n";
+	  logger << "      " << spindles.size() << " spindles";
+	  if ( observed_frq > 0 ) logger << ", mean frequency " << observed_frq << " Hz";
+	  if ( ! empty ) logger << ", density " << spindles.size() / t_minutes << "/min";
+	  logger << "\n";
   
 
 
@@ -3309,9 +3314,9 @@ void characterize_spindles( edf_t & edf ,
 	  if ( hann == 0 ) 
 	    {
 	      
-	      logger << "  filtering at " 
+	      logger << "      characterization filter: "
 		     << target_f - window_f * 0.5  << " to " 
-		     << target_f + window_f * 0.5 << ", ripple=" 
+		     << target_f + window_f * 0.5 << " Hz, ripple="
 		     << window_ripple << " tw=" << window_tw << "\n";
 	      
 	      // default above is 4 Hz, i.e. +/- 2 Hz
@@ -3339,9 +3344,9 @@ void characterize_spindles( edf_t & edf ,
 	  else
 	    {
 	      
-	      logger << "  filtering at "
+	      logger << "      characterization filter: "
 		     << target_f - window_f * 0.5  << " to "
-		     << target_f + window_f * 0.5 << ", Hann window, order = " << hann << "\n";
+		     << target_f + window_f * 0.5 << " Hz, Hann window, order " << hann << "\n";
 
 	      std::vector<double> zero;
 	      
@@ -4366,10 +4371,8 @@ void characterize_spindles( edf_t & edf ,
        spindles->clear();
        for (int i=0;i<copy_spindles.size();i++)
 	 if ( copy_spindles[i].include ) spindles->push_back( copy_spindles[i] );
-       logger << "  Q-filtered spindle list from " << copy_spindles.size() << " to " << spindles->size() << "\n";
+       logger << "      Q filter: " << copy_spindles.size() << " -> " << spindles->size() << "\n";
      }
-   else
-     logger << "  no spindles removed based on Q-filtering\n";
 
 
 

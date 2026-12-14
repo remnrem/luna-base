@@ -29,6 +29,7 @@
 #include <complex>
 
 #include "dsp/filter.h"
+#include "fftw/transform.h"
 #include "stats/Eigen/Dense"
 
 struct edf_t;
@@ -63,6 +64,7 @@ struct iir_t {
   ~iir_t();
   
   std::vector<double> apply( const std::vector<double> & x );
+  std::vector<double> apply( luna_fft::buffer<const double> x );
   
   // special internal case; quick BP-filter for ALIGN-EPOCHS
   Eigen::VectorXd apply( const Eigen::VectorXd & x );

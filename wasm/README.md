@@ -32,8 +32,6 @@ Open [http://localhost:8000/](http://localhost:8000/) and click **Load example**
 
 If `dist/` already contains a built site, start at step 2. Emscripten and the other build tools are only needed to rebuild. Python here serves the files from your own machine, and Luna runs the analyses in your browser.
 
-For token-authenticated NSRR downloads, start the [Moonbeam server](VIEWER.md#moonbeam) with `python3 wasm/serve.py`.
-
 ## First-time build setup
 
 Start from a Git checkout on the `wasm` branch. Install Git, GNU Make, CMake, and curl, plus Node.js and npm for the default DuckDB bundle. Use Python 3 if you plan to serve the site with the command above. On macOS, the Xcode Command Line Tools provide Git and Make, and Homebrew can install missing tools with `brew install cmake node python`.

@@ -483,8 +483,11 @@ void PWELCH::process()
   freq = fft.frq;
   psd.assign(N, 0);
 
-  std::vector<std::vector<double>> tracker, lntracker;
-  if (use_median) tracker.assign(N, std::vector<double>(segments));
+  // per-segment values for medians: one row of 'segments' values per bin
+  const int n_median = use_median ? ( median_bins < 0 ? N : std::min( N , median_bins ) ) : 0 ;
+  std::vector<double> tracker;
+  std::vector<std::vector<double>> lntracker;
+  if (use_median) tracker.resize(std::size_t(n_median) * segments);
   if (calc_seg_sd)
     {
       lntracker.assign(N, std::vector<double>(segments));
@@ -507,7 +510,7 @@ void PWELCH::process()
               if (average_adj && i)
                 value = (p[2*i-1] + p[std::min(2*i, bins-1)]) * 0.5;
               psd[i] += value;
-              if (use_median) tracker[i][start+row] = value;
+              if (i < n_median) tracker[std::size_t(i) * segments + start + row] = value;
               if (calc_seg_sd) lntracker[i][start+row] = std::log(value);
             }
         }
@@ -531,12 +534,24 @@ void PWELCH::process()
 	}
 
       
-      if ( use_median )
+      if ( i < n_median )
 	{
-	  // true means get avg. of lower & upper medians for even lists 
-	  // slower, (i.e. need to process list twice) but will be more comparable
-	  // to other implementations
-	  psd[i] = MiscMath::median( tracker[i] , true );	  
+	  // average of lower & upper medians for even lists, i.e. as
+	  // MiscMath::median( x , true ), but selecting in place
+	  double * x = tracker.data() + std::size_t(i) * segments;
+	  if ( segments == 1 ) psd[i] = x[0];
+	  else if ( segments % 2 )
+	    {
+	      std::nth_element( x , x + ( segments - 1 ) / 2 , x + segments );
+	      psd[i] = x[ ( segments - 1 ) / 2 ];
+	    }
+	  else
+	    {
+	      std::nth_element( x , x + segments / 2 , x + segments );
+	      const double upper = x[ segments / 2 ];
+	      const double lower = *std::max_element( x , x + segments / 2 );
+	      psd[i] = ( lower + upper ) / 2.0;
+	    }
 	}
       else	
 	psd[i] = mn;

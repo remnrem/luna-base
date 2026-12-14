@@ -28,6 +28,11 @@
 #include "miscmath/miscmath.h"
 #include "fftw/fftwrap.h"
 
+#include <map>
+#include <memory>
+#include <mutex>
+#include <tuple>
+
 
 std::vector<dcomp> CWT::wavelet( const int fi )
 {
@@ -145,7 +150,7 @@ void convolve_wavelet(const std::vector<dcomp> &spectrum, std::vector<dcomp> &wa
 }
 }
 
-void CWT::run()
+void CWT::run_legacy()
 {
 
   //
@@ -278,7 +283,7 @@ void CWT::run()
 
 
 
-void CWT::run_wrapped()
+void CWT::run_wrapped_legacy()
 {
 
   //
@@ -394,4 +399,223 @@ void CWT::run_wrapped()
       //
     }
     
+}
+
+
+
+//
+// Dispatch: legacy vs default (fast) implementation
+//
+
+void CWT::run()
+{
+  ran_legacy = use_legacy;
+  if ( use_legacy ) run_legacy();
+  else run_fast();
+}
+
+void CWT::run_wrapped()
+{
+  ran_legacy = use_legacy;
+  if ( use_legacy ) run_wrapped_legacy();
+  else run_wrapped_fast();
+}
+
+
+//
+// Process-wide cache of normalized wavelet spectra.  An entry holds
+// (2 * W[i]) / peak, i.e. exactly the per-bin factor the legacy code
+// computes, so the convolution product is unchanged; it is keyed on
+// everything that determines the sampled, padded wavelet.
+//
+
+namespace {
+
+typedef std::tuple<int,int,double,double,double,int> wavelet_key_t; // mode, srate, fc, fb|fwhm, wlen, length
+
+struct wavelet_cache_t {
+  std::mutex mutex;
+  std::map<wavelet_key_t, std::shared_ptr<const std::vector<dcomp> > > entries;
+  std::size_t bytes = 0;
+  std::size_t limit = std::size_t(256) << 20;
+};
+
+wavelet_cache_t & wavelet_cache()
+{
+  static wavelet_cache_t cache;
+  return cache;
+}
+
+std::shared_ptr<const std::vector<dcomp> > normalized_spectrum( std::vector<dcomp> w , const int n )
+{
+  if ( (int)w.size() > n ) Helper::halt( "wavelet exceeds convolution length" );
+  w.resize( n );
+  luna_fft::c2c( n , w , w , luna_fft::direction::forward );
+  const auto peak = MiscMath::max( w );
+  for ( int i = 0; i < n; ++i )
+    w[i] = ( dcomp( 2 , 0 ) * w[i] ) / peak;
+  return std::make_shared<const std::vector<dcomp> >( std::move( w ) );
+}
+
+template<typename Build>
+std::shared_ptr<const std::vector<dcomp> > cached_spectrum( const wavelet_key_t & key , const int n , Build build )
+{
+  wavelet_cache_t & cache = wavelet_cache();
+  {
+    std::lock_guard<std::mutex> lock( cache.mutex );
+    auto hit = cache.entries.find( key );
+    if ( hit != cache.entries.end() ) return hit->second;
+  }
+
+  auto spectrum = normalized_spectrum( build() , n );
+  const std::size_t bytes = spectrum->size() * sizeof( dcomp );
+
+  std::lock_guard<std::mutex> lock( cache.mutex );
+  if ( bytes <= cache.limit )
+    {
+      if ( cache.bytes + bytes > cache.limit ) { cache.entries.clear(); cache.bytes = 0; }
+      if ( cache.entries.emplace( key , spectrum ).second ) cache.bytes += bytes;
+    }
+  return spectrum;
+}
+
+// inverse transform of data spectrum x wavelet factor
+std::vector<dcomp> convolve_cached( const std::vector<dcomp> & spectrum , const std::vector<dcomp> & factor )
+{
+  const int n = spectrum.size();
+  if ( (int)factor.size() != n ) Helper::halt( "internal error: CWT spectrum length mismatch" );
+  std::vector<dcomp> out( n );
+  for ( int i = 0; i < n; ++i ) out[i] = spectrum[i] * factor[i];
+  luna_fft::c2c( n , out , out , luna_fft::direction::backward );
+  for ( auto & value : out ) value *= 1. / n;
+  return out;
+}
+
+} // namespace
+
+
+void CWT::set_cache_limit_mb( double mb )
+{
+  wavelet_cache_t & cache = wavelet_cache();
+  std::lock_guard<std::mutex> lock( cache.mutex );
+  cache.limit = mb <= 0 ? 0 : std::size_t( mb * 1024.0 * 1024.0 );
+  if ( cache.bytes > cache.limit ) { cache.entries.clear(); cache.bytes = 0; }
+}
+
+void CWT::clear_cache()
+{
+  wavelet_cache_t & cache = wavelet_cache();
+  std::lock_guard<std::mutex> lock( cache.mutex );
+  cache.entries.clear();
+  cache.bytes = 0;
+}
+
+
+void CWT::store_fast( const int fi , const dcomp * conv , const bool keep_complex )
+{
+  const int n = num_pnts * num_trials;
+
+  if ( want_phase )
+    {
+      ph[fi].resize( n );
+      for ( int i = 0; i < n; ++i )
+	ph[fi][i] = atan2( conv[i].imag() , conv[i].real() );
+    }
+
+  if ( keep_complex )
+    conv_complex[fi].assign( conv , conv + n );
+
+  // power |X|^2, averaged over trials
+  std::vector<double> & power = rawpower[fi];
+  power.assign( num_pnts , 0 );
+  for ( int i = 0; i < num_pnts; ++i )
+    {
+      double x = 0;
+      for ( int t = 0; t < num_trials; ++t )
+	x += std::norm( conv[ i + t * num_pnts ] );
+      power[i] = num_trials > 1 ? x / (double)num_trials : x;
+    }
+
+  // whole-trace mean, the reference for dB in result()
+  double b = 0;
+  for ( int i = 0; i < num_pnts; ++i ) b += power[i];
+  baseline[fi] = b / (double)num_pnts;
+}
+
+
+void CWT::run_fast()
+{
+  eegpower.clear();
+  rawpower.assign( num_frex , std::vector<double>() );
+  ph.assign( num_frex , std::vector<double>() );
+  baseline.assign( num_frex , 0 );
+  if ( store_real_imag ) conv_complex.assign( num_frex , std::vector<dcomp>() );
+
+  std::vector<dcomp> eegfftX;
+  for ( int fi = 0; fi < num_frex; fi++ )
+    {
+      // as legacy: timeline per wavelet (fixed window under alt_spec)
+      if ( ! alt_spec ) set_timeframe( fc[fi] );
+      else set_timeframe( 50.0 / wlen[fi] );
+
+      if ( eegfftX.size() != n_conv_pow2 )
+        eegfftX = data_spectrum( *data , n_conv_pow2 );
+
+      const wavelet_key_t key( alt_spec ? 1 : 0 , srate , fc[fi] ,
+			       alt_spec ? fwhm[fi] : fb[fi] ,
+			       alt_spec ? wlen[fi] : 0.0 , n_conv_pow2 );
+
+      auto factor = cached_spectrum( key , n_conv_pow2 , [&] { return alt_spec ? alt_wavelet(fi) : wavelet(fi); } );
+
+      const auto convolution = convolve_cached( eegfftX , *factor );
+
+      const int offset = half_of_wavelet_size - 1;
+      if ( offset < 0 || std::size_t(offset) + data->size() > convolution.size() )
+        Helper::halt( "invalid CWT convolution geometry" );
+
+      store_fast( fi , convolution.data() + offset , store_real_imag );
+    }
+}
+
+
+void CWT::run_wrapped_fast()
+{
+  // as run_wrapped_legacy(): Cox & Fell wrapped wavelet, fixed time-frame;
+  // the complex transform is always kept
+
+  rawpower.assign( num_frex , std::vector<double>() );
+  ph.assign( num_frex , std::vector<double>() );
+  baseline.assign( num_frex , 0 );
+  conv_complex.assign( num_frex , std::vector<dcomp>() );
+  eegpower.clear();
+
+  const int Ldata = data->size();
+  const int Ltapr = time.size();
+  const int Lconv = MiscMath::nextpow2( Ldata + Ltapr - 1 );
+  const int middlePaddingLength = Lconv - Ltapr ;
+  const int half1_idx = floor( Ltapr / 2 ) - 1 ;
+  const int half2_idx = floor( Ltapr / 2 ) ;
+
+  const auto eegfftX = data_spectrum( *data , Lconv );
+
+  for ( int fi = 0; fi < num_frex; fi++ )
+    {
+      set_timeframe( 50.0 / wlen[fi] );
+
+      const wavelet_key_t key( 2 , srate , fc[fi] , fwhm[fi] , wlen[fi] , Lconv );
+
+      auto factor = cached_spectrum( key , Lconv , [&] {
+	  std::vector<dcomp> w0 = alt_wavelet(fi) ;
+	  std::vector<dcomp> w( Lconv , dcomp(0,0) );
+	  int cc = 0;
+	  for (int i= half2_idx; i < Ltapr ; i++ ) w[ cc++ ] = w0[ i ];
+	  cc += middlePaddingLength;
+	  for (int i= 0; i <= half1_idx ; i++ ) w[ cc++ ] = w0[ i ];
+	  return w;
+	} );
+
+      const auto convolution = convolve_cached( eegfftX , *factor );
+
+      store_fast( fi , convolution.data() , true );
+    }
 }

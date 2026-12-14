@@ -14,58 +14,6 @@ For EDF+D, the overview shows a **Data** row beneath the hypnogram or annotation
 
 The built-in example is the full learn-02 tutorial recording (`learn-nsrr02.edf`) with its Profusion XML annotations. Both are packaged with the app. [Luna Resources v0.0.1](https://github.com/remnrem/luna-resources/releases/tag/v0.0.1)
 
-## Moonbeam
-
-From the repository root, run `python3 wasm/serve.py` and open [127.0.0.1:8766](http://127.0.0.1:8766/). Expand **Moonbeam**, paste your [NSRR token](https://sleepdata.org/token), and click **Connect**. Choose a dataset, search by recording ID or visit, and select a recording to open its EDF and associated annotations. The directory uses LunAPI’s Moonbeam manifest.
-
-On macOS and Windows, the relay uses the same native TLS trust as LunaScope when `truststore` is installed. Install it in the relay’s Python environment with `python3 -m pip install 'truststore>=0.10'`.
-
-The optional Python server binds to loopback and relays requests to NSRR because its API does not expose cross-origin browser access. The token stays in the page’s password field and is sent per authenticated request. The relay streams files without caching them on disk. The browser still runs Luna locally. Ordinary static hosting supports local files and the bundled example.
-
-### Host Moonbeam behind nginx
-
-Deploy the updated `dist/` to `/var/www/html/online/` and copy `wasm/serve.py` to `/opt/luna-moonbeam/serve.py` on the server. Add `/etc/systemd/system/luna-moonbeam.service`.
-
-```ini
-[Unit]
-Description=Luna Online Moonbeam relay
-After=network.target
-
-[Service]
-ExecStart=/usr/bin/python3 /opt/luna-moonbeam/serve.py --port 8766 --viewer-origin https://zzz-luna.org
-DynamicUser=yes
-NoNewPrivileges=yes
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Inside nginx's `http` block, add these zones, for example in a file under `/etc/nginx/conf.d/`.
-
-```nginx
-limit_req_zone $binary_remote_addr zone=luna_moonbeam_requests:10m rate=3r/s;
-limit_conn_zone $binary_remote_addr zone=luna_moonbeam_connections:10m;
-```
-
-Inside the HTTPS `server` block for `zzz-luna.org`, add:
-
-```nginx
-location ^~ /online/moonbeam/ {
-    proxy_pass http://127.0.0.1:8766/moonbeam/;
-    proxy_buffering off;
-    proxy_read_timeout 150s;
-    client_max_body_size 8k;
-    limit_req zone=luna_moonbeam_requests burst=10 nodelay;
-    limit_req_status 429;
-    limit_conn luna_moonbeam_connections 4;
-    limit_conn_status 429;
-    access_log off;
-}
-```
-
-Run `systemctl daemon-reload`, `systemctl enable --now luna-moonbeam`, and `nginx -t && systemctl reload nginx`. Confirm that `curl -fsS https://zzz-luna.org/online/moonbeam/status` returns `{"moonbeam": true}`, then connect with an authorized NSRR token. The status endpoint checks the relay route. The token flow also requires the host's Python to trust the upstream TLS chain. On Linux, the relay uses Python's configured CA store. If NSRR omits its issuing certificate, pass the verified issuer PEM with `--tls-intermediate /opt/luna-moonbeam/moonbeam-sectigo.pem`. The relay still requires a chain to a trusted root. NSRR tokens and streamed downloads pass through the HTTPS host.
-
 ## Analyze the working recording
 
 The command console executes ordinary Luna scripts on the current in-memory recording. For example, a `FILTER` changes subsequent waveform windows, and a `MASK` changes the analytical epoch state shown in the overview. The current command and previous commands remain visible and copyable.

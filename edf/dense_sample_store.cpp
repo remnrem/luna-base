@@ -61,6 +61,7 @@ void dense_sample_store_t::decode( const std::vector<int> & records ,
                                    const std::vector<read_target_t> & targets )
 {
   if ( targets.empty() || records.empty() ) return;
+  if ( ! edf.file ) Helper::halt( "dense sample store: channel data is unavailable" );
 
   const size_t record_bytes = edf.record_size;
   const size_t batch_records = std::max( size_t(1), size_t(4 * 1024 * 1024) / record_bytes );

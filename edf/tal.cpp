@@ -58,6 +58,15 @@ tal_t edf_t::tal( const int signal , const int rec )
 
   // extract data from EDF record into TAL format
   tal_t t( this , signal , rec );
+
+  // LSF stores the time track as integer onsets and has no embedded events.
+  if ( lsf_input && dense_samples && signal == header.time_track() )
+    {
+      const auto onset = timeline.rec2tp.find( rec );
+      if ( onset != timeline.rec2tp.end() )
+        t.add( tal_element_t( onset->second * globals::tp_duration , 0 , globals::edf_timetrack_label ) );
+      return t;
+    }
   
   const int np = 2 * header.n_samples[signal];
   

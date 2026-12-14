@@ -25,14 +25,21 @@
 #include <chrono>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 #include "edf/edf.h"
-#include "edf/slice.h"
 #include "helper/logger.h"
 
 extern logger_t logger;
 
 namespace dsptools {
+
+inline void report_filter_channels( const signal_list_t & signals )
+{
+  logger << "  filtering channel(s):";
+  for ( int s = 0; s < signals.size(); ++s ) logger << " " << signals.label(s);
+  logger << "\n";
+}
 
 template <typename Filter>
 void filter_signal( edf_t & edf , int signal , const bool timing , Filter filter )
@@ -40,13 +47,16 @@ void filter_signal( edf_t & edf , int signal , const bool timing , Filter filter
   using clock = std::chrono::steady_clock;
   const auto start = timing ? clock::now() : clock::time_point();
   const interval_t interval = edf.timeline.wholetrace();
-  slice_t slice( edf , signal , interval );
+  std::vector<double> scratch;
+  std::size_t count = 0;
+  const double * samples = edf.sample_view( signal , interval , scratch , count );
+  if ( count == 0 ) return;
   const auto extracted = timing ? clock::now() : clock::time_point();
 
-  const std::vector<double> filtered = filter( *slice.pdata() );
+  std::vector<double> filtered = filter( { samples , count } );
   const auto applied = timing ? clock::now() : clock::time_point();
 
-  edf.update_signal( signal , &filtered );
+  edf.update_signal( signal , std::move( filtered ) );
   if ( timing )
     {
       const auto updated = clock::now();

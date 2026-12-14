@@ -1,32 +1,26 @@
-LSF performance correction, 2026-11-28
-====================================
+LSF performance measurements, 2026-11-28
+=======================================
 
 Dataset: learn-nsrr01, 14 channels, 40920 one-second records, five rate groups.
 Environment: local arm64 macOS build, DuckDB 2.0.1.
 Commands load all digital samples through READ into the existing EDF record store.
 Measurements use a warm filesystem cache; they do not characterize cold disk I/O.
 
-Problem found in version 1
---------------------------
+Indexed prototype
+-----------------
 
 The explicit _sample ordinal columns consumed 18,295,128 compressed bytes out of
 a 35,835,802-byte bundle. These counters duplicate information already implicit
 in sample position. Their PLAIN/ZSTD encoding was expensive, and ORDER BY _sample
 also forced a full sort/materialization on every grid read.
 
-The original executable's repeated warm-load median was approximately 0.290 s.
-This cost was avoidable; it was not evidence that signal columns inherently
-compress worse than EDF or that Parquet could not improve compressed-file reads.
+The indexed prototype's repeated warm-load median was approximately 0.290 s.
 
-Version 2 change
-----------------
+LSF version 1
+-------------
 
-Remove ordinal columns and define physical row order as sample order. Preserve
-that order with single-threaded COPY and scans. Stream decoded chunks directly
-into records, using precomputed record pointers. Keep the legacy indexed reader
-for existing version 1 files. The calibration and integer timing rules do not
-change. The current writer emits version 2; older bundles must be rewritten to
-a new output path to obtain the smaller representation.
+Physical row order is sample order. Single-threaded COPY and scans preserve that
+order. The reader streams decoded chunks directly into the sample store.
 
 Measured results
 ----------------
@@ -39,34 +33,23 @@ indexed xxx.edf.edfz. Times below are medians of seven interleaved warm runs.
   Raw EDF                 62,202,240      62.2           0.067
   Gzip EDF                21,822,606      21.8           0.189
   Indexed EDFZ            23,508,732      23.5           0.176
-  LSF version 2           17,535,127      17.5           0.116
+  LSF version 1           17,535,127      17.5           0.116
 
-Version 2 is approximately 51% smaller than the original LSF bundle on this
+Version 1 is approximately 51% smaller than the indexed prototype bundle on this
 recording, 20% smaller than gzip EDF, and 25% smaller than indexed EDFZ. It loads
 faster than these compressed EDF representations. Uncompressed EDF remains faster.
-Single-EEG-channel loading measured 0.041 s for raw EDF and 0.059 s for LSF v2;
-do not claim that projection already makes this adapter faster than raw EDF.
+Single-EEG-channel loading measured 0.041 s for raw EDF and 0.059 s for LSF.
 
-The EDF exported from the v2 recording has the exact original digital payload:
+The EDF exported from the LSF recording has the exact original digital payload:
   SHA256: 89eaf927c34e752422e1919ac72097e361d4b0ec252c289a555e464d62263a60
 
-Compatibility checks additionally cover v1 reads, EDF/EDF+C/EDF+D round trips,
+Integration checks cover EDF/EDF+C/EDF+D round trips,
 mixed rates, gaps, epochs, matrix slices, quantizing mutations, projection,
 multiple Parquet row groups and decoded chunk boundaries, and uint64 timestamps.
 
 Remaining costs
 ---------------
 
-DuckDB setup, Parquet decoding, and allocating/filling the EDF record store still
-cost time. Commands subsequently allocate and convert signal slices as before.
-The future contiguous numerical backend is still needed to avoid those record
-and slice costs. Codec and row-group tuning should follow measured workloads;
-compression and read speed are not guaranteed for every recording by these results.
-
-Rewriting an existing recording
--------------------------------
-
-  luna recording.lsf -s 'WRITE-LSF out=recording-v2.lsf'
-  time luna recording-v2.lsf -s READ
-
-Existing inputs are left intact. WRITE-LSF refuses existing output paths.
+DuckDB setup and Parquet decoding contribute to load time. These measurements
+used the record store, which allocates EDF records and converts data when commands
+request physical slices. The dense store decodes directly into double buffers.

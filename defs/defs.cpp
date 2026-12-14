@@ -85,6 +85,8 @@ int  globals::force_digital_min;
 int  globals::force_digital_max;
 bool globals::validation_mode;
 bool globals::read_digital_values;
+bool globals::use_dense_sample_store = false;
+bool globals::quantize_dense_updates = false;
 
 int globals::time_format_dp;
 
@@ -109,6 +111,7 @@ int globals::default_epoch_len;
 std::map<frequency_band_t,freq_range_t> globals::freq_band;
 
 bool globals::legacy_hjorth;
+bool globals::legacy_resample;
 
 std::string globals::sleep_stage_prefix;
 sleep_stage_label_t globals::sleep_stage;
@@ -426,6 +429,7 @@ void globals::init_defs()
   //
 
   legacy_hjorth = false;
+  legacy_resample = false;
   
   //
   // By default, read and extract all FTR; if this is a pain, can be turned off (ftr=0)

@@ -969,7 +969,9 @@ int slow_waves_t::detect_slow_waves( const std::vector<double> & unfiltered ,
   filtered = dsptools::apply_fir( unfiltered , sr , fir_t::BAND_PASS ,
 				  1 , // use Kaiser window
 				  ripple , tw ,
-				  par.f_lwr , par.f_upr );
+				  par.f_lwr , par.f_upr ,
+				  0 , fir_t::HAMMING , // order, window: ignored for Kaiser
+				  true );              // FFT convolution (direct form was ~80% of SO run time)
   
   const int n = filtered.size();
 

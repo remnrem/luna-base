@@ -20,7 +20,7 @@ const engines = (process.env.BROWSERS || 'chromium,firefox').split(',');
 const screenshotDir = process.env.SCREENSHOT_DIR && resolve(process.env.SCREENSHOT_DIR);
 const report = {};
 const files = new Set(['index.html', 'viewer.js', 'viewer.css', 'plot.js', 'session-client.js',
-  'session-worker.js', 'moonbeam.js', 'files.js', 'inputs.js', 'models.js', 'luna.js', 'luna.wasm', 'version.txt',
+  'session-worker.js', 'files.js', 'inputs.js', 'models.js', 'luna.js', 'luna.wasm', 'version.txt',
   'examples/learn-nsrr02.edf', 'examples/learn-nsrr02-profusion.xml', 'sql.js', 'duckdb/duckdb.mjs',
   'duckdb/duckdb-browser-eh.worker.js', 'duckdb/duckdb-eh.wasm']);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript',

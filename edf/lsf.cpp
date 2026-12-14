@@ -1,6 +1,6 @@
-// Luna Signal Format. The disk layout is columnar; the initial reader deliberately
-// reconstructs edf_t's established digital record store.
+// Luna Signal Format, with columnar input for either sample store.
 #include "edf.h"
+#include "dense_sample_store.h"
 #include "helper/helper.h"
 #include "helper/logger.h"
 #include "defs/defs.h"
@@ -14,6 +14,7 @@
 #include <locale>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 extern logger_t logger;
 
@@ -22,6 +23,8 @@ extern logger_t logger;
 
 namespace {
 namespace fs = std::filesystem;
+
+constexpr uint64_t lsf_version = 1;
 
 void require(bool ok, const std::string &message) {
   if (!ok) throw std::runtime_error(message);
@@ -107,7 +110,7 @@ std::string onset_text(uint64_t tp) {
   out << '+' << tp / globals::tp_1sec;
   const uint64_t fraction = tp % globals::tp_1sec;
   if (fraction) {
-    // v1 declares nanosecond time points, as does the current Luna timeline.
+    // LSF uses the Luna timeline's nanosecond time points.
     out << '.' << std::setw(9) << std::setfill('0') << fraction;
   }
   out << "\x14\x14";
@@ -250,8 +253,7 @@ bool edf_t::write_lsf(const std::string &path, const std::vector<int> &channels)
         }
         luna_duck::check(duckdb_appender_close(app.data), "closing LSF appender");
       }
-      // In v2 the physical row order IS the sample order. A single-threaded,
-      // order-preserving scan/COPY avoids storing and sorting a redundant index.
+      // LSF uses physical row order as sample order. Preserve it during COPY.
       db.exec("COPY samples TO "
               + sql_string((pending.path/grid(g.first)).u8string())
               + " (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 262144)");
@@ -261,7 +263,7 @@ bool edf_t::write_lsf(const std::string &path, const std::vector<int> &channels)
     std::ofstream out(pending.path/"manifest.txt", std::ios::binary);
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
-    out << "LUNA_LSF 2\n" << globals::tp_1sec << ' ' << rr.size() << ' '
+    out << "LUNA_LSF " << lsf_version << '\n' << globals::tp_1sec << ' ' << rr.size() << ' '
         << header.record_duration << ' ' << header.record_duration_tp << ' '
         << header.edfplus << ' ' << header.continuous << ' ' << channels.size() << '\n';
     out << hex(id) << '\n' << hex(header.version) << '\n' << hex(header.patient_id) << '\n'
@@ -302,13 +304,13 @@ bool edf_t::attach_lsf(const std::string &path, const std::string &individual,
   filename = Helper::expand(path);
   id = individual;
   try {
+    const bool dense = globals::use_dense_sample_store;
+    require(!dense || !globals::read_digital_values, "sample-store=dense currently requires physical samples");
     std::ifstream in(fs::u8path(filename)/"manifest.txt",std::ios::binary);
     in.imbue(std::locale::classic());
     std::string magic;
     require(bool(in >> magic) && magic == "LUNA_LSF", "missing LSF manifest signature");
-    const uint64_t version = integer(in);
-    require(version == 1 || version == 2, "unsupported LSF version");
-    const bool indexed = version == 1;
+    require(integer(in) == lsf_version, "unsupported LSF version");
     require(integer(in) == globals::tp_1sec && globals::tp_1sec == 1000000000ULL, "LSF time-point unit mismatch");
     const uint64_t nr = integer(in);
     require(nr > 0 && nr <= INT32_MAX, "invalid LSF record count");
@@ -367,25 +369,21 @@ bool edf_t::attach_lsf(const std::string &path, const std::string &individual,
     std::string token;
     require(bool(in >> token) && token == "END" && !(in >> token), "invalid LSF manifest terminator");
 
-    // Validate payload schemas/counts before allocating the eager record store.
+    // Validate payload schemas/counts before allocating the sample store.
     // A corrupt manifest must not turn a small file into an enormous allocation.
     luna_duck::connection db;
     db.open(nullptr);
-    // Legacy index sorts benefit from parallelism; only the implicit-order v2
-    // scan is restricted to one thread.
-    if (!indexed) db.exec("SET threads=1");
+    // Preserve physical sample order during projected scans.
+    db.exec("SET threads=1");
     db.exec("SET preserve_insertion_order=true");
     for (const auto &g : groups) {
       const std::string source = "read_parquet(" + sql_string((fs::u8path(filename)/grid(g.first)).u8string()) + ")";
       luna_duck::result schema;
       db.query("SELECT * FROM " + source + " LIMIT 0",schema);
-      const idx_t first = indexed ? 1 : 0;
-      require(duckdb_column_count(&schema.data) == g.second.size()+first, "LSF grid schema column count mismatch");
-      if (indexed) require(duckdb_column_type(&schema.data,0) == DUCKDB_TYPE_UBIGINT
-                          && std::string(duckdb_column_name(&schema.data,0)) == "_sample", "invalid LSF sample index schema");
+      require(duckdb_column_count(&schema.data) == g.second.size(), "LSF grid schema column count mismatch");
       for (size_t j = 0; j < g.second.size(); ++j)
-        require(duckdb_column_type(&schema.data,j+first) == DUCKDB_TYPE_SMALLINT
-                && std::string(duckdb_column_name(&schema.data,j+first)) == column(g.second[j]), "invalid LSF channel schema");
+        require(duckdb_column_type(&schema.data,j) == DUCKDB_TYPE_SMALLINT
+                && std::string(duckdb_column_name(&schema.data,j)) == column(g.second[j]), "invalid LSF channel schema");
       luna_duck::result count;
       db.query("SELECT count(*) FROM " + source,count);
       require(duckdb_value_uint64(&count.data,0,0) == nr*uint64_t(g.first), "LSF sample count mismatch");
@@ -448,60 +446,66 @@ bool edf_t::attach_lsf(const std::string &path, const std::string &individual,
       header.reserved[3]='+'; header.reserved[4]=header.continuous ? 'C' : 'D';
     }
     lsf_input = true;
+    if (!header.continuous)
+      for (int r = 0; r < header.nr; ++r) cached_EDF_timepoints[r] = onsets[r];
+    timeline.init_timeline();
+    header.last_time_point_tp_orig = timeline.last_time_point_tp;
+
     std::vector<edf_record_t*> record_slots;
-    record_slots.reserve(header.nr);
-    for (int r = 0; r < header.nr; ++r) {
-      auto record = records.emplace_hint(records.end(),r,edf_record_t(this));
-      record_slots.push_back(&record->second);
-      if (!header.continuous) cached_EDF_timepoints[r] = onsets[r];
-      if (header.t_track >= 0) record->second.add_annot(onset_text(onsets[r]),header.t_track);
+    if (dense) {
+      dense_samples = std::make_shared<dense_sample_store_t>(*this);
+      dense_quantize_updates = globals::quantize_dense_updates;
+    } else {
+      record_slots.reserve(header.nr);
+      for (int r = 0; r < header.nr; ++r) {
+        auto record = records.emplace_hint(records.end(),r,edf_record_t(this));
+        record_slots.push_back(&record->second);
+        if (header.t_track >= 0) record->second.add_annot(onset_text(onsets[r]),header.t_track);
+      }
     }
 
     for (const auto &g : groups) {
       const std::string source = "read_parquet(" + sql_string((fs::u8path(filename)/grid(g.first)).u8string()) + ")";
       std::vector<int> selected;
-      std::string query = indexed ? "SELECT _sample" : "SELECT ";
+      std::string query = "SELECT ";
       for (int i : g.second) if (slots[i] >= 0) {
-        if (indexed || !selected.empty()) query += ", ";
+        if (!selected.empty()) query += ", ";
         selected.push_back(i); query += column(i);
       }
-      if (!indexed && selected.empty()) continue; // schemas/counts already validated
-      // Legacy v1 permits a logical index independent of physical scan order.
-      // v2 requires physical sample order; a single-threaded projection preserves
-      // it and can deliver decoded chunks without a sort or materialized result.
+      if (selected.empty()) continue; // schemas/counts already validated
       stream_statement scan;
       luna_duck::result result;
-      if (indexed) db.query(query + " FROM " + source + " ORDER BY _sample",result);
-      else scan.execute(db,query + " FROM " + source,result);
+      scan.execute(db,query + " FROM " + source,result);
       uint64_t pos = 0;
       const uint64_t expected = nr * uint64_t(g.first);
-      idx_t legacy_chunk = 0;
+      std::vector<std::vector<double>> packed;
+      if (dense) {
+        packed.resize(selected.size());
+        for (auto &samples : packed) {
+          require(expected <= samples.max_size(), "LSF channel exceeds the addressable sample count");
+          samples.resize(size_t(expected));
+        }
+      }
       while (true) {
         chunk_t chunk;
-        if (indexed) {
-          if (legacy_chunk == duckdb_result_chunk_count(result.data)) break;
-          chunk.data = duckdb_result_get_chunk(result.data,legacy_chunk++);
-          require(chunk.data != nullptr, "missing LSF result chunk");
-        } else {
-          chunk.data = duckdb_fetch_chunk(result.data);
-          if (!chunk.data) break;
-        }
+        chunk.data = duckdb_fetch_chunk(result.data);
+        if (!chunk.data) break;
         const idx_t count = duckdb_data_chunk_get_size(chunk.data);
         require(pos <= expected && count <= expected-pos, "too many LSF samples");
-        if (indexed) {
-          auto ordinal = duckdb_data_chunk_get_vector(chunk.data,0);
-          const auto *ord = static_cast<const uint64_t*>(duckdb_vector_get_data(ordinal));
-          auto *valid = duckdb_vector_get_validity(ordinal);
-          for (idx_t k = 0; k < count; ++k)
-            require((!valid || duckdb_validity_row_is_valid(valid,k)) && ord[k] == pos+k, "invalid LSF sample ordering/index");
-        }
         for (size_t c = 0; c < selected.size(); ++c) {
           const int s = slots[selected[c]];
-          auto vec = duckdb_data_chunk_get_vector(chunk.data,c+(indexed ? 1 : 0));
+          auto vec = duckdb_data_chunk_get_vector(chunk.data,c);
           const auto *data = static_cast<const int16_t*>(duckdb_vector_get_data(vec));
           auto *validity = duckdb_vector_get_validity(vec);
           if (validity) for (idx_t k = 0; k < count; ++k)
             require(duckdb_validity_row_is_valid(validity,k), "NULL LSF signal sample");
+          if (dense) {
+            const double scale = header.bitvalue[s], offset = header.offset[s];
+            double *out = packed[c].data()+size_t(pos);
+            for (idx_t k = 0; k < count; ++k)
+              out[k] = edf_record_t::dig2phys(data[k],scale,offset);
+            continue;
+          }
           for (uint64_t i = pos; i < pos+count; ) {
             const size_t offset = i%g.first;
             const size_t n = std::min<uint64_t>(g.first-offset,pos+count-i);
@@ -515,13 +519,15 @@ bool edf_t::attach_lsf(const std::string &path, const std::string &individual,
       const char *error = duckdb_result_error(&result.data);
       require(!error, error ? error : "LSF scan failed");
       require(pos == expected, "LSF sample count mismatch");
+      if (dense)
+        for (size_t c = 0; c < selected.size(); ++c)
+          dense_samples->replace(slots[selected[c]],std::move(packed[c]));
     }
-    timeline.init_timeline();
-    header.last_time_point_tp_orig = timeline.last_time_point_tp;
     swap_in_aliases();
     if (!silent) logger << "  attached LSF " << filename << ": " << header.nr
                         << " records, " << header.ns << " selected signals (including timing track), "
-                        << timeline.total_duration_tp*globals::tp_duration << "s of data\n";
+                        << timeline.total_duration_tp*globals::tp_duration << "s of data"
+                        << (dense ? " in the dense sample store" : "") << "\n";
     return true;
   } catch (const std::exception &e) {
     const std::string message = std::string("could not read LSF: ") + e.what();

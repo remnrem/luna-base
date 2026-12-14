@@ -81,11 +81,13 @@ edf_t::~edf_t()
 
 void edf_t::enable_dense_sample_store( bool quantize_updates )
 {
-  if ( dense_samples ) return;
-  if ( ! file || lsf_input || edfz || edfz2 )
-    Helper::halt( "sample-store=dense currently requires an uncompressed EDF input" );
   if ( globals::read_digital_values )
     Helper::halt( "sample-store=dense currently requires physical samples" );
+  if ( dense_samples ) return;
+  if ( lsf_input )
+    Helper::halt( "select sample-store=dense before attaching LSF input" );
+  if ( ! file || edfz || edfz2 )
+    Helper::halt( "sample-store=dense currently supports uncompressed EDF and LSF inputs" );
   dense_samples.reset( new dense_sample_store_t( *this ) );
   dense_quantize_updates = quantize_updates;
 }
@@ -5172,7 +5174,11 @@ bool edf_t::restructure( const bool force , const bool verbose , const bool pres
 	      if ( retained )
 		if ( unmasked ) 
 		  {
-		    if ( ! found ) read_records( r, r );	      
+		    if ( ! found && ! read_records( r, r ) )
+                      {
+                        if ( verbose ) writer.unlevel( "REC" );
+                        return false;
+                      }
 		    include.insert( r );
                     if ( luna_re_debug_enabled() )
                       std::cerr << "[LUNA_RE_DEBUG] edf_t::restructure(): include r=" << r << "\n";
@@ -5194,11 +5200,18 @@ bool edf_t::restructure( const bool force , const bool verbose , const bool pres
   int n_after = include.size();
   if ( ! dense_samples )
     {
-      std::map<int,edf_record_t> copy = records;
-      records.clear();
-      for ( int r : include )
-        records.insert( std::map<int,edf_record_t>::value_type( r , copy.find(r)->second ) );
-      n_before = copy.size();
+      n_before = records.size();
+      auto keep = include.begin();
+      for ( auto record = records.begin(); record != records.end(); )
+        {
+          if ( keep != include.end() && record->first == *keep )
+            {
+              ++record;
+              ++keep;
+            }
+          else
+            record = records.erase( record );
+        }
       n_after = records.size();
     }
 
@@ -5465,6 +5478,17 @@ void edf_t::update_signal_retain_range( int s , const std::vector<double> * d )
 
 void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmin_ , int16_t * dmax_ , const double * pmin_ , const double * pmax_ )
 {
+  update_signal_impl( s , *d , dmin_ , dmax_ , pmin_ , pmax_ , nullptr );
+}
+
+void edf_t::update_signal( int s , std::vector<double> && values )
+{
+  update_signal_impl( s , values , nullptr , nullptr , nullptr , nullptr , &values );
+}
+
+void edf_t::update_signal_impl( int s , const std::vector<double> & values , int16_t * dmin_ , int16_t * dmax_ ,
+                               const double * pmin_ , const double * pmax_ , std::vector<double> * owned_values )
+{
 
   const bool debug = false;
   
@@ -5473,11 +5497,10 @@ void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmi
   if ( header.is_annotation_channel(s) ) 
     Helper::halt( "edf_t:: internal error, cannot update an annotation channel" );
   
-  // for signal s, place back data in 'd' into EDF record structure
-  // and update the physical min/max
+  // Replace the signal and update the physical min/max.
 
   const int points_per_record = header.n_samples[s];
-  const int n = d->size();
+  const int n = values.size();
   
   if ( n != header.nr * points_per_record )
     {
@@ -5519,8 +5542,8 @@ void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmi
 	}
     }
     
-  double pmin = (*d)[0];
-  double pmax = (*d)[0];
+  double pmin = values[0];
+  double pmax = values[0];
   
   if ( set_pminmax )
     {
@@ -5543,8 +5566,8 @@ void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmi
       // empirically find physical min/max for this signal
       for (int i=0;i<n;i++)
 	{
-	  if      ( (*d)[i] < pmin ) pmin = (*d)[i];
-	  else if ( (*d)[i] > pmax ) pmax = (*d)[i];
+	  if      ( values[i] < pmin ) pmin = values[i];
+	  else if ( values[i] > pmax ) pmax = values[i];
 	}
       
       // exapand range as needed
@@ -5587,9 +5610,11 @@ void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmi
 
   if ( dense_samples )
     {
-      std::vector<double> values = *d;
-      if ( dense_quantize_updates ) quantize_physical_values( values , pmin , pmax , bv , os );
-      dense_samples->replace( s , std::move( values ) );
+      std::vector<double> output;
+      if ( owned_values ) output = std::move( *owned_values );
+      else output = values;
+      if ( dense_quantize_updates ) quantize_physical_values( output , pmin , pmax , bv , os );
+      dense_samples->replace( s , std::move( output ) );
       return;
     }
 
@@ -5628,7 +5653,7 @@ void edf_t::update_signal( int s , const std::vector<double> * d , int16_t * dmi
 	{
 	  
 	  // check that does not exceed range
-	  double x = (*d)[cnt];
+	  double x = values[cnt];
 	  if ( x < pmin ) x = pmin;
 	  if ( x > pmax ) x = pmax;
 	  
@@ -6354,9 +6379,13 @@ const double * edf_t::sample_view( int signal , const interval_t & interval ,
 {
   count = 0;
   if ( interval.empty() ) return nullptr;
+  if ( signal < 0 || signal >= header.ns ) Helper::halt( "invalid signal requested for sample view" );
+  if ( header.nr == 0 || header.n_samples[signal] <= 0 ) return nullptr;
 
   if ( dense_samples )
     {
+      if ( globals::read_digital_values || header.is_annotation_channel( signal ) )
+        Helper::halt( "sample-store=dense does not support this slice request" );
       int first_record, first_sample, last_record, last_sample;
       if ( ! resolve_sample_interval( *this , signal , interval.start , interval.stop ,
                                       first_record , first_sample , last_record , last_sample ) )

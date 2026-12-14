@@ -113,11 +113,22 @@ struct hilbert_t
   
   static void unwrap(std::vector<double> * );
 
+  // FFT length for the analytic signal. Default: zero-pad to the next
+  // efficient length (luna_fft::good_size), identical to the exact-length
+  // transform when n is already efficient, much faster when n has large
+  // prime factors. exact = true restores the original length-n (circular)
+  // transform. Process-wide; set before constructing (proc() runs in the
+  // constructor). Also the global option hilbert-exact=T
+  static void set_exact_length( bool exact ) { exact_length = exact; }
+  static bool get_exact_length() { return exact_length; }
+
   static double angle_difference( const double , const double );
   static int phase_bin( double phase , int width , int nbins );
   
 private:
   
+  static bool exact_length;
+
   void proc();
   
   void bin( double ph , int bs , std::vector<int> * acc ) const;

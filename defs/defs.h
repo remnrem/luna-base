@@ -234,10 +234,15 @@ struct globals
   static int  force_digital_max;
 
   static bool legacy_hjorth;
+
+  // resampling: use libsamplerate directly instead of the (default) polyphase path
+  static bool legacy_resample;
   
   static bool validation_mode;
 
   static bool read_digital_values;
+  static bool use_dense_sample_store;
+  static bool quantize_dense_updates;
   
   // in -t output mode:   folder/indiv-id/{value}COMMAND-F{value}.txt{.gz}
   static std::string txt_table_prepend;

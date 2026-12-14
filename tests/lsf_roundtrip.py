@@ -6,7 +6,9 @@ Fixtures and outputs are isolated in a temporary directory.
 """
 import argparse
 from decimal import Decimal
+import math
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import struct
@@ -99,8 +101,10 @@ def run(luna, path, script, *options, fail=False, error=None):
     return p
 
 
-def stats(luna, path, db):
-    run(luna, path, "EPOCH len=3 & STATS sig=C3,C4,SLOW epoch", "-o", str(db), "--sqlite")
+def results(luna, path, db, *options, script="EPOCH len=3 & STATS sig=C3,C4,SLOW epoch"):
+    proc = run(luna, path, script, *options, "-o", str(db), "--sqlite")
+    if "sample-store=dense" in options:
+        assert "in the dense sample store" in proc.stderr
     with sqlite3.connect(db) as conn:
         # Compare numerical result rows, ignoring recording IDs and log text.
         rows = conn.execute("SELECT cmd_id,variable_id,strata_id,timepoint_id,value FROM datapoints ORDER BY 1,2,3,4").fetchall()
@@ -112,7 +116,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--luna", type=Path, default=Path("./luna"))
     parser.add_argument("--disabled", action="store_true", help="Check a default (LSF=0) build: EDF works and WRITE-LSF is hidden")
-    parser.add_argument("--legacy-luna", type=Path, help="Optional v1 writer for backward-compatibility checks")
     args = parser.parse_args()
     luna = args.luna.resolve()
     with tempfile.TemporaryDirectory(prefix="luna-lsf-") as tmp:
@@ -133,7 +136,7 @@ def main():
             bundle = source.with_suffix(".lsf")
             run(luna, source, f"WRITE-LSF out={bundle}")
             assert (bundle / "manifest.txt").is_file()
-            assert (bundle / "manifest.txt").read_text().startswith("LUNA_LSF 2\n")
+            assert (bundle / "manifest.txt").read_text().startswith("LUNA_LSF 1\n")
             assert len(list(bundle.glob("*.parquet"))) == 2
             for parquet in bundle.glob("*.parquet"):
                 raw = parquet.read_bytes()
@@ -144,13 +147,12 @@ def main():
             original, actual = read_edf(source), read_edf(output.with_suffix(".edf"))
             assert original == actual, (kind, "round-trip mismatch")
             assert actual[1] == expected_onsets
-            if args.legacy_luna:
-                legacy = root / (source.stem + "-legacy.lsf")
-                run(args.legacy_luna.resolve(), source, f"WRITE-LSF out={legacy}")
-                target = root / (source.stem + "-legacy-read")
-                run(luna, legacy, f"WRITE edf={target}" + (" EDF+D" if kind == "EDF+D" else ""))
-                assert read_edf(target.with_suffix(".edf")) == original
-            assert stats(luna, source, root / (source.stem + "-edf.db")) == stats(luna, bundle, root / (source.stem + "-lsf.db"))
+            baseline = results(luna, source, root / (source.stem + "-edf.db"))
+            for mode in ("record", "dense"):
+                assert results(luna, bundle, root / f"{source.stem}-{mode}.db", f"sample-store={mode}") == baseline
+            projected_baseline = results(luna, bundle, root / f"{source.stem}-record-projected.db", "sig=C4")
+            assert results(luna, bundle, root / f"{source.stem}-dense-projected.db", "sample-store=dense",
+                           "sig=C4") == projected_baseline
 
             # Matrix slicing covers epochs, gap boundaries and exact sample times.
             matrices = []
@@ -195,16 +197,20 @@ def main():
             assert processed[0] == processed[1]
 
             run(luna, source, f"WRITE-LSF out={bundle}", fail=True, error="output already exists")
-            print(f"PASS {kind}: digital/timing/header round trip, mutation, freeze/thaw, projection, rewrite")
+            print(f"PASS {kind}: digital/timing/header round trip, both sample stores, projection, mutation, freeze/thaw, rewrite")
 
-        # Physical row order in v2 must survive both row-group and chunk boundaries.
+        # Physical row order must survive both row-group and chunk boundaries.
         source = root / "multi-group.edf"
         fixture(source, "EDF+D", records=2200)
         multi = root / "multi-group.lsf"
         run(luna, source, f"WRITE-LSF out={multi}")
         run(luna, multi, f"WRITE edf={root / 'multi-group-roundtrip'} EDF+D")
         assert read_edf(source) == read_edf(root / "multi-group-roundtrip.edf")
-        print("PASS v2 sample order across multiple Parquet row groups and decoded chunks")
+        script = ("READ & EPOCH len=10 & MASK mask-epoch=3 & RE & FLIP sig=C3 & "
+                  "STATS sig=C3,C4,SLOW epoch & PSD sig=C3,C4")
+        assert results(luna, multi, root / "multi-dense.db", "sample-store=dense", "dense-quantize-updates=T",
+                       script=script) == results(luna, multi, root / "multi-record.db", script=script)
+        print("PASS row-group and chunk boundaries, mask/restructure, quantized update, and PSD in both stores")
 
         # Sample-list input, references to external annotations and masking.
         annot = root / "external.annot"
@@ -216,6 +222,9 @@ def main():
         run(luna, sample_list, f"WRITE-LSF out={bundle} sample-list={output_list} with-annots")
         assert output_list.read_text().strip() == f"subject\t{bundle}\t{annot}"
         run(luna, output_list, "STATS sig=C3")
+        script = "EPOCH len=10 & MASK if=event & RE & STATS sig=C3"
+        assert results(luna, output_list, root / "annotations-dense.db", "sample-store=dense", script=script) == \
+            results(luna, output_list, root / "annotations-record.db", script=script)
         for label, path in [("edf", root / "EDF.edf"), ("lsf", bundle)]:
             target = root / ("masked-" + label)
             run(luna, path, f"EPOCH len=10 & MASK mask-epoch=3 & WRITE edf={target} EDF+D")
@@ -225,6 +234,69 @@ def main():
         run(luna, masked_bundle, f"WRITE edf={root / 'masked-roundtrip'} EDF+D")
         assert read_edf(root / "masked-edf.edf") == read_edf(root / "masked-roundtrip.edf")
         print("PASS external annotation/sample-list and mask/restructure equivalence")
+
+        filters = {"blocked": "lowpass=12 order=20 fft-block=128",
+                   "whole": "lowpass=12 order=20 fft-block=0",
+                   "direct": "lowpass=12 order=20 fft=F",
+                   "butterworth": "lowpass=12 butterworth=4",
+                   "chebyshev": "lowpass=12 chebyshev=4,0.5",
+                   "gaussian": "ngaus=12,2"}
+        for name, options in filters.items():
+            script = ("READ & EPOCH len=10 & MASK mask-epoch=3 & RE & "
+                      f"FILTER sig=C3 {options} & STATS sig=C3,C4 epoch")
+            record = results(luna, root / "EDF.edf", root / f"filter-{name}-record.db", script=script)
+            dense = results(luna, bundle, root / f"filter-{name}-dense.db", "sample-store=dense",
+                            "dense-quantize-updates=T", script=script)
+            assert dense == record, name
+        print("PASS FILTER variants after RE with both sample stores")
+
+        # Exercise default Kaiser settings and independent edges through the CLI.
+        raw = root / "EDF.edf"
+        bandpass = "FILTER sig=C3,C4 bandpass=0.3,25"
+        explicit = results(luna, raw, root / "kaiser-explicit.db",
+                           script=bandpass + " tw=0.15,5 ripple=0.01,0.01 & STATS sig=C3,C4")
+        for name, options in [("default", ""), ("kaiser", " kaiser"),
+                              ("tw-only", " tw=0.15,5"), ("ripple-only", " ripple=0.01"),
+                              ("broadcast", " tw=0.15,5 ripple=0.01")]:
+            assert results(luna, raw, root / f"kaiser-{name}.db",
+                           script=bandpass + options + " & STATS sig=C3,C4") == explicit, name
+        log = run(luna, raw, bandpass).stderr
+        summary = r"^  Kaiser FIR band-pass, zero phase, order \d+, fs (\d+) Hz, -3 dB at ([0-9.]+)(?: and ([0-9.]+))? Hz$"
+        edges = re.findall(summary, log, re.MULTILINE)
+        assert len(edges) == 1, log
+        rate, low, high = map(float, edges[0])
+        assert rate == 64 and 0.3 < low < 0.4 and 23 < high < 25, edges
+        assert "Kaiser FIR band-pass" not in run(luna, raw, bandpass + " silent").stderr
+        log = run(luna, raw, "RESAMPLE sig=C4 sr=32 & " + bandpass).stderr
+        edges = re.findall(summary, log, re.MULTILINE)
+        assert sorted(rate for rate, _, _ in edges) == ["32", "64"], log
+
+        # [1/4, 1/2, 1/4] has gain (1 + cos(2*pi*f/fs))/2.
+        taps = root / "taps.txt"
+        taps.write_text("0.25\n0.5\n0.25\n")
+        log = run(luna, raw, f"FILTER sig=C3 file={taps}").stderr
+        half_power = re.search(r"^  External FIR, zero phase, order 2, fs 64 Hz, -3 dB at ([0-9.]+) Hz$",
+                               log, re.MULTILINE)
+        assert half_power, log
+        assert math.isclose(float(half_power[1]), 64 * math.acos(math.sqrt(2) - 1) / (2 * math.pi), abs_tol=0.006)
+        log = run(luna, raw, "FILTER sig=C3 lowpass=12 butterworth=4").stderr
+        assert "Butterworth IIR low-pass, order 4, fs 64 Hz, -3 dB at 12 Hz" in log
+        log = run(luna, raw, "FILTER sig=C3 lowpass=12 chebyshev=4,0.5").stderr
+        assert "Chebyshev IIR low-pass, order 4, fs 64 Hz, design edge 12 Hz, epsilon 0.5" in log
+        run(luna, raw, "FILTER sig=C3 bandstop=12,20 tw=1,2 ripple=0.01")
+        run(luna, raw, bandpass + " tw=0", fail=True, error="Kaiser transition width")
+        print("PASS Kaiser defaults, split edges, and console filter summaries")
+
+        # Omitted fft-block sizes the transform from the kernel and trace length.
+        for path, order, override, fft_length, block in [
+                (raw, 20, "", 8192, 5120),
+                (multi, 20, "", 65536, 65496),
+                (multi, 10000, "", 131072, 111072),
+                (raw, 20, " fft-block=128", 256, 128),
+                (multi, 20, " fft-block=0", 524288, 281600)]:
+            log = run(luna, path, f"FILTER sig=C3 lowpass=12 order={order} timing{override}").stderr
+            assert f"FIR FFT length {fft_length}, block {block} output samples" in log, log
+        print("PASS automatic FIR FFT sizing and explicit block overrides")
 
         discovery = root / "discovery"
         discovery.mkdir()
@@ -243,6 +315,8 @@ def main():
         spaced.rename(quoted)
         run(luna, quoted, f"WRITE edf={root / 'inverted-roundtrip'}")
         assert read_edf(source) == read_edf(root / "inverted-roundtrip.edf")
+        assert results(luna, quoted, root / "inverted-dense.db", "sample-store=dense") == \
+            results(luna, quoted, root / "inverted-record.db")
         print("PASS sample-list discovery, quoted paths and descending physical calibration")
 
         # LSF timing itself must never pass through double, even above 2**53.
@@ -264,7 +338,8 @@ def main():
 
         # Version, count, schema/file and onset validation; no partial success.
         for name, mutate, error in [
-            ("version", lambda s: s.replace("LUNA_LSF 2", "LUNA_LSF 99"), "unsupported LSF version"),
+            ("prerelease-version", lambda s: s.replace("LUNA_LSF 1", "LUNA_LSF 2", 1), "unsupported LSF version"),
+            ("unknown-version", lambda s: s.replace("LUNA_LSF 1", "LUNA_LSF 99", 1), "unsupported LSF version"),
             ("truncated", lambda s: s[:50], "LSF"),
             ("onset", lambda s: s.rsplit("\n", 4)[0] + "\n0\n0\nEND\n", "record onsets"),
         ]:
@@ -290,7 +365,9 @@ def main():
         lines[1] = " ".join(fields)
         lines.insert(-1, "80000000000")
         manifest.write_text("\n".join(lines) + "\n")
-        run(luna, damaged, "HEADERS", fail=True, error="sample count mismatch")
+        for mode in ("record", "dense"):
+            run(luna, damaged, "STATS", f"sample-store={mode}", fail=True, error="sample count mismatch")
+        run(luna, bundle, "STATS", "sample-store=dense", "digital=T", fail=True, error="requires physical samples")
         print("PASS malformed/incomplete bundle rejection and overwrite protection")
     print("All LSF integration checks passed")
 

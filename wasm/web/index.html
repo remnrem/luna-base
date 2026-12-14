@@ -42,26 +42,6 @@
         <label for="variables">Luna parameters, one <code>key=value</code> per line. Applied when opening or resetting a recording.</label>
         <textarea id="variables" rows="2" spellcheck="false" placeholder="nsrr-remap=no"></textarea>
       </details>
-      <details id="moonbeam" hidden>
-        <summary>Moonbeam · NSRR recordings</summary>
-        <form id="moonbeam-form" autocomplete="off" hidden>
-          <div class="tools">
-            <label>NSRR token <input id="moonbeam-token" type="password" required></label>
-            <button id="moonbeam-connect" type="submit">Connect</button>
-          </div>
-          <div id="moonbeam-directory" hidden>
-            <div class="tools">
-              <label>Dataset <select id="moonbeam-dataset"></select></label>
-              <label>Recording ID or visit <input id="moonbeam-query" type="search"></label>
-              <button id="moonbeam-search" type="submit">Search</button>
-              <button id="moonbeam-prev" type="button" hidden>Previous page</button>
-              <button id="moonbeam-next" type="button" hidden>Next page</button>
-            </div>
-            <ul id="moonbeam-files" aria-label="Recordings and files"></ul>
-          </div>
-        </form>
-        <p id="moonbeam-status" class="metadata" role="status"></p>
-      </details>
       <p id="recording-info" class="metadata" role="status">Open a recording or load the scored EEG example.</p>
       <small id="example-credit" hidden>Learn-02 tutorial recording and annotations from <a href="https://github.com/remnrem/luna-resources/releases/tag/v0.0.1" target="_blank" rel="noreferrer">Luna Resources v0.0.1</a>.</small>
     </section>

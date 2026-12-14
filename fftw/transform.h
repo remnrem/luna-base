@@ -29,4 +29,8 @@ void r2c(int n, buffer<const double> in, buffer<complex> out, int count = 1);
 void c2r(int n, buffer<const complex> in, buffer<double> out, int count = 1);
 void c2c(int n, buffer<const complex> in, buffer<complex> out, direction dir, int count = 1);
 
+// Smallest length >= n that transforms efficiently (only small prime
+// factors); use to zero-pad when the exact length is not required.
+int good_size(int n);
+
 }

@@ -1,7 +1,6 @@
 import { RecordingSession } from './session-client.js';
 import { resultDatabase } from './sql.js';
 import { annotationSuffix, edfSuffix } from './inputs.js';
-import { setupMoonbeam } from './moonbeam.js';
 import { bundledModels } from './models.js';
 import { channelColor, clock, clockOffset, drawHypnodensity, drawOverview, drawSpectrum, drawSpectrogram, drawTimeScale, drawTraces, makeSpectrogram,
   isPosterior, overviewFraction, posteriorChannels, setPlotTheme } from './plot.js';
@@ -182,16 +181,6 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
     }
   }
 }
-
-setupMoonbeam(async (recording, annotations) => {
-  assignInput($('edf-file'), [recording]);
-  assignInput($('annotations'), annotations);
-  await openRecording({ recording, annotations, models: [...$('models').files] });
-}, downloading => {
-  if (downloading && busy) return false;
-  if (downloading || busy === 'moonbeam') setBusy(downloading ? 'moonbeam' : undefined);
-  return true;
-});
 
 $('open-form').addEventListener('submit', event => {
   event.preventDefault();

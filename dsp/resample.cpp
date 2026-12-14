@@ -20,6 +20,7 @@
 //    --------------------------------------------------------------------
 
 #include "resample.h"
+#include "resample-poly.h"
 #include <iostream>
 
 #include "param.h"
@@ -57,45 +58,82 @@ std::vector<double> dsptools::resample( const std::vector<double> * d ,
 					double sr1 , double sr2 ,
 					int converter )
 {
-  // nothing to do 
+  // nothing to do
   if ( sr1 == sr2 ) return *d;
-  
+
   int n = d->size();
   std::vector<float> f( n );
   for (int i=0;i<n;i++) f[i] = (*d)[i];
-  
+
   double ratio = sr2 / sr1;
   const int n2 = n * ratio;
-  
-  std::vector<float> f2( n2 , 0 );
 
-  // pad a little at end (probably not necessary)
-  for (int i=0;i<10;i++) 
+  const int n_in = n;
+
+  auto too_short = [&]( long produced ) {
+    Helper::halt( "resample(): input too short to resample from " + Helper::dbl2str( sr1 )
+		  + " to " + Helper::dbl2str( sr2 ) + " Hz (" + Helper::int2str( n_in ) + " input samples, "
+		  + Helper::int2str( (int)produced ) + " of " + Helper::int2str( n2 ) + " output samples produced)" );
+  };
+
+  // no output samples at all (empty or very short input); halt() only
+  // returns when not bailing (e.g. lunaR)
+  if ( n2 <= 0 )
     {
-      ++n;
-      f.push_back(0);
+      too_short( 0 );
+      return std::vector<double>();
     }
-  
-  SRC_DATA src;
-  src.data_in = &(f[0]);
-  src.input_frames = n;
-  src.data_out = &(f2[0]);
-  src.output_frames = n2;
-  src.src_ratio = ratio;
-  
-  //  int r = src_simple( &src, SRC_SINC_FASTEST , 1 );
-  int r = src_simple( &src, converter , 1 );
-  
-  // problem?
-  if ( r ) 
+
+  std::vector<float> f2;
+
+  //
+  // Default: polyphase evaluation of the same sinc filter
+  // (dsp/resample-poly.cpp); legacy-resample=T uses libsamplerate directly.
+  // Inputs see the same 10 trailing zeros as the libsamplerate path below.
+  //
+
+  poly_status ps = poly_status::declined;
+  if ( ! globals::legacy_resample )
+    ps = resample_poly( f , n + 10 , ratio , n2 , converter , f2 );
+
+  // declined, or libsamplerate would stop early: run libsamplerate itself,
+  // which then reports the short output below (one place to halt)
+  if ( ps != poly_status::done )
     {
-      logger << src_strerror ( r ) << "\n";
-      Helper::halt( "problem in resample()" );
+      f2.assign( n2 , 0 );
+
+      // pad a little at end (probably not necessary)
+      for (int i=0;i<10;i++)
+	{
+	  ++n;
+	  f.push_back(0);
+	}
+
+      SRC_DATA src;
+      src.data_in = &(f[0]);
+      src.input_frames = n;
+      src.data_out = &(f2[0]);
+      src.output_frames = n2;
+      src.src_ratio = ratio;
+
+      //  int r = src_simple( &src, SRC_SINC_FASTEST , 1 );
+      int r = src_simple( &src, converter , 1 );
+
+      // problem?
+      if ( r )
+	{
+	  logger << src_strerror ( r ) << "\n";
+	  Helper::halt( "problem in resample()" );
+	}
+
+      // libsamplerate can stop early (e.g. extreme downsampling of short
+      // inputs) while reporting success: do not return zero-filled samples
+      if ( src.output_frames_gen < n2 ) too_short( src.output_frames_gen );
     }
 
   std::vector<double> out( n2 );
   for (int i=0;i<n2;i++) out[i] = f2[i];
-  
+
   return out;
 }
 
@@ -201,12 +239,41 @@ void dsptools::resample_channel( edf_t & edf , param_t & param )
       else if ( param.value( "method" ) == "linear" ) converter = SRC_LINEAR;
       else Helper::halt( "did not recognize method " + param.value( "method" ) );
     }
-  
+
+  //
+  // one-line summary of what will be done
+  //
+
+  {
+    const bool sinc = converter == SRC_SINC_FASTEST
+      || converter == SRC_SINC_MEDIUM_QUALITY
+      || converter == SRC_SINC_BEST_QUALITY;
+
+    const std::string mname = dsptools::converter( converter );
+
+    logger << "  resampling to " << sr << " Hz, method=" << mname
+	   << ( sinc ? " (sinc filter)" : "" ) << ", ";
+
+    if ( ! sinc )
+      logger << "via libsamplerate\n";
+    else if ( globals::legacy_resample )
+      logger << "via libsamplerate (legacy-resample=T)\n";
+    else
+      {
+	// channels downsampled >16x go to libsamplerate (see resample-poly.cpp)
+	int nlegacy = 0;
+	for (int s=0;s<ns;s++) if ( Fs[s] > 16.0 * sr ) ++nlegacy;
+	logger << "via polyphase";
+	if ( nlegacy ) logger << " (libsamplerate for " << nlegacy << " channel(s) downsampled >16x)";
+	logger << "\n";
+      }
+  }
+
   for (int s=0;s<ns;s++)
     {
-      
-      // RESAMPLE sr=128 downsample upsample-if=100 
-      
+
+      // RESAMPLE sr=128 downsample upsample-if=100
+
       bool do_resample = true;
 
       // default: always resample (from SR0 -> SR1) 

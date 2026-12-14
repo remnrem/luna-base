@@ -33,6 +33,8 @@
 #include "edf/edf.h"
 #include "dsp/ngaus.h"
 
+#include <set>
+
 extern logger_t logger;
 
 extern writer_t writer;
@@ -58,143 +60,73 @@ Eigen::MatrixXd dsptools::butterworth( const Eigen::MatrixXd & X , int order , i
 
 void dsptools::apply_iir( edf_t & edf , param_t & param )
 {
-
   const bool silent = param.has( "silent" );
   const bool timing = param.has( "timing" );
-  
-  if ( param.has( "butterworth" ) == param.has( "chebyshev" ) )
+  const bool butterworth = param.has( "butterworth" );
+  if ( butterworth == param.has( "chebyshev" ) )
     Helper::halt( "IIR requires either butterworth or chebyshev" );
 
-  const bool butterworth = param.has( "butterworth" );
-  const bool low_pass = param.has( "lowpass" );
-  const bool high_pass = param.has( "highpass" );
-  const bool band_pass = param.has( "bandpass" );
-  const bool band_stop = param.has( "bandstop" );
-
-  if ( low_pass + high_pass + band_pass + band_stop != 1 )
-    Helper::halt( "IIR requires one of lowpass, lowpass, bandpass or bandstop" );
-  
-  const std::vector<double> p;
-
-  const std::vector<double> p0 = butterworth ? param.dblvector( "butterworth" ) : param.dblvector( "chebyshev" );
-
-  if ( butterworth )
-    {
-      if ( p0.size() != 1 )
-	Helper::halt( "expecting butterworth=<order>" );
-    }
-  else
-    {
-      if ( p0.size() != 2 )
-        Helper::halt( "expecting chebyshev=<order>,<eps>" );
-    }
-  
-  const int order = p0[0];
-
-  const double ceps = butterworth ? 0 : p0[1];
-
-  //
-  // get signals
-  //
-
-  const bool no_annotations = true;
-  
-  const std::string signal_label = param.requires( "sig" );
-  
-  signal_list_t signals = edf.header.signal_list( signal_label , no_annotations );
-  
-  const int ns = signals.size();
-
-  for (int s=0; s<ns; s++)
-    {
-
-
-      if ( ! silent ) { 
-	logger << "  filtering " << signals.label(s) << " with " << order << "-order " << ( butterworth ? "Butterworth" : "Chebyshev" ) << " ";
-	if ( ! butterworth ) logger << "(eps=" << ceps << ") ";
-	if ( low_pass ) logger << "low-pass";
-	else if ( high_pass ) logger << "high-pass";
-	else if ( band_pass ) logger << "band-pass";
-	else logger << "band-stop" ;
-	logger << " IIR filter\n";
+  struct band_t {
+    const char * option;
+    const char * label;
+    iir_type_t butterworth;
+    iir_type_t chebyshev;
+    std::size_t edges;
+  };
+  const band_t bands[] = {
+    {"lowpass", "low-pass", BUTTERWORTH_LOWPASS, CHEBYSHEV_LOWPASS, 1},
+    {"highpass", "high-pass", BUTTERWORTH_HIGHPASS, CHEBYSHEV_HIGHPASS, 1},
+    {"bandpass", "band-pass", BUTTERWORTH_BANDPASS, CHEBYSHEV_BANDPASS, 2},
+    {"bandstop", "band-stop", BUTTERWORTH_BANDSTOP, CHEBYSHEV_BANDSTOP, 2}
+  };
+  const band_t * band = nullptr;
+  for ( const auto & candidate : bands )
+    if ( param.has( candidate.option ) )
+      {
+        if ( band ) Helper::halt( "IIR requires one of lowpass, highpass, bandpass or bandstop" );
+        band = &candidate;
       }
-      
+  if ( ! band ) Helper::halt( "IIR requires one of lowpass, highpass, bandpass or bandstop" );
+  const auto cutoffs = param.dblvector( band->option );
+  if ( cutoffs.size() != band->edges ) Helper::halt( "invalid cutoff count for IIR " + std::string( band->option ) );
+  const double f1 = cutoffs[0];
+  const double f2 = band->edges == 2 ? cutoffs[1] : 0;
+
+  const auto specification = param.dblvector( butterworth ? "butterworth" : "chebyshev" );
+  if ( specification.size() != ( butterworth ? 1 : 2 ) )
+    Helper::halt( butterworth ? "expecting butterworth=<order>" : "expecting chebyshev=<order>,<eps>" );
+  const int order = specification[0];
+  const double epsilon = butterworth ? 0 : specification[1];
+  const int section_order = band->edges == 2 ? 4 : 2;
+  const int effective_order = order / section_order * section_order;
+
+  const auto signals = edf.header.signal_list( param.requires( "sig" ) , true );
+  if ( ! silent ) report_filter_channels( signals );
+
+  std::set<int> reported_rates;
+  for ( int s = 0; s < signals.size(); ++s )
+    {
       const int fs = edf.header.sampling_freq( signals(s) );
-      
+      if ( ! silent && reported_rates.insert( fs ).second )
+        {
+          const bool half_power = butterworth && effective_order > 0 && f1 > 0 && f1 < fs/2.0
+            && ( band->edges == 1 || ( f2 > f1 && f2 < fs/2.0 ) );
+          logger << "  " << ( butterworth ? "Butterworth" : "Chebyshev" ) << " IIR " << band->label
+                 << ", order " << effective_order << ", fs " << fs << " Hz";
+          logger << ( half_power ? ", -3 dB at " : band->edges == 2 ? ", design edges " : ", design edge " ) << f1;
+          if ( band->edges == 2 ) logger << " and " << f2;
+          logger << " Hz";
+          if ( ! butterworth ) logger << ", epsilon " << epsilon;
+          logger << "\n";
+        }
       iir_t iir;
-      
-      iir_type_t iir_type;
-      
-      if ( butterworth )
-	{
-	  if ( low_pass )
-	    {
-	      const	std::vector<double> p = param.dblvector( "lowpass" );
-	      if ( p.size() != 1 ) Helper::halt( "expecting lowpass=<frq>" );
-	      iir.init( BUTTERWORTH_LOWPASS , order, fs , p[0] );
-	    }
-	  else if ( high_pass )
-	    {
-	      const	std::vector<double> p = param.dblvector( "highpass" );
-	      if ( p.size() != 1 ) Helper::halt( "expecting highpass=<frq>" );
-	      iir.init( BUTTERWORTH_HIGHPASS , order, fs , p[0] );
-	    }
-	  else if ( band_pass )
-	    {
-	      const	std::vector<double> p = param.dblvector( "bandpass" );
-	      if ( p.size() != 2 ) Helper::halt( "expecting lowpass=<frq>,<frq>" );
-	      iir.init( BUTTERWORTH_BANDPASS , order, fs , p[0] , p[1] );
-	    }
-	  else if ( band_stop )
-	    {
-	      const	std::vector<double> p = param.dblvector( "bandstop" );
-	      if ( p.size() != 2 ) Helper::halt( "expecting bandstops=<frq>,<frq>" );
-	      iir.init( BUTTERWORTH_BANDSTOP , order, fs , p[0] , p[1] );
-	    }
-	}
-      else
-	{
-	  if ( low_pass )
-	    {
-	      const	std::vector<double> p = param.dblvector( "lowpass" );
-	      if ( p.size() != 1 ) Helper::halt( "expecting lowpass=<frq>" );
-	      iir.init( CHEBYSHEV_LOWPASS , order, ceps, fs , p[0] );
-	    }
-	  else if ( high_pass )
-	    {
-	      const	std::vector<double> p = param.dblvector( "highpass" );
-	      if ( p.size() != 1 ) Helper::halt( "expecting highpass=<frq>" );
-	      iir.init( CHEBYSHEV_HIGHPASS , order, ceps, fs , p[0]);
-	    }
-	  else if ( band_pass )
-	    {
-	      const	std::vector<double> p = param.dblvector( "bandpass" );
-	      if ( p.size() != 2 ) Helper::halt( "expecting bandpass=<frq>,<frq>" );
-	      iir.init( CHEBYSHEV_BANDPASS , order, ceps, fs , p[0] , p[1] );
-	    }
-	  else if ( band_stop )
-	    {
-	      const	std::vector<double> p = param.dblvector( "bandstop" );
-	      if ( p.size() != 2 ) Helper::halt( "expecting bandstop=<frq>,<frq>" );
-	      iir.init( CHEBYSHEV_BANDSTOP , order, ceps, fs , p[0] , p[1] );
-	    }
-	}    
-
-
-      //
-      // Get signal, filter and update
-      //
-      
-      filter_signal( edf , signals(s) , timing , [&]( const std::vector<double> & data ) {
+      if ( butterworth ) iir.init( band->butterworth , order , fs , f1 , f2 );
+      else iir.init( band->chebyshev , order , epsilon , fs , f1 , f2 );
+      filter_signal( edf , signals(s) , timing , [&]( luna_fft::buffer<const double> data ) {
         return iir.apply( data );
       } );
-
-      // next signal
     }
-
-  // all done
 }
-
 
 // implements Butterworth and Chebyshev IIR filters
 
@@ -259,55 +191,61 @@ iir_t::~iir_t( )
 
 std::vector<double> iir_t::apply( const std::vector<double> & x )
 {
-  const int n = x.size();
+  return apply( luna_fft::buffer<const double>( x ) );
+}
+
+std::vector<double> iir_t::apply( luna_fft::buffer<const double> samples )
+{
+  const std::size_t n = samples.size;
+  const double * x = samples.data;
   std::vector<double> y( n , 0 );
   
   if ( bwlp != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = bw_low_pass( bwlp , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = bw_low_pass( bwlp , x[i] );
       return y;
     }
 
   if ( bwhp != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = bw_high_pass( bwhp , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = bw_high_pass( bwhp , x[i] );
       return y;
     }
     
   if ( bwbp != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = bw_band_pass( bwbp , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = bw_band_pass( bwbp , x[i] );
       return y;
     }
     
   if ( bwbs != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = bw_band_stop( bwbs , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = bw_band_stop( bwbs , x[i] );
       return y;
     }
 
   
   if ( chelp != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = che_low_pass( chelp , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = che_low_pass( chelp , x[i] );
       return y;
     }
 
   if ( chehp != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = che_high_pass( chehp , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = che_high_pass( chehp , x[i] );
       return y;
     }
     
   if ( chebp != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = che_band_pass( chebp , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = che_band_pass( chebp , x[i] );
       return y;
     }
     
   if ( chebs != NULL )
     {
-      for (int i=0; i<n; i++) y[i] = che_band_stop( chebs , x[i] );
+      for (std::size_t i=0; i<n; i++) y[i] = che_band_stop( chebs , x[i] );
       return y;
     }
   

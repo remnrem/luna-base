@@ -115,6 +115,26 @@ const char *version()
 #endif
 }
 
+int good_size(int n)
+{
+  if (n <= 1) return n;
+#ifdef LUNA_USE_FFTW
+  // FFTW is efficient for 2^a 3^b 5^c 7^d
+  long best = 0;
+  for (long a = 1; a < 2L * n; a *= 2)
+    for (long b = a; b < 2L * n; b *= 3)
+      for (long c = b; c < 2L * n; c *= 5)
+        for (long d = c; d < 2L * n; d *= 7)
+          if (d >= n && (best == 0 || d < best)) best = d;
+  if (best > std::numeric_limits<int>::max()) throw std::invalid_argument("FFT length too large");
+  return static_cast<int>(best);
+#else
+  const std::size_t m = pocketfft::detail::util::good_size_real(std::size_t(n));
+  if (m > std::size_t(std::numeric_limits<int>::max())) throw std::invalid_argument("FFT length too large");
+  return static_cast<int>(m);
+#endif
+}
+
 void r2c(int n, buffer<const double> in, buffer<complex> out, int count)
 {
   const int bins = n / 2 + 1;

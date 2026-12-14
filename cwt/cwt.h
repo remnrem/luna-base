@@ -36,10 +36,29 @@ class CWT {
   
  public:
   
-  CWT() 
-    { 
-      init(); 
-    }; 
+  // legacy = true selects the original run()/run_wrapped() code path
+  // (per-wavelet spectrum FFT, eager phase and dB); the default path gives
+  // the same results to round-off, but caches wavelet spectra across
+  // channels, computes dB on demand and can skip phase (set_phase(false))
+
+  CWT( bool legacy = false )
+    {
+      init();
+      use_legacy = legacy;
+    };
+
+  void set_legacy( bool b ) { use_legacy = b; }
+
+  bool legacy() const { return use_legacy; }
+
+  // phase is computed by default; callers that never call phase() can
+  // switch it off before run() (ignored in legacy mode, which always computes it)
+  void set_phase( bool b ) { want_phase = b; }
+
+  // wavelet-spectrum cache, shared process-wide (default 256 MB total)
+  static void set_cache_limit_mb( double mb );
+  static void clear_cache();
+
 
   void set_verbose( bool b ) { verbose = b; } 
 
@@ -169,14 +188,24 @@ class CWT {
   double freq(const int fi) const { return fc[fi]; }
   int    points() const { return num_pnts; }
   int    freqs() const { return num_frex; }
-  double result(const int fi, const int ti) const { return eegpower[fi][ti]; }
+  // dB relative to the whole-trace mean power: stored in legacy mode,
+  // otherwise computed on demand (same expression)
+  double result(const int fi, const int ti) const
+  {
+    return ran_legacy ? eegpower[fi][ti] : 10*log10( rawpower[fi][ti] / baseline[fi] );
+  }
   double raw_result(const int fi, const int ti) const { return rawpower[fi][ti]; }
   const std::vector<double> & results(const int fi) const { return rawpower[fi]; }
 
   // same as above 'results' function
 
   std::vector<double> amplitude(const int fi) const { return rawpower[fi]; }
-  std::vector<double> phase(const int fi) const { return ph[fi]; }
+  std::vector<double> phase(const int fi) const
+  {
+    if ( fi < 0 || fi >= (int)ph.size() || ( ph[fi].empty() && num_pnts > 0 ) )
+      Helper::halt( "CWT phase not computed: call set_phase(true) before run()" );
+    return ph[fi];
+  }
   std::vector<dcomp> get_complex( const int fi ) { return conv_complex[fi] ; } 
 
   
@@ -286,8 +315,32 @@ class CWT {
 
   bool verbose;
 
+  //
+  // Implementation choice (see constructor)
+  //
+
+  bool use_legacy;    // requested path
+  bool ran_legacy;    // path that produced the current results
+  bool want_phase;    // compute phase (non-legacy path)
+
+  // per-frequency mean power (dB reference, non-legacy path)
+  std::vector<double> baseline;
+
+  void run_legacy();
+  void run_wrapped_legacy();
+  void run_fast();
+  void run_wrapped_fast();
+
+  // power, phase, dB bookkeeping shared by the non-legacy paths
+  void store_fast( const int fi , const dcomp * conv , const bool keep_complex );
+
   void init()
   {
+    use_legacy = false;
+    ran_legacy = false;
+    want_phase = true;
+    baseline.clear();
+    ph.clear();
     alt_spec = false;
     fc.clear();
     fb.clear();
