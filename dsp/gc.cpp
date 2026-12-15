@@ -25,6 +25,7 @@
 #include "edf/slice.h"
 #include "edf/edf.h"
 #include <iostream>
+#include <numeric>
 #include <vector>
 
 #include "stats/eigen_ops.h"
@@ -33,6 +34,7 @@
 
 std::map<int,std::map<int,double> > gc_t::y2x_sum;
 std::map<int,std::map<int,double> > gc_t::x2y_sum;
+std::map<int,std::map<int,std::vector<double> > > gc_t::bic_orders;
 std::map<int,std::map<int,std::map<double,double> > > gc_t::tf_x2y_sum;
 std::map<int,std::map<int,std::map<double,double> > > gc_t::tf_y2x_sum;
 int gc_t::ne;
@@ -88,6 +90,15 @@ void gc_wrapper( edf_t & edf , param_t & param )
   //
   
   int compute_bic = param.has( "bic" ) ? param.requires_int( "bic" ) : 0 ;
+  if ( param.has( "bic-ms" ) )
+    {
+      if ( param.has( "bic" ) ) Helper::halt( "specify either bic or bic-ms" );
+      const double max_order = round( ( param.requires_dbl( "bic-ms" ) / 1000.0 ) * sr );
+      const double timewin = round( ( timewin_ms / 1000.0 ) * sr );
+      if ( ! ( max_order >= 1 && max_order < timewin ) )
+	Helper::halt( "bic-ms must round to at least one sample and less than the analysis window" );
+      compute_bic = max_order;
+    }
 
   // time-reversed GP (Haufe et al. 2013): fit models to the time-reversed data
   // within each epoch; true directed influence should flip direction, whereas
@@ -180,7 +191,7 @@ void gc_wrapper( edf_t & edf , param_t & param )
   // Report final averages (non-epoch level)
   //
 
-  gc_t::report( signals );
+  gc_t::report( signals , sr );
 
 }
 
@@ -212,6 +223,9 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
   // how many times does timewin fit into np
   
   const int Nr = np / timewin; 
+
+  if ( compute_bic < 0 || ( compute_bic && ( compute_bic >= timewin || Nr < 1 ) ) )
+    Helper::halt( "BIC search requires a complete analysis window and a maximum order smaller than the window in samples" );
   
   // this is for a single epoch (e.g. 30 seconds)
   // perform sliding window (of timewin samples, each shifted timewin_inc)
@@ -294,14 +308,11 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
 	  x2y = log( uniE[s2] / arm12.E(1,1) );
 	  
 	  //
-	  // BIC for optimal model order at each time point?
+	  // BIC for optimal model order within this epoch
 	  //
 	  
 	  if ( compute_bic )
 	    {
-	      
-	      int idx = -1;
-	      bic = 0; 
 	      
 	      for (int o=1; o<=compute_bic; o++)
 		{		  
@@ -315,13 +326,18 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
 		  
 		  if ( o == 1 || this_bic < bic )
 		    {
-		      idx = o;
+		      bic_order = o;
 		      bic = this_bic;
 		    }
 		}
 
-	      if ( outputs )     
-		writer.value( "BIC" , bic );
+	      bic_orders[ s1 ][ s2 ].push_back( bic_order );
+	      if ( outputs )
+		{
+		  writer.value( "BIC" , bic );
+		  writer.value( "BIC_ORDER" , bic_order );
+		  writer.value( "BIC_ORDER_MS" , bic_order * 1000.0 / sr );
+		}
 	    }
 	  
 	  
@@ -428,7 +444,7 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
 }
 
 
-void gc_t::report( const signal_list_t & signals )
+void gc_t::report( const signal_list_t & signals , int sr )
 {
   
   // s1
@@ -451,6 +467,17 @@ void gc_t::report( const signal_list_t & signals )
 	  // time-domain outputs 
 	  writer.value( "Y2X" , y2x_sum[ s1 ][ s2 ] / (double)ne ); 
 	  writer.value( "X2Y" , x2y_sum[ s1 ][ s2 ] / (double)ne ); 
+
+	  if ( ! bic_orders.empty() )
+	    {
+	      const std::vector<double> & orders = bic_orders.at( s1 ).at( s2 );
+	      const double mean = std::accumulate( orders.begin() , orders.end() , 0.0 ) / orders.size();
+	      const double median = MiscMath::median( orders , true );
+	      writer.value( "BIC_ORDER_MN" , mean );
+	      writer.value( "BIC_ORDER_MD" , median );
+	      writer.value( "BIC_ORDER_MS_MN" , mean * 1000.0 / sr );
+	      writer.value( "BIC_ORDER_MS_MD" , median * 1000.0 / sr );
+	    }
 	  
 	  // frequency domain outputs
 	  const std::map<double,double> & fres = tf_x2y_sum[ s1 ][ s2 ];

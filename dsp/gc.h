@@ -48,7 +48,8 @@ struct gc_t {
   double y2x, x2y;
   
   // BIC-determined model order
-  int bic;
+  double bic = 0;
+  int bic_order = 0;
 
   // frequency-stratified  
   std::map<double,double> tf_y2x, tf_x2y;
@@ -57,6 +58,7 @@ struct gc_t {
   // channel-specific [ch1][ch2]->value
   static std::map<int,std::map<int,double> > y2x_sum;
   static std::map<int,std::map<int,double> > x2y_sum;
+  static std::map<int,std::map<int,std::vector<double> > > bic_orders;
   static std::map<int,std::map<int,std::map<double,double> > > tf_x2y_sum;
   static std::map<int,std::map<int,std::map<double,double> > > tf_y2x_sum;
   static int ne;
@@ -65,12 +67,13 @@ struct gc_t {
   {
     y2x_sum.clear();
     x2y_sum.clear();
+    bic_orders.clear();
     tf_x2y_sum.clear();
     tf_y2x_sum.clear();
     ne = 0;
   }
 
-  static void report( const signal_list_t & signals );
+  static void report( const signal_list_t & signals , int sr );
   
 };
 
