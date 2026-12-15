@@ -296,8 +296,6 @@ void dsptools::resample_channel( edf_t & edf , param_t & param )
 
 
 
-
-
 void dsptools::resample_channel_zoh( edf_t & edf , param_t & param )
 {
   
@@ -377,21 +375,5 @@ void dsptools::resample_channel_zoh( edf_t & edf , param_t & param )
     }
 }
 
-
-void dsptools::fix_sampling( edf_t & edf , param_t & param )
-{
-  // this is for cases where there is an incorrect sample rate per EDF
-  // record, e.g. as may happen with strange EDF record sizes
-
-  // e.g. one case recently encountered:
-  //   record duration = 13.79
-  //   sample per rec  = 41
-  //   implies 2.97317 Hz sample rate
-
-  // --> we want to have integer number of samples per record and
-  //     integer sampling rate
-  
-  
-}
 
 

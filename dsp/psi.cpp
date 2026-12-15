@@ -354,8 +354,9 @@ void psi_t::calc()
   if ( freqbins.size() == 0 )
     add_freqbin(); // adds all (skips DC) to NQ
 
-  // get max bin
-  int maxfreqbin = max_freq_idx();
+  // number of FFT bins needed: 0 (DC) .. highest requested bin, inclusive
+  // (freqbins hold 0-based FFT bin indices; data2cs_event() returns cs[k] = bin k)
+  int maxfreqbin = max_freq_idx() + 1;
     
   // store
   n_models = freqbins.size();
@@ -396,7 +397,7 @@ void psi_t::calc()
 
       //psall[ii] = cs2ps(cs(:,:,freqbins(ii,:)));
       std::vector<Data::Matrix<std::complex<double> > > tt(nf);
-      for (int f = 0 ; f < nf ; f++) tt[f] = cs[ freqbins[ii][f] - 1 ] ;
+      for (int f = 0 ; f < nf ; f++) tt[f] = cs[ freqbins[ii][f] ] ;
 
       psall[ii] = cs2ps( tt );
       // can redo the above to avoid copying
@@ -490,7 +491,7 @@ void psi_t::calc()
 	  const int nf = freqbins[ii].size();
 	  //psloc(:,:,b,ii)=cs2ps(cs(:,:,freqbins(ii,:)));
 	  std::vector<Data::Matrix<std::complex<double> > > tt(nf);
-	  for (int f = 0 ; f < nf ; f++) tt[f] = cs[ freqbins[ii][f] - 1 ] ;
+	  for (int f = 0 ; f < nf ; f++) tt[f] = cs[ freqbins[ii][f] ] ;
 	  psloc[b][ii] = cs2ps( tt );
 	  
 	  //pssumloc(:,b,ii)=sum(psloc(:,:,b,ii),2);

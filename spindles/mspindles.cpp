@@ -322,13 +322,6 @@ void mspindles_t::output( const signal_list_t & signals , const std::string & an
 }
 
 
-void mspindles_t::plot( const std::string & fname )
-{	    
-  //
-}
-
-
-
 void mspindles_t::proc_overlaps( const std::vector<sort_t> & overlaps )
 {
   

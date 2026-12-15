@@ -21,764 +21,659 @@
 
 #include "fiplot.h"
 
-#include "miscmath/miscmath.h"
+#include "annot/annotate.h"
 #include "cwt/cwt.h"
-#include "fftw/fftwrap.h"
+#include "db/db.h"
 #include "dsp/emd.h"
-
 #include "edf/edf.h"
 #include "edf/slice.h"
-#include "miscmath/miscmath.h"
-
-#include <string>
-#include "db/db.h"
+#include "fftw/transform.h"
+#include "helper/logger.h"
 #include "param.h"
 
-#include "helper/helper.h"
-#include "helper/logger.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <random>
+#include <set>
 
 extern writer_t writer;
-
 extern logger_t logger;
 
-void fiplot_wrapper( edf_t & edf , const param_t & param , const std::vector<double> * raw , const int * sr )
+namespace {
+
+struct bins_t
 {
+  double lower, upper, step;
+  int count;
 
-  //
-  // Parameters
-  //
+  bins_t( double lower, double upper, double step )
+    : lower(lower), upper(upper), step(step)
+  {
+    const double width = (upper - lower) / step;
+    if ( !std::isfinite(lower) || lower < 0 || !std::isfinite(step) || step <= 0
+         || !std::isfinite(width) || upper <= lower || width >= std::numeric_limits<int>::max() )
+      Helper::halt( "invalid FIP duration bounds or increment" );
+    const double nearest = std::round(width);
+    const double tolerance = 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, width);
+    count = std::abs(width - nearest) <= tolerance && nearest >= 1 ? nearest : std::ceil(width);
+  }
 
-  //
-  // Time (or cycle) bins
-  //
-  
-  double t_lwr = param.has( "t-lwr" ) ? param.requires_dbl( "t-lwr" ) : 0.1 ;
-  double t_upr = param.has( "t-upr" ) ? param.requires_dbl( "t-upr" ) : 4 ;
-  double t_inc = param.has( "t-inc" ) ? param.requires_dbl( "t-inc" ) : 0.1  ;
+  double midpoint( int bin ) const
+  {
+    const double start = lower + bin * step;
+    return start + 0.5 * std::min(step, upper - start);
+  }
 
-  //
-  // Scale by cycles instead of seconds?
-  //
+  int index_of( double duration ) const
+  {
+    if ( duration < lower || duration >= upper ) return -1;
+    const double index = (duration - lower) / step;
+    const double tolerance = 8 * std::numeric_limits<double>::epsilon() * std::max(1.0, index);
+    return std::min(count - 1, static_cast<int>(index + tolerance));
+  }
+};
 
-  const bool cycles = param.has( "by-cycles" ) || param.has( "c-lwr" ); 
+struct row_t
+{
+  std::vector<double> weights;
+  std::size_t samples = 0;
+};
 
-  if ( param.has( "c-lwr" ) ) t_lwr = param.requires_dbl( "c-lwr" );
-  if ( param.has( "c-upr" ) ) t_upr = param.requires_dbl( "c-upr" );
-  if ( param.has( "c-inc" ) ) t_inc = param.requires_dbl( "c-inc" );
+struct sample_span_t
+{
+  int start, stop;
+};
 
-  //
-  // Frequencies
-  //
+struct annotation_samples_t
+{
+  struct boundary_t
+  {
+    int start, stop, preceding_samples;
+  };
 
-  // use either f-log {# of steps} OR f-inc {increment size}
+  std::vector<sample_span_t> instances;
+  std::vector<boundary_t> coverage;
+  std::vector<int> furthest_stop;
 
-  bool logspace = param.has("f-log"); // now interpret f-inc as the number of steps to have
+  annotation_samples_t( const std::vector<interval_t> & intervals,
+                        const std::vector<uint64_t> & timestamps )
+  {
+    for (const auto & interval : intervals)
+      {
+        const auto first = std::lower_bound(timestamps.begin(), timestamps.end(), interval.start);
+        const auto last = std::lower_bound(first, timestamps.end(), interval.stop);
+        if ( first != last )
+          instances.push_back({static_cast<int>(first - timestamps.begin()),
+                               static_cast<int>(last - timestamps.begin())});
+      }
+    std::sort(instances.begin(), instances.end(), [](const auto & a, const auto & b)
+              { return a.start < b.start; });
 
-  double f_lwr = param.has( "f-lwr" ) ? param.requires_dbl( "f-lwr" ) : 1  ;
-  double f_upr = param.has( "f-upr" ) ? param.requires_dbl( "f-upr" ) : 20 ;
-  double f_inc = param.has( "f-log" ) ? param.requires_dbl( "f-log" ) : 
-    ( param.has( "f-inc" ) ? param.requires_dbl( "f-inc" ) : 1 )  ;
-  int num_cyc = param.has( "cycles" ) ? param.requires_int( "cycles" ) : 7 ;
+    for (const auto & span : instances)
+      {
+        furthest_stop.push_back(furthest_stop.empty() ? span.stop :
+                                std::max(furthest_stop.back(), span.stop));
+        if ( coverage.empty() )
+          coverage.push_back({span.start, span.stop, 0});
+        else if ( span.start <= coverage.back().stop )
+          coverage.back().stop = std::max(coverage.back().stop, span.stop);
+        else
+          {
+            const auto & previous = coverage.back();
+            coverage.push_back({span.start, span.stop,
+                                previous.preceding_samples + previous.stop - previous.start});
+          }
+      }
+  }
 
-  //
-  // Or, we are just looking at a raw signal (i.e. already we have peaks) 
-  //
+  int before( int sample ) const
+  {
+    auto iter = std::upper_bound(coverage.begin(), coverage.end(), sample,
+                                 [](int i, const auto & span) { return i < span.start; });
+    if ( iter == coverage.begin() ) return 0;
+    --iter;
+    return iter->preceding_samples + std::min(sample, iter->stop) - iter->start;
+  }
 
-  if ( param.yesno( "envelope" ) )
-    {
-      // i.e. instead of doing CWT for various bands, just take the
-      // signal as is and intervaliz / make a single "interval plot"
-      // IP .. i.e. no "F" component now; just take the envelope usin HT
+  int overlap( int start, int stop ) const
+  {
+    return before(stop) - before(start);
+  }
 
-      // set f to negative
-      f_lwr = f_upr = f_inc = -1;
-      num_cyc = 0;
-    }
+  bool contains( int start, int stop ) const
+  {
+    const auto iter = std::upper_bound(instances.begin(), instances.end(), start,
+                                       [](int i, const auto & span) { return i < span.start; });
+    return iter != instances.begin() && furthest_stop[iter - instances.begin() - 1] >= stop;
+  }
 
-  
-  //
-  // Threshold, i.e. only consider signals above th times the mean
-  //
-  
-  const double th = param.has( "th" ) ? param.requires_dbl( "th" ) : 0 ; 
-  
-  const bool normalize = param.has( "norm" );
-  
-  const bool logit = param.has( "log" );
+  int count_eligible( const std::vector<sample_span_t> & eligible ) const
+  {
+    int count = 0;
+    auto segment = eligible.begin();
+    for (const auto & span : instances)
+      {
+        while ( segment != eligible.end() && segment->stop <= span.start ) ++segment;
+        if ( segment == eligible.end() ) break;
+        if ( segment->start < span.stop ) ++count;
+      }
+    return count;
+  }
+};
 
-  //
-  // Output options
-  //
+using annotation_intervals_t = std::map<std::string, std::vector<interval_t>>;
 
-  const bool verbose = param.has( "verbose" );
-  
-  //
-  // Input data 
-  //
-
-  //
-  // Use EDF signals
-  //
-  
-  if ( raw == NULL )
-    {
-      
-      std::string signal_label = param.requires( "sig" );
-  
-      signal_list_t signals = edf.header.signal_list( signal_label );
-      
-      const int ns = signals.size();
-      
-      std::vector<double> Fs = edf.header.sampling_freq( signals );  
-      
-      interval_t interval = edf.timeline.wholetrace(); 
-      
-      for (int s = 0 ; s < ns ; s++ ) 
-	{
-	  
-	  // Only consider raw signal channels
-	  
-	  if ( edf.header.is_annotation_channel( signals(s) ) ) continue;
-	  
-	  // Output stratifier
-	  
-	  writer.level( signals.label(s) , globals::signal_strat );
-	  
-	  // Pull all data
-	  
-	  slice_t slice( edf , signals(s) , interval );
-	  
-	  const std::vector<double> * d = slice.pdata();
-	  
-	  const std::vector<uint64_t> * tp = slice.ptimepoints();
-	  
-	  // ~no data?
-	  if ( d->size() <= 2 ) continue;
-	  
-	  // do plot 
-	  
-	  fiplot_t fp( *d , tp , Fs[s] , 
-		       th , normalize , logit , 
-		       t_lwr, t_upr, t_inc , cycles , 
-		       f_lwr, f_upr, f_inc , num_cyc , logspace , 
-		       verbose );
-	  
-	  
-	  //
-	  // Next signal
-	  //
-	  
-	  writer.unlevel( globals::signal_strat );
-      
-	} 
-      
-    }
-
-  //
-  // F/I plot for a raw signal
-  //
-
+void scale_to_unit( std::vector<double> & x )
+{
+  const auto extrema = std::minmax_element(x.begin(), x.end());
+  const double low = *extrema.first;
+  const double range = *extrema.second - low;
+  if ( range == 0 )
+    std::fill(x.begin(), x.end(), 0.0);
   else
-    {
-
-      if ( sr == NULL ) Helper::halt( "no SR specified for raw signal" );
-      
-      // ~no data?                                                                                                                                                    
-      if ( raw->size() <= 2 ) Helper::halt( "no signal" );
-      
-      writer.level( "RAW" , globals::signal_strat );
-      
-      double dt = 1 / (double)(*sr);
-      
-      std::vector<uint64_t> tp( raw->size() );
-
-      for (int i=0;i<raw->size();i++) tp[i] = i * dt;
-
-      // do plot                                                                                                                                                      
-      
-      fiplot_t fp( *raw , &tp , *sr , 
-		   th, normalize , logit , 
-		   t_lwr, t_upr, t_inc , cycles ,
-		   f_lwr, f_upr, f_inc , num_cyc , logspace ,
-		   verbose );
-
-
-      writer.unlevel( globals::signal_strat );
-
-    }
-      
+    for (double & value : x) value = (value - low) / range;
 }
 
-
-void fiplot_t::set_f( double lwr , double upr , double inc , bool logspace , int num_cyc ) 
+template<typename Add>
+void intervalize( std::vector<double> & x, double threshold, bool normalize,
+                  bool log_power, Add add )
 {
-
-  frqs.clear();
-  
-  f_lwr = lwr;
-  f_upr = upr;
-  f_inc = inc; // # of inc if logspace == T
-  num_cycles = num_cyc;
-
-  // special case: do not do CWT
-  
-  if ( num_cycles == 0 )
-    {      
-      frqs.push_back( -1 ); // min ENV
-      frqs.push_back( -2 ); // max ENV
-      frqs.push_back( -3 ); // original
-      return;
-    }
-  
-  if ( ! logspace )
-    {
-      for (double f = f_lwr ; f <= f_upr ; f += f_inc ) frqs.push_back( f );
-    }
-  else
-    {
-      frqs = MiscMath::logspace( f_lwr , f_upr , f_inc );
-    }
-}
-
-
-void fiplot_t::proc( const std::vector<double> & x , const std::vector<uint64_t> * tp , const int fs )
-{
-
-  
-  // time points (secs)
-  nt = ( t_upr - t_lwr ) / t_inc + 1; 
-  
-  // frq points (Hz)
-  nf = frqs.size();
-
-  // if not CWT, but getting envelope of a single signal, do here once
-  std::vector<double> mine, maxe;
-  if ( num_cycles == 0 )
-    {
-      std::vector<double> ignore_mean_env = emd_t::envelope_mean( x , false , &mine, &maxe );
-    }
-  
-  for ( int fi = 0 ; fi < nf ; fi++ )
-    {
-      
-      double f = frqs[fi];
-
-      std::vector<double> c;
-
-      // CWT
-
-      if ( f > 0 )
-	{
-	  logger << "  assessing " << f << " Hz ...";
-	  
-	  writer.level( f , globals::freq_strat );
-	  
-	  c = cwt( x , fs , f , num_cycles );
-	  
-	  if ( verbose ) 
-	    for (int i=0;i<c.size();i++)
-	      std::cout << "CWT\t" << c[i] << "\t" << x[i] << "\n";
-	}
-      else
-	{
-	  // get envelope -- fudge, should make
-	  // things clearer...
-	  if ( fi == 0 ) // min
-	    c = mine;
-	  else if ( fi == 1 ) // max
-	    c = maxe;
-	  else // orig-raw
-	    {
-	      // get 0 .. 1 scale
-	      double min, max;
-	      MiscMath::minmax( x , &min, &max );
-	      min *= 1.01; max *= 1.01;
-	      double rng = max - min;
-	      c = x;
-	      for (int i=0; i<c.size(); i++) c[i] = ( c[i] - min ) / rng ;
-	    }
-	  
-	  // std::cout << "fi = " << fi << "\n";
-	  // for (int i=20000; i<20400; i++)
-	  //   std::cout << x[i] << "\t" << c[i] << "\n";
-
-	  // indicate w/ F == -1 and +1 for min/max env, and 0 for orig
-	  if ( fi == 0 )
-	    writer.level( -1 , globals::freq_strat );
-	  else if ( fi == 1 ) 
-	    writer.level( +1 , globals::freq_strat );
-	  else
-	    writer.level( 0 , globals::freq_strat );
-	}
-      
-      // get intervals
-
-      fibin_t r = intervalize( c , tp , fs , t_lwr , t_upr , t_inc , cycles , f ); 
-      
-      // report
-
-      // FIP : sum-FIP / number of seconds
-      // ZIP : sum-FIP normalized to sum to 1.0 across the row (F)
-
-      const double tsec = c.size() / (double)fs;
-      
-      double fsum = 0;
-      std::map<int,fipair_t>::const_iterator rr = r.r.begin();
-      while ( rr != r.r.end() )
-	{
-	  fsum += rr->second.w;
-	  ++rr;
-	}
-      
-      rr = r.r.begin();
-      while ( rr != r.r.end() )
-	{
-	  writer.level( r.t[ rr->first ] , "TBIN" );
-	  writer.value ( "FIP" , rr->second.w / tsec );
-	  writer.value ( "ZIP" , rr->second.w / fsum );
-	  ++rr;
-	}
-      writer.unlevel( "TBIN" );
-    } 
-  writer.unlevel( globals::freq_strat );
-}
-
-
-fibin_t fiplot_t::intervalize( const std::vector<double> & x_ , 
-			       const std::vector<uint64_t> * tp , 
-			       const int fs , 
-			       const double t_lwr , 
-			       const double t_upr , 
-			       const double t_inc , 
-			       const bool plot_by_cycles ,
-			       const double fc )
-{
-
-  fibin_t r;
-  
-  //
-  // number of time/cycle points (intervals/bins)
-  //
-  
-  int nt = ( t_upr - t_lwr ) / t_inc ;
-  
-  //
-  // time-bin increment; dt2 defined to find discontinuities
-  //
-  
-  const double dt = 1.0/(double)fs;
-  
-  const uint64_t dt2 = globals::tp_1sec * ( dt * 1.5 );
-  
-  //
-  // point duration to time-point: sample-points are inclusive so +1
-  // double time = ( j - i + 1 ) * dt  
-  //
-  
-
-  //
-  // Scale?
-  //
-
-  // copy, as we need to rescale
-  std::vector<double> x = x_;
-
   const int n = x.size();
+  if ( log_power )
+    for (double & value : x) value = std::copysign(std::log1p(std::abs(value)), value);
+  if ( normalize ) scale_to_unit(x);
+  const double cutoff = threshold == 0 ? 0 :
+    std::max(0.0, threshold * (std::accumulate(x.begin(), x.end(), 0.0) / n));
 
-  if ( logit ) 
+  // Find the end of each half-open excursion. Ties belong to the rightmost
+  // minimum so a plateau contributes only once.
+  std::vector<int> end(n);
+  std::vector<int> stack;
+  for (int i = n - 1; i >= 0; --i)
     {
-      for (int i=1;i<n;i++)
-	x[i] = log( x[i] );
+      while ( !stack.empty() && x[stack.back()] > x[i] )
+        stack.pop_back();
+      end[i] = stack.empty() ? n : stack.back();
+      stack.push_back(i);
     }
 
-    
-  //
-  // Rescale measure (for each frequency)
-  //
-
-  if ( normalize ) 
+  stack.clear();
+  for (int i = 0; i < n; ++i)
     {
-
-      
-      //x = MiscMath::Z( x );
-      
-      // scaling: 0..1 (i.e. to normalize across different Fc)
-      
-      double min = x[0] , max = x[0];
-      for (int i=1;i<n;i++)
-       	{
-       	  if      ( x[i] < min ) min = x[i];
-       	  else if ( x[i] > max ) max = x[i];
-       	}
-      
-      if ( max == min ) Helper::halt( "flat signal" );
-      const double rng = max - min;
-      for (int i=0;i<n;i++) 
-       	x[i] = ( x[i] - min ) / rng ; 
-      
+      while ( !stack.empty() && x[stack.back()] >= x[i] ) stack.pop_back();
+      const int left = stack.empty() ? -1 : stack.back();
+      stack.push_back(i);
+      if ( left == -1 || end[i] == n || x[i] <= cutoff ) continue;
+      // The higher boundary sets the level where this excursion joins
+      // its parent in the one-dimensional max-tree.
+      const double parent = std::max({cutoff, x[left], x[end[i]]});
+      add(left + 1, end[i], x[i] - parent);
     }
-  
-
-  //
-  // Take only above threshold points?
-  //
-  
-  double yt = 0;
-  
-  if ( th > 0 ) 
-    {
-      double m0 = MiscMath::mean( x );
-      yt = th * m0;
-      logger << " setting " << th << "x threshold to " << yt
-	     << " ( = " << th << " * mean of " << m0 << ")\n";
-    }
-  
-  //
-  // rule of thumb: only consider intervals that are at least twice
-  // as long as the longest time span considered e.g. 5 seconds
-  // requires a full 30-second epoch, etc
-  //
-  
-  uint64_t required_tp = (uint64_t)2 * t_upr * globals::tp_1sec ; 
-  
-  //
-  // scan for discontinuities
-  //
-  
-  int first_idx = -1;
-  
-  //
-  // T means the next point is not adjacent (or last point)
-  //
-
-  std::vector<bool> disc( n , false ); 
-  
-  //
-  // track how of the total time interval gets excluded (i.e. if
-  // intervals longer than epochs)
-  //
-  
-  double included_seconds = 0;
-  
-  double all_seconds = 0;
-  
-  for (int i=0;i<n;i++) 
-    {
-      
-      //
-      // track leftmost point of contiguous time
-      //
-      
-      if ( first_idx == -1 ) first_idx = i;
-      
-      //
-      // discontinuity? (or last point)
-      //
-
-      if ( i == n-1 ) disc[i] = true;
-      else if ( (*tp)[i+1] - (*tp)[i] > dt2 ) { disc[i] = true; } 
-      
-      //
-      // was this segment long enough?
-      //
-      
-      if ( disc[i] ) 
-	{
-	  
-	  uint64_t length = i == n-1  // last point?
-	    ? (*tp)[i] - (*tp)[first_idx] + ( (*tp)[1] - (*tp)[0] ) // add extra point
-	    : (*tp)[i+1] - (*tp)[first_idx];
-	  
-	  // duration of segment
-	  all_seconds += length * globals::tp_duration ; 	  
-	  
-	  if ( length < required_tp ) 
-	    {	 
-	      // skip whole region if not long enough 
-	      for (int j=first_idx;j<=i;j++) disc[j] = true;
-	    }
-	  else
-	    included_seconds +=  length * globals::tp_duration ;
-	  
-	  // reset leftmost point of segment 
-	  first_idx = -1;
-	}
-    }
-  
-
-  if ( verbose ) 
-    logger << "  including " << ( included_seconds / all_seconds ) * 100
-	   << "% of " << all_seconds << " seconds\n";
-  
-
-  //
-  // Initialise time-bins
-  //
-  
-  r.t.clear();
-  
-  for (int t=0;t<nt;t++) 
-    {
-      // score as the midpoint of each time-bin      
-      r.t.push_back( t_lwr + t * t_inc + 0.5 * t_inc );
-      r.r[ t ] = fipair_t(0,0);  
-    }
-
-
-  //
-  // for each point, see how far we can go before we find a lower
-  // point (or a discontinuity);   i.e. there may be boundary issues if 
-  // a very fragmented time-series, as we will underestimate the true length
-  // of any intervals that start... but not sure an easy workaround at this
-  // point
-  //
-
-  if ( verbose )
-    {
-      int n_disc = 0 , n_above_th = 0;
-      for (int i=0;i<n;i++)
-	{ 
-	  if ( disc[i] ) ++n_disc;
-	  if ( x[i] >= yt ) ++n_above_th;
-	  //std::cerr << "dets = " << x[i] << "\n";
-	}
-      
-      logger << " of " << n << " points, " << n_disc << " discordancies, "
-	     << n_above_th << " (" << (n_above_th/double(n))*100.0 << "%) above threshold\n";
-    }
-
-
-  //
-  // fipoint_t (i,h,t)  
-  //
-  
-  std::set<fipoint_t> pts;
-  
-  for (int i=0;i<n;i++)
-    {
-
-      //
-      // min threshold at which we ignore
-      //
-      
-      if ( x[i] < yt ) continue;
-      
-      //
-      // at a discontinuity?
-      //
-
-      if ( disc[i] ) continue;
-      
-      bool rising_slope = false;
-	
-      for (int j=i+1;j<n;j++)
-	{
-	  
-	  // hit a discontinuity? (or last point)
-	  // still need to add, so that any higher
-	  // points that are within this longer, lower
-	  // truncated interval are still baseline-corrected
-	  
-	  if ( disc[j] )
-	    {
-	      if ( rising_slope )
-                {
-		  // true --> implies a truncated interval
-		  // (is not added to summ stats below)
-                  fipoint_t f( i , j , x[i] , true ) ;
-                  pts.insert( f ) ;
-                }	      
-	      break;
-	    }
-
-
-	  //
-	  // do we see any rising slope here?
-	  //
-	  
-	  if ( ( ! rising_slope ) && x[j] >= x[i] )
-	    rising_slope = true;
-	  
-	  // did we meet the returning down-slope? 
-	  // need to have spanned at least one other point
-	  // i.e. else on a down-slope
-	  
-	  if ( x[j] < x[i] ) 
-	    {
-	      if ( rising_slope )
-		{
-		  fipoint_t f( i , j , x[i] ) ;
-		  pts.insert( f ) ;
-		}
-	      break;
-	    }
-	}
-    }
-
-  // last point: ignore
-  // fipoint_t f( n-1 , n-1 , x[n-1] ) ;
-  // pts.insert( f ) ;
-  
-  if ( verbose )
-    {
-      
-      logger << "decomposed signal into " << pts.size() << " elements\n";
-
-      std::set<fipoint_t>::const_iterator ff = pts.begin();
-      while ( ff != pts.end() ) 
-	{
-	  std::cout << "EL\t" << ff->t << "\t"
-		    << ff->i << " - " << ff->j << "\t"
-		    << ff->h << "\n";
-	  ++ff;
-	}
-    }
-  
-  
-  //
-  // Build the frequency/interval map
-  //
-  
-  // track how many 'height' values for each point are represented across
-  // all intervals spanning that position
-
-  std::vector<double> used( n , 0 );
-
-  //
-  // go through intervals, starting with the longest (i.e. based on
-  // fipoint_t::operator<() ) and add up the interval map
-  //
-  
-  std::set<fipoint_t>::const_iterator ff = pts.begin();
-  while ( ff != pts.end() ) 
-    {
-      
-      //
-      // time duration ( seconds )
-      //
-      
-      double t = (double)( ff->j - ff->i + 1 ) * dt;
-
-      //      std::cout << " considering " << t << " " << ff->i << "\t" << ff->j << "\t" << ff->h << "\n";
-      
-      //
-      // or in cycles?
-      //
-
-      if ( plot_by_cycles ) t *= fc;
-
-      //
-      // As testing in descending order, if this interval is lower, then we're all done
-      //
-      
-      if ( t < t_lwr ) break;
-      
-      //
-      // If interval is longer, *and/or* if it is truncated, we still need to adjust 'used' so
-      // that subsequent added intervals are appropriately baseline-adjusted
-      //
-
-      // check both for floating point misses?
-      int bin = ( t - t_lwr ) / t_inc;
-      
-      if ( ff->trunc || t >= t_upr || bin >= nt )
-	{
-
-	  // for each spanned sample-point
-	  for (int i = ff->i ; i <= ff->j ; i++ ) 
-	    {
-	      // this is as below, i.e.
-	      //   part = ff->h - used[i]
-	      //   used += part
-	      // i.e. implies:
-	      // used = ff->h, if we don't need to track
-	      used[i] = ff->h; 
-	    }
-	}
-	   
-      //
-      // ... otherwise, implies inside the range, so add to a bin
-      //
-      
-      else
-	{
-	 
-	  
-	  // TMP
-	  // double tbin = t_lwr + bin * t_inc + 0.5 * t_inc;  	  
-	  // std::cout  << "adding bin = " << nt << "\t" << bin << " " << tbin << "\n";
-	  // TMP
-	  
-	  //
-	  // add value to bin
-	  //
-	  
-	  double add = 0;
-	  double amt = 0;
-	  
-	  // for each spanned sample-point
-
-	  for (int i = ff->i ; i <= ff->j ; i++ ) 
-	    {
-	      // the additional height beyond what is already accounted for 
-	      // by longer spanning intervals
-
-	      double part = ff->h - used[i];
-	      
-	      // keep track for the F/I bin
-	      add += part;
-	      
-	      // and for this sample point, for the next (shorter) spanning interval
-	      used[i] += part;	      
-	      
-	      ++amt;
-	    }
-
-	  //std::cout << " int " << tbin << "\t" << ff->i << "\t" << ff->j << "\t" << ff->h << "\t" << add << "\n";
-	  // store in F/I bin
-	  r.r[ bin ].w += add;
-	  r.r[ bin ].n += amt;
-	  
-	}
-      
-
-      // bin       
-      ++ff;
-    }
-
-  // at end, x should equal used
-  //    for (int i=0;i<n;i++) std::cout << "x/u " << fc << "\t" << x[i] << "\t" << used[i] << "\n";  
-  //for (int i=0;i<n;i++) std::cout << "x/u " << x[i] << "\t" << used[i] << "\n";  
-  
-  // all done
-  
-  return r;
 }
 
-
-std::vector<double> fiplot_t::cwt( const std::vector<double> & x , const int fs , const double fc , const int num_cycles )
+std::vector<double> frequencies( double lower, double upper, double increment,
+                                 bool logarithmic, double fs )
 {
-  std::vector<double> r;
+  if ( !std::isfinite(lower) || !std::isfinite(upper) || lower <= 0 || upper < lower
+       || upper > fs / 2 || !std::isfinite(increment) || increment <= 0
+       || increment >= std::numeric_limits<int>::max() )
+    Helper::halt( "invalid FIP frequency grid (require 0 < f-lwr <= f-upr <= Nyquist and a positive increment)" );
+  if ( logarithmic )
+    {
+      if ( increment < 2 || std::floor(increment) != increment || lower == upper )
+        Helper::halt( "FIP f-log requires an integer count >= 2 and distinct frequency bounds" );
+      return MiscMath::logspace(lower, upper, increment);
+    }
+
+  if ( (upper - lower) / increment >= std::numeric_limits<int>::max()
+       || (lower != upper && lower + increment == lower) )
+    Helper::halt( "FIP frequency increment is too small" );
+  const double tolerance = 8 * std::numeric_limits<double>::epsilon() * upper;
+  std::vector<double> result;
+  for (int i = 0; ; ++i)
+    {
+      const double f = lower + i * increment;
+      if ( f > upper && f - upper > tolerance ) break;
+      result.push_back(std::min(f, upper));
+      if ( f >= upper || upper - f <= tolerance ) break;
+    }
+  return result;
+}
+
+struct surrogate_options_t
+{
+  int count = 0;
+  int seed = 1;
+  bool restrict_blocks = false;
+  std::vector<interval_t> blocks;
+};
+
+struct phase_block_t
+{
+  sample_span_t span;
+  std::vector<luna_fft::complex> spectrum;
+};
+
+void analyze_fip( const std::vector<double> & x, const std::vector<uint64_t> * tp, double fs,
+                    double threshold, bool normalize, bool log_power,
+                    double t_lwr, double t_upr, double t_inc, bool by_cycles,
+                    double f_lwr, double f_upr, double f_inc, int wavelet_cycles,
+                    bool logspace, bool verbose,
+                    const annotation_intervals_t & annotations, bool contained,
+                    const surrogate_options_t & surrogates )
+{
+  const bins_t bins(t_lwr, t_upr, t_inc);
+  if ( !std::isfinite(fs) || fs <= 0 || !std::isfinite(threshold) || threshold < 0
+       || x.size() > std::numeric_limits<int>::max() || (tp && tp->size() != x.size()) )
+    Helper::halt( "invalid FIP sampling rate, threshold or sample timestamps" );
+  const bool envelope = wavelet_cycles == 0;
+  if ( envelope && by_cycles ) Helper::halt( "FIP envelope mode requires time bins" );
+  const auto freqs = envelope ? std::vector<double>{-1, 1, 0} :
+    frequencies(f_lwr, f_upr, f_inc, logspace, fs);
 
   CWT cwt;
-  cwt.set_sampling_rate( fs );
-  //cwt.add_wavelet( fc , num_cycles );  
-  cwt.alt_add_wavelet( fc , CWT::pick_fwhm( fc ) , 10 );
-  logger << "  cwt: fc = " << fc << " FWHM = " << CWT::pick_fwhm( fc ) << "\n";
-  cwt.load( &x );  
-  cwt.run();
+  if ( !envelope )
+    {
+      cwt.set_sampling_rate(fs);
+      double support = 10;
+      const double cycle_width = std::sqrt(2 * std::log(2.0)) * wavelet_cycles / M_PI;
+      if ( wavelet_cycles > 0 ) support = std::max(support, 8 * cycle_width / freqs.front());
+      const double wavelet_samples = std::ceil(support * fs);
+      // CWT pads to a power of two stored as a signed int.
+      constexpr int max_fft_size = std::numeric_limits<int>::max() / 2 + 1;
+      if ( !std::isfinite(wavelet_samples) || wavelet_samples < 2
+           || wavelet_samples + x.size() > max_fft_size )
+        Helper::halt( "FIP wavelet and signal exceed supported convolution size" );
+      for (double f : freqs)
+        cwt.alt_add_wavelet(f, wavelet_cycles > 0 ? cycle_width / f : CWT::pick_fwhm(f), support);
+    }
 
-  
-  const std::vector<double> & results = cwt.results(0);
+  std::vector<annotation_samples_t> groups;
+  if ( !annotations.empty() )
+    {
+      if ( !tp || !std::is_sorted(tp->begin(), tp->end()) )
+        Helper::halt("FIP annot requires ordered sample timestamps");
+      for (const auto & annotation : annotations) groups.emplace_back(annotation.second, *tp);
+    }
+  const auto group_count = groups.empty() ? 1 : groups.size();
+  const auto empty_rows = [&]()
+  {
+    return std::vector<std::vector<row_t>>(freqs.size(),
+      std::vector<row_t>(group_count, row_t{std::vector<double>(bins.count), 0}));
+  };
+  std::vector<std::vector<sample_span_t>> eligible(freqs.size());
+  std::vector<sample_span_t> segments;
+  const long double gap = 1.5L * globals::tp_1sec / fs;
+  const double shortest_scale = by_cycles ? freqs.back() / fs : 1 / fs;
+  for (std::size_t start = 0; start < x.size(); )
+    {
+      if ( !std::isfinite(x[start]) )
+        {
+          ++start;
+          continue;
+        }
+      std::size_t stop = start + 1;
+      while ( stop < x.size() && std::isfinite(x[stop]) &&
+              (!tp || ((*tp)[stop] > (*tp)[stop - 1] && (*tp)[stop] - (*tp)[stop - 1] <= gap)) )
+        ++stop;
 
-  return results;
+      if ( stop - start >= 3 && (stop - start) * shortest_scale >= 2 * bins.upper )
+        segments.push_back({static_cast<int>(start), static_cast<int>(stop)});
+      start = stop;
+    }
 
-  // OR... do some smoothing?
-  // const double moving_window_sec = 0.1;
-  // int window_points = moving_window_sec * fs;
-  // if ( window_points % 2 == 0 ) ++window_points;  
-  // const std::vector<double> averaged 
-  //   = MiscMath::moving_average( results , window_points );  
-  // return averaged;
-  
+  const auto calculate = [&](const std::vector<double> & signal, bool observed)
+  {
+    auto rows = empty_rows();
+    for (const auto & span : segments)
+      {
+        const int start = span.start;
+        const int stop = span.stop;
+        std::vector<double> segment;
+        const bool copy = envelope || start != 0 || static_cast<std::size_t>(stop) != signal.size();
+        if ( copy ) segment.assign(signal.begin() + start, signal.begin() + stop);
+        const auto consume = [&](int fi, std::vector<double> & power)
+        {
+          if ( verbose && observed )
+            logger << "  FIP " << freqs[fi] << " over samples " << start << " to " << stop - 1 << "\n";
+          const double scale = (by_cycles ? freqs[fi] : 1) / fs;
+          if ( power.empty() || power.size() * scale < 2 * bins.upper ) return;
+
+          auto & frequency = rows[fi];
+          if ( groups.empty() )
+            frequency.front().samples += power.size();
+          else
+            {
+              if ( observed ) eligible[fi].push_back(span);
+              for (std::size_t g = 0; g < groups.size(); ++g)
+                frequency[g].samples += groups[g].overlap(start, stop);
+            }
+
+          intervalize(power, threshold, normalize, log_power,
+                      [&](int first, int last, double height)
+          {
+            const int length = last - first;
+            const int bin = bins.index_of(length * scale);
+            if ( height <= 0 || bin < 0 ) return;
+            if ( groups.empty() )
+              {
+                frequency.front().weights[bin] += length * height;
+                return;
+              }
+
+            const int begin = start + first;
+            const int end = start + last;
+            for (std::size_t g = 0; g < groups.size(); ++g)
+              {
+                const int samples = contained
+                  ? (groups[g].contains(begin, end) ? length : 0)
+                  : groups[g].overlap(begin, end);
+                frequency[g].weights[bin] += samples * height;
+              }
+          });
+        };
+
+        if ( envelope )
+          {
+            std::vector<double> low, high;
+            emd_t::envelope_mean(segment, false, &low, &high);
+            consume(0, low);
+            consume(1, high);
+            scale_to_unit(segment);
+            consume(2, segment);
+          }
+        else
+          {
+            cwt.load(copy ? &segment : &signal);
+            cwt.for_each_power(consume);
+          }
+      }
+    return rows;
+  };
+
+  const auto rows = calculate(x, true);
+  std::vector<std::vector<row_t>> null_sum;
+  if ( surrogates.count )
+    {
+      std::vector<sample_span_t> requested;
+      if ( surrogates.restrict_blocks )
+        {
+          if ( !tp || !std::is_sorted(tp->begin(), tp->end()) )
+            Helper::halt("FIP surrogate-blocks requires ordered sample timestamps");
+          for (const auto & block : surrogates.blocks)
+            {
+              const auto first = std::lower_bound(tp->begin(), tp->end(), block.start);
+              const auto last = std::lower_bound(first, tp->end(), block.stop);
+              if ( first != last )
+                requested.push_back({static_cast<int>(first - tp->begin()),
+                                     static_cast<int>(last - tp->begin())});
+            }
+        }
+      else
+        requested = segments;
+
+      // Intersect explicit blocks with usable segments. Cache each observed
+      // spectrum once and leave all other samples untouched in each draw.
+      std::vector<phase_block_t> blocks;
+      auto first_block = requested.begin();
+      for (const auto & segment : segments)
+        {
+          while ( first_block != requested.end() && first_block->stop <= segment.start )
+            ++first_block;
+          for (auto block = first_block; block != requested.end() && block->start < segment.stop; ++block)
+            {
+              const int start = std::max(segment.start, block->start);
+              const int stop = std::min(segment.stop, block->stop);
+              const int length = stop - start;
+              if ( length < 3 ) continue;
+              phase_block_t spectrum{{start, stop}, std::vector<luna_fft::complex>(length / 2 + 1)};
+              luna_fft::r2c(length, {x.data() + start, static_cast<std::size_t>(length)}, spectrum.spectrum);
+              blocks.push_back(std::move(spectrum));
+            }
+        }
+
+      null_sum = empty_rows();
+      if ( !blocks.empty() )
+        {
+          std::mt19937_64 rng(surrogates.seed);
+          std::uniform_real_distribution<double> angle(0, 2 * M_PI);
+          std::vector<double> randomized = x;
+          std::vector<luna_fft::complex> spectrum;
+          logger << "  ";
+          for (int draw = 0; draw < surrogates.count; ++draw)
+            {
+              for (const auto & block : blocks)
+                {
+                  const int length = block.span.stop - block.span.start;
+                  spectrum = block.spectrum;
+                  // Keep DC and, for even lengths, the real Nyquist coefficient.
+                  const int limit = length / 2 + length % 2;
+                  for (int k = 1; k < limit; ++k)
+                    spectrum[k] = std::polar(std::abs(spectrum[k]), angle(rng));
+                  double * out = randomized.data() + block.span.start;
+                  luna_fft::c2r(length, spectrum, {out, static_cast<std::size_t>(length)});
+                  for (int k = 0; k < length; ++k) out[k] /= length;
+                }
+
+              const auto result = calculate(randomized, false);
+              for (std::size_t fi = 0; fi < freqs.size(); ++fi)
+                for (std::size_t g = 0; g < group_count; ++g)
+                  {
+                    const auto & row = result[fi][g];
+                    if ( !row.samples ) continue;
+                    auto & sum = null_sum[fi][g];
+                    ++sum.samples;
+                    for (int b = 0; b < bins.count; ++b)
+                      sum.weights[b] += row.weights[b] / row.samples;
+                  }
+
+              const int completed = draw + 1;
+              logger << ".";
+              if ( completed % 50 == 0 || completed == surrogates.count )
+                {
+                  logger << " " << completed << " of " << surrogates.count << " replicates done\n";
+                  if ( completed < surrogates.count ) logger << "  ";
+                }
+              else if ( completed % 10 == 0 )
+                logger << " ";
+            }
+        }
+    }
+
+  for (std::size_t fi = 0; fi < freqs.size(); ++fi)
+    {
+      writer.level(freqs[fi], globals::freq_strat);
+      auto annotation = annotations.begin();
+      for (std::size_t g = 0; g < group_count; ++g)
+        {
+          const auto & row = rows[fi][g];
+          if ( !groups.empty() )
+            {
+              writer.level(annotation->first, globals::annot_strat);
+              ++annotation;
+              writer.value("SEC", row.samples / fs);
+              writer.value("N", groups[g].count_eligible(eligible[fi]));
+            }
+          const double total = std::accumulate(row.weights.begin(), row.weights.end(), 0.0);
+          for (int b = 0; b < bins.count; ++b)
+            {
+              writer.level(bins.midpoint(b), "TBIN");
+              if ( row.samples ) writer.value("FIP", row.weights[b] / row.samples);
+              else writer.missing_value("FIP");
+              if ( total > 0 ) writer.value("ZIP", row.weights[b] / total);
+              else writer.missing_value("ZIP");
+              if ( surrogates.count )
+                {
+                  const auto & sum = null_sum[fi][g];
+                  if ( sum.samples )
+                    writer.value("FIP_NULL", sum.weights[b] / sum.samples);
+                  else
+                    writer.missing_value("FIP_NULL");
+                  if ( sum.samples && row.samples )
+                    writer.value("FIP_DIFF", row.weights[b] / row.samples - sum.weights[b] / sum.samples);
+                  else
+                    writer.missing_value("FIP_DIFF");
+                }
+            }
+          writer.unlevel("TBIN");
+        }
+      if ( !groups.empty() ) writer.unlevel(globals::annot_strat);
+    }
+  writer.unlevel(globals::freq_strat);
+}
+
+} // namespace
+
+void fiplot_wrapper( edf_t & edf, const param_t & param,
+                     const std::vector<double> * raw, const int * sr )
+{
+  const bool cycle_bounds = param.has("c-lwr") || param.has("c-upr") || param.has("c-inc");
+  const bool by_cycles = param.yesno("by-cycles") || cycle_bounds;
+  const bool time_bounds = param.has("t-lwr") || param.has("t-upr") || param.has("t-inc");
+  if ( cycle_bounds && time_bounds ) Helper::halt( "FIP cannot mix t-* and c-* bounds" );
+  if ( param.has("f-log") && param.has("f-inc") ) Helper::halt( "FIP cannot combine f-log and f-inc" );
+
+  const auto bound = [&](const char * time_key, const char * cycle_key, double seconds, double cycles)
+  {
+    if ( param.has(cycle_key) ) return param.requires_dbl(cycle_key);
+    if ( param.has(time_key) ) return param.requires_dbl(time_key);
+    return by_cycles ? cycles : seconds;
+  };
+  const double lower = bound("t-lwr", "c-lwr", 0.1, 1);
+  const double upper = bound("t-upr", "c-upr", 4, 7);
+  const double step = bound("t-inc", "c-inc", 0.1, 1);
+  const bool logspace = param.has("f-log");
+  const double f_lower = param.has("f-lwr") ? param.requires_dbl("f-lwr") : 1;
+  const double f_upper = param.has("f-upr") ? param.requires_dbl("f-upr") : 20;
+  const double f_step = logspace ? param.requires_int("f-log") :
+    (param.has("f-inc") ? param.requires_dbl("f-inc") : 1);
+
+  const bool envelope = param.yesno("envelope");
+  const int cycles = param.has("cycles") ? param.requires_int("cycles") : -1;
+  if ( param.has("cycles") && cycles < 0 ) Helper::halt( "FIP cycles must be nonnegative" );
+  if ( (envelope || cycles == 0) &&
+       (by_cycles || param.has("f-lwr") || param.has("f-upr") || param.has("f-inc") || logspace) )
+    Helper::halt( "FIP envelope mode requires time bins and has no frequency grid" );
+  if ( envelope && cycles > 0 ) Helper::halt( "FIP envelope mode cannot specify wavelet cycles" );
+
+  const double threshold = param.has("th") ? param.requires_dbl("th") : 0;
+  const bool contained = param.yesno("annot-contained");
+  if ( contained && !param.has("annot") ) Helper::halt("FIP annot-contained requires annot");
+  annotation_intervals_t annotations;
+  if ( param.has("annot") )
+    {
+      if ( raw ) Helper::halt("FIP annot requires an EDF timeline");
+      for (const auto & label : param.strvector("annot"))
+        {
+          auto & intervals = annotations[label];
+          const annot_t * annot = edf.annotations->find(label);
+          if ( !annot ) continue;
+          for (const auto & event : annot->interval_events)
+            if ( event.first.interval.start < event.first.interval.stop )
+              intervals.push_back(event.first.interval);
+        }
+      if ( annotations.empty() ) Helper::halt("FIP annot requires one or more annotation labels");
+    }
+
+  surrogate_options_t surrogates;
+  if ( param.has("surrogates") )
+    {
+      surrogates.count = param.requires_int("surrogates");
+      if ( surrogates.count < 1 ) Helper::halt("FIP surrogates requires a positive replicate count");
+    }
+  surrogates.restrict_blocks = param.has("surrogate-blocks");
+  if ( (surrogates.restrict_blocks || param.has("surrogate-seed")) && !surrogates.count )
+    Helper::halt("FIP surrogate-blocks and surrogate-seed require surrogates");
+  if ( param.has("surrogate-seed") )
+    {
+      surrogates.seed = param.requires_int("surrogate-seed");
+      if ( surrogates.seed < 0 ) Helper::halt("FIP surrogate-seed must be nonnegative");
+    }
+  if ( surrogates.restrict_blocks )
+    {
+      if ( raw ) Helper::halt("FIP surrogate-blocks requires an EDF timeline");
+      std::set<interval_t> blocks;
+      const auto labels = param.strvector("surrogate-blocks");
+      if ( labels.empty() ) Helper::halt("FIP surrogate-blocks requires annotation labels");
+      for (const auto & label : labels)
+        {
+          const auto * annot = edf.annotations->find(label);
+          if ( !annot ) continue;
+          for (const auto & event : annot->interval_events)
+            if ( event.first.interval.start < event.first.interval.stop )
+              blocks.insert(event.first.interval);
+        }
+      for (const auto & block : blocks)
+        {
+          if ( !surrogates.blocks.empty() && block.start < surrogates.blocks.back().stop )
+            Helper::halt("FIP surrogate-blocks contains overlapping intervals");
+          surrogates.blocks.push_back(block);
+        }
+    }
+
+  const auto analyze = [&](const std::vector<double> & x, const std::vector<uint64_t> * tp, double fs)
+  {
+    analyze_fip(x, tp, fs, threshold, param.yesno("norm"), param.yesno("log"),
+                lower, upper, step, by_cycles, f_lower, f_upper, f_step,
+                envelope ? 0 : cycles, logspace, param.yesno("verbose"),
+                annotations, contained, surrogates);
+  };
+
+  if ( raw )
+    {
+      if ( !sr || *sr <= 0 || raw->size() <= 2 ) Helper::halt( "FIP requires raw samples and a positive sample rate" );
+      writer.level("RAW", globals::signal_strat);
+      analyze(*raw, nullptr, *sr);
+      writer.unlevel(globals::signal_strat);
+      return;
+    }
+
+  const signal_list_t signals = edf.header.signal_list(param.requires("sig"));
+  const auto rates = edf.header.sampling_freq(signals);
+  const interval_t interval = edf.timeline.wholetrace();
+  const bool masked = edf.timeline.is_epoch_mask_set();
+  std::set<interval_t> retained;
+  if ( masked )
+    {
+      for (int e = 0; e < edf.timeline.num_total_epochs(); ++e)
+        if ( !edf.timeline.masked(e) ) retained.insert(edf.timeline.epoch(e));
+      retained = annotate_t::flatten(retained);
+    }
+  for (int s = 0; s < signals.size(); ++s)
+    {
+      if ( edf.header.is_annotation_channel(signals(s)) ) continue;
+      slice_t slice(edf, signals(s), interval);
+      if ( slice.pdata()->size() <= 2 ) continue;
+      writer.level(signals.label(s), globals::signal_strat);
+      if ( masked )
+        {
+          auto data = *slice.pdata();
+          const auto & times = *slice.ptimepoints();
+          auto keep = retained.begin();
+          for (std::size_t i = 0; i < times.size(); ++i)
+            {
+              while ( keep != retained.end() && keep->stop <= times[i] ) ++keep;
+              if ( keep == retained.end() || times[i] < keep->start )
+                data[i] = std::numeric_limits<double>::quiet_NaN();
+            }
+          analyze(data, &times, rates[s]);
+        }
+      else
+        analyze(*slice.pdata(), slice.ptimepoints(), rates[s]);
+      writer.unlevel(globals::signal_strat);
+    }
+}
+
+fiplot_t::fiplot_t( const std::vector<double> & x, const std::vector<uint64_t> * tp, double fs,
+                    double threshold, bool normalize, bool log_power,
+                    double t_lwr, double t_upr, double t_inc, bool by_cycles,
+                    double f_lwr, double f_upr, double f_inc, int wavelet_cycles,
+                    bool logspace, bool verbose )
+{
+  analyze_fip(x, tp, fs, threshold, normalize, log_power, t_lwr, t_upr, t_inc,
+              by_cycles, f_lwr, f_upr, f_inc, wavelet_cycles, logspace, verbose,
+              {}, false, {});
 }

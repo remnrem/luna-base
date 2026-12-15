@@ -1953,7 +1953,7 @@ void proc_dummy( const std::string & p , const std::string & p2 )
     }
 
 
-  // XCORR / TSYNC 
+  // XCORR
 
   if ( p == "xcorr" )
     {

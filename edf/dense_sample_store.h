@@ -41,6 +41,7 @@ public:
   void append( std::vector<double> values );
   void drop( int signal );
   void replace( int signal , std::vector<double> values );
+  void overwrite_records( int signal , int first , int last , const std::vector<double> & values );
 
 private:
   using layout_t = std::shared_ptr<const std::vector<int>>;

@@ -3451,18 +3451,23 @@ bool edf_t::init_signal( const std::string & label, const double Fs, int samples
   const double bv = ( pmax - pmin ) / (double)( dmax - dmin );
   const double os = ( pmax / bv ) - dmax;
 
-  // add space in each record  
-  int r = timeline.first_record();
-  // empty vector
-  std::vector<int16_t> t(n_samples,0);
-  
-  while ( r != -1 ) 
+  if ( dense_samples )
     {
-      ensure_loaded( r );
-      records.find(r)->second.add_data(t);
-      r = timeline.next_record(r);
+      if ( header.edfplus && Helper::imatch( label , "EDF Annotation" , 14 ) )
+        Helper::halt( "sample-store=dense cannot initialize a raw EDF annotation channel" );
+      const double zero = edf_record_t::dig2phys( 0 , bv , os );
+      dense_samples->append( std::vector<double>( size_t(header.nr) * n_samples , zero ) );
     }
-      
+  else
+    {
+      const std::vector<int16_t> zeros( n_samples, 0 );
+      for ( int r = timeline.first_record(); r != -1; r = timeline.next_record(r) )
+        {
+          ensure_loaded( r );
+          records.find(r)->second.add_data( zeros );
+        }
+    }
+
   // add to header
   ++header.ns;
   header.bitvalue.push_back( bv );
@@ -4030,6 +4035,23 @@ void edf_t::reset_record_size( const double new_record_duration )
 }
 
 
+// Sum matching channels in retained sample order using either sample store.
+static std::vector<double> sum_signal_samples( edf_t & edf , const signal_list_t & channels ,
+                                               const interval_t & interval )
+{
+  std::vector<double> scratch;
+  std::vector<double> sum;
+  for ( int ch = 0; ch < channels.size(); ++ch )
+    {
+      size_t count = 0;
+      const double * values = edf.sample_view( channels(ch), interval, scratch, count );
+      if ( ch == 0 ) sum.resize( count, 0 );
+      if ( sum.size() != count ) Helper::halt( "channels have different retained sample counts" );
+      for ( size_t sample = 0; sample < count; ++sample ) sum[sample] += values[sample];
+    }
+  return sum;
+}
+
 void edf_t::reference_and_scale( const int s , const int r , const double rescale )
 {
   
@@ -4049,49 +4071,19 @@ void edf_t::reference_and_scale( const int s , const int r , const double rescal
   if ( hasref && header.n_samples[ s ] != header.n_samples[ r ] ) 
     Helper::halt( "reference must have similar sampling rate" );
   
-  const int ns = header.n_samples[ s ];
-  
-  
-  //
-  // for every record (masked or otherwise), 
-  // subtract out the reference and rescale (e.g. mV -> uV)
-  // 
-  
-  std::vector<double> d; 
-  
-  int rec = timeline.first_record();
-  while ( rec != -1 )
+  const interval_t interval = timeline.wholetrace(true);
+  slice_t source( *this, s, interval );
+  auto values = *source.pdata();
+  if ( hasref )
     {
-
-      ensure_loaded( rec );
-      
-      edf_record_t & record = records.find(rec)->second;
-      
-      if ( hasref )
-	{
-	  std::vector<double> pdata_sig = record.get_pdata(s);
-	  std::vector<double> pdata_ref = record.get_pdata(r);
-	  
-	  for (int i=0;i<ns;i++) d.push_back( ( pdata_sig[i] - pdata_ref[i] ) * rescale );
-
-	}
-      else	
-	{
-	  std::vector<double> pdata_sig = record.get_pdata(s);
-	  for (int i=0;i<ns;i++) 
-	    {
-	      d.push_back( pdata_sig[i] * rescale );
-	      //std::cout << "rescale " << pdata_sig[i] << " " << pdata_sig[i] * rescale << "\n";
-	    }
-	}
-      
-      rec = timeline.next_record(rec);
-      
+      slice_t reference( *this, r, interval );
+      const auto & ref = *reference.pdata();
+      if ( ref.size() != values.size() ) Helper::halt( "reference has a different retained sample count" );
+      for ( size_t i = 0; i < values.size(); ++i ) values[i] -= ref[i];
     }
-  
-  // update signal
-  update_signal( s , &d );
-  
+  for ( double & value : values ) value *= rescale;
+  update_signal( s, std::move(values) );
+
 }
 
 
@@ -4114,7 +4106,7 @@ void edf_t::pairwise_reference( const signal_list_t & signals ,
       signal_list_t s1 = header.signal_list( signals.label( s ) ) ;
       signal_list_t s2 = header.signal_list( refs.label( s ) ) ;
       
-      reference( s1, s2, make_new, new_channels[s], new_sr, dereference, verbose );      
+      reference( s1, s2, make_new, make_new ? new_channels[s] : "", new_sr, dereference, verbose );
     }
 }
 
@@ -4245,37 +4237,10 @@ void edf_t::reference( const signal_list_t & signals0 ,
   // Build reference once
   //
   
-  std::vector<double> reference;
-
-  // number of samples points per record for reference
-  const int np_ref = header.n_samples[ refs(0) ];
-
-  int rec = timeline.first_record();
-  while ( rec != -1 )
-    {
-      ensure_loaded( rec );
-
-      edf_record_t & record = records.find(rec)->second;
-      
-      std::vector<std::vector<double> > refdata;
-
-      // get data
-      for (int r=0;r<nr;r++) 		
-	refdata.push_back( record.get_pdata( refs(r) ) );
-      
-      // average
-      for (int i=0;i<np_ref;i++) 
-	{
-	  double avg = 0;
-	  for (int r=0;r<nr;r++) avg += refdata[r][i];
-	  if ( nr != 1 ) avg /= (double)nr;
-	  reference.push_back( avg );
-	}      
-
-      // next record
-      rec = timeline.next_record(rec);       
-    }
-
+  const interval_t interval = timeline.wholetrace(true);
+  std::vector<double> reference = sum_signal_samples( *this, refs, interval );
+  if ( nr > 1 )
+    for ( double & value : reference ) value /= nr;
 
   //
   // Need to resample reference?
@@ -4286,13 +4251,8 @@ void edf_t::reference( const signal_list_t & signals0 ,
       const int ref_sr = (int)header.sampling_freq( refs(0) );
       if ( ref_sr != new_sr )
 	{
-	  const int refsize = reference.size();
-	  
-	  reference = dsptools::resample( &reference , ref_sr , new_sr );
-	  
-	  // ensure exact length... pad if needed
-	  if ( reference.size() != refsize )
-	    reference.resize( refsize );
+          reference = dsptools::resample( &reference , ref_sr , new_sr );
+          reference.resize( size_t(header.nr) * np_sig );
 	}
     }
   
@@ -4311,39 +4271,13 @@ void edf_t::reference( const signal_list_t & signals0 ,
 	  continue;
 	}
       
-      // transformed signal      
-      std::vector<double> d;
-      int cc = 0;
-
-      //
-      // iterate over records
-      // 
-      
-      int rec = timeline.first_record();
-      while ( rec != -1 )
-	{
-	  
-	  ensure_loaded( rec );
-	  
-	  // now we can access
-	  edf_record_t & record = records.find(rec)->second;
-	  
-	  std::vector<double> d0 = record.get_pdata( signals(s) );
-	  
-	  if ( dereference ) 
-	    for (int i=0;i<np_sig;i++) d.push_back( d0[i] + reference[cc++] );
-	  else	    
-	    for (int i=0;i<np_sig;i++) d.push_back( d0[i] - reference[cc++] );
-	  
-	  // next record
-	  rec = timeline.next_record(rec); 
-	  
-	}
-      
-      // update signal
-      update_signal( signals(s) , &d );
-      
-      // next signal to re-reference
+      slice_t source( *this, signals(s), interval );
+      auto values = *source.pdata();
+      if ( values.size() != reference.size() )
+        Helper::halt( "reference has a different retained sample count" );
+      for ( size_t i = 0; i < values.size(); ++i )
+        values[i] += dereference ? reference[i] : -reference[i];
+      update_signal( signals(s), std::move(values) );
     }
 
 }
@@ -4371,24 +4305,8 @@ void edf_t::make_reference( const signal_list_t & refs ,
       logger << "\n";
     }
 
-  std::vector<double> data;
-  int rec = timeline.first_record();
-  while ( rec != -1 )
-    {
-      ensure_loaded( rec );
-      edf_record_t & record = records.find(rec)->second;
-
-      std::vector<std::vector<double> > refdata;
-      for (int r=0; r<nr; r++) refdata.push_back( record.get_pdata( refs(r) ) );
-
-      for (int i=0; i<np_ref; i++)
-        {
-          double avg = 0;
-          for (int r=0; r<nr; r++) avg += refdata[r][i];
-          data.push_back( -avg / (double)nr );
-        }
-      rec = timeline.next_record(rec);
-    }
+  auto data = sum_signal_samples( *this, refs, timeline.wholetrace(true) );
+  for ( double & value : data ) value = -value / nr;
 
   const int source = refs(0);
   // Let add_signal derive a physical range from the newly calculated data:
@@ -5434,6 +5352,15 @@ void edf_t::update_records( int a , int b , int s , const std::vector<double> * 
   double bv = header.bitvalue[s];
   double os = header.offset[s];
   
+  if ( dense_samples )
+    {
+      std::vector<double> values = *d;
+      for ( double & value : values ) value = std::clamp(value, pmin, pmax);
+      if ( dense_quantize_updates ) quantize_physical_values( values, pmin, pmax, bv, os );
+      dense_samples->overwrite_records( s, a, b, values );
+      return;
+    }
+
   int cnt = 0;
   
   // assume records have already been read in... if they have, this function
@@ -5457,7 +5384,7 @@ void edf_t::update_records( int a , int b , int s , const std::vector<double> * 
 	  if ( x < pmin ) x = pmin;
 	  else if ( x > pmax ) x = pmax;
 
-	  data[p] = edf_record_t::phys2dig( (*d)[cnt] , bv , os );
+	  data[p] = edf_record_t::phys2dig( x , bv , os );
 	  ++cnt;	  
 	}
     }
@@ -7326,44 +7253,39 @@ void edf_t::combine( param_t & param )
     if ( header.n_samples[ signals(s) ] != header.n_samples[ signals(0) ] )
       Helper::halt( "all signals must have similar sampling rates" );
   
-  // build new channel
-  //
-  
   std::vector<double> x;
-  
-  // number of samples points per record for reference
-  const int np = header.n_samples[ signals(0) ];
-  
-  int rec = timeline.first_record();
-  while ( rec != -1 )
+  const interval_t interval = timeline.wholetrace(true);
+  if ( !make_median )
     {
-      ensure_loaded( rec );
-
-      edf_record_t & record = records.find(rec)->second;
-
-      // points (rows) by signals (cols)
-      std::vector<std::vector<double> > sigdata( np );
-      for ( int i=0; i<np; i++) sigdata[i].resize(ns,0);
-      
-      // get data
-      for (int s=0;s<ns;s++) 		
-	{
-	  std::vector<double> y = record.get_pdata( signals(s) );
-	  for (int i=0; i<np; i++) sigdata[i][s] = y[i];
-	}
-
-      // combine
+      x = sum_signal_samples( *this, signals, interval );
       if ( make_mean )
-	for (int i=0; i<np; i++) x.push_back( MiscMath::mean( sigdata[i] ) );
-      else if ( make_median )
-	for (int i=0; i<np; i++) x.push_back( MiscMath::median( sigdata[i] ) );
-      else if ( make_sum )
-	for (int i=0; i<np; i++) x.push_back( MiscMath::sum( sigdata[i] ) );
-      
-      // next record
-      rec = timeline.next_record(rec);       
+        for ( double & value : x ) value /= ns;
     }
-  
+  else
+    {
+      // Process median pooling in record-sized blocks to bound scratch space.
+      std::vector<int> slots;
+      for (int s=0; s<ns; ++s) slots.push_back(signals(s));
+      pack_samples( slots );
+      const int samples = header.n_samples[signals(0)];
+      x.reserve( size_t(header.nr) * samples );
+      std::vector<std::vector<double>> data( samples, std::vector<double>(ns) );
+      std::vector<double> scratch;
+      for ( int r = timeline.first_record(); r != -1; r = timeline.next_record(r) )
+        {
+          auto block = timeline.record2interval(r);
+          ++block.stop;
+          for ( int s = 0; s < ns; ++s )
+            {
+              size_t count = 0;
+              const auto * values = sample_view( signals(s), block, scratch, count );
+              if ( count != size_t(samples) ) Helper::halt( "inconsistent sample count in COMBINE" );
+              for ( int i = 0; i < samples; ++i ) data[i][s] = values[i];
+            }
+          for ( const auto & sample : data ) x.push_back( MiscMath::median(sample) );
+        }
+    }
+
   // add signal
   add_signal( newch , sr , x );
   

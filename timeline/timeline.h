@@ -315,7 +315,6 @@ struct timeline_t
   void load_mask( const std::string & , bool exclude = true );
 
   // interval list corresponding to original EDF times
-  void load_interval_list_mask( const std::string & , bool exclude = true );
 
   // directly specify epoch-level masks - no longer done
   //  void apply_simple_epoch_mask( const std::set<std::string> & , const std::string & , bool );

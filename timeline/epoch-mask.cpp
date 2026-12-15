@@ -277,8 +277,6 @@ void timeline_t::flip_epoch_mask()
 
 
 
-
-
 void timeline_t::apply_epoch_mask2( const std::map<annot_t *,std::set<std::string> > & annots ,
 				    const std::set<std::string> & fullspan , 
 				    const std::string & alabel ,
@@ -468,7 +466,6 @@ void timeline_t::apply_epoch_mask2( const std::map<annot_t *,std::set<std::strin
 
   
 }
-
 
 
 
@@ -2119,80 +2116,6 @@ void timeline_t::load_mask( const std::string & f , bool exclude )
 
 }
 
-
-
-// interval list corresponding to original EDF times
-void timeline_t::load_interval_list_mask( const std::string & f , bool exclude )
-{
-
-  
-  Helper::halt( "not supported" );
-
-  // assume format  time1   time2    { meta-data ....  ignored }
-
-  // if +time1 +time2  implies an offset from start of record
-  // otherwise, assume implies real clocktime, based on edf.header.starttime
-  // need to handle discontinuous EDFs here
-  
-  
-  if ( ! Helper::fileExists( f ) ) Helper::halt( "could not find " + f );
-  
-  logger << "  reading intervals to " << ( exclude ? " exclude" : "retain" ) << " from " << f << "\n";
-  
-  logger << "  currently, mask mode set to: ";
-  int mm = epoch_mask_mode();
-  if      ( mm == 0 ) logger << " mask (default)\n";
-  else if ( mm == 1 ) logger << " unmask\n";
-  else if ( mm == 2 ) logger << " force\n";
-  
-  // load
-  std::ifstream FIN = LunaIO::open_ifstream( f , std::ios::in );
-
-  std::vector<interval_t> intervals;
-  int cnt = 0;
-  while ( ! FIN.eof() )
-    {
-
-      std::string line;
-
-      Helper::safe_getline( FIN , line );
-      
-      std::vector<std::string> tok = Helper::parse( line , "\t" );
-      
-      if ( tok.size() == 0 ) 
-	continue;
-      
-      if ( tok.size() < 2 ) 
-	Helper::halt( "bad format in " + f + ", expecting at least 2 tab-delimited time fields" ) ;
-      
-      clocktime_t t1( tok[0] );
-      clocktime_t t2( tok[1] );
-      
-      if ( ! t1.valid ) Helper::halt( "invalid HH:MM:SS timestring: " + tok[0] );
-      if ( ! t2.valid ) Helper::halt( "invalid HH:MM:SS timestring: " + tok[1] );
-      ++cnt;
-    }
-  
-  FIN.close();
-
-  logger << "  processed " << cnt << " " << intervals.size() << " intervals\n";
-
-
-  //
-  // figure out start time of EDF... either from header, or from EDF itself, i.e. if it has been editted. 
-  //
-
-  
-  //
-  // Make sure that we have a time-track set
-  //
-  
-  edf->add_time_track();
-  
-    
-  return;
-    
-}
 
 
 // directly specify epoch-level masks

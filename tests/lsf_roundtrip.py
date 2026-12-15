@@ -120,6 +120,30 @@ def main():
     luna = args.luna.resolve()
     with tempfile.TemporaryDirectory(prefix="luna-lsf-") as tmp:
         root = Path(tmp)
+        weights = root / "adjust-weights.txt"
+        weights.write_text("C4 DIFF 0.25\n")
+        signal_ops = ("READ & EPOCH len=2 & MASK mask-epoch=3 & RE & "
+                      "EMPTY sig=ZERO sr=64 & REFERENCE sig=C3 ref=C4 new=DIFF & "
+                      "DEREFERENCE sig=DIFF ref=C4 & COMBINE sig=C3,C4,DIFF median=MED & "
+                      f"ADJUST sig=DIFF adj=C4 A={weights} & "
+                      "CHEP bad-channels=C3 & INTERPOLATE sig=C3,C4 & "
+                      "STATS sig=C3,C4,DIFF,MED,ZERO epoch")
+        for kind in ("EDF", "EDF+D"):
+            source = root / f"signal-ops-{kind}.edf"
+            fixture(source, kind)
+            standard = run(luna, source, signal_ops)
+            dense = run(luna, source, signal_ops, "sample-store=dense", "dense-quantize-updates=T")
+            assert "\tSTATS\t" in standard.stdout
+            assert standard.stdout == dense.stdout, kind
+            resample = ("READ & EPOCH len=2 & MASK mask-epoch=3 & RE & "
+                        "RESAMPLE sig=C3 sr=32 & RESAMPLE sig=C4 sr=128 & "
+                        "STATS sig=C3,C4 epoch")
+            standard = run(luna, source, resample)
+            dense = run(luna, source, resample, "sample-store=dense", "dense-quantize-updates=T")
+            assert "\tSTATS\t" in standard.stdout
+            assert standard.stdout == dense.stdout, kind
+        print("PASS dense signal operations and partial writes after RE on EDF and EDF+D")
+
         if args.disabled:
             source = root / "plain.edf"
             fixture(source)

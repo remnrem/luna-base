@@ -227,31 +227,6 @@ struct suds_indiv_t {
   // 'PLACE' i.e. figure out where existing stages should go
   void place( edf_t & edf , param_t & param , const std::string & stagefile );
   
-  // 'RESOAP-FILL', i.e. change one stage and refit model (will only be 
-  // called on suds_t::cached object, populated after a prior SOAP
-  // alter a single epoch 
-  void resoap_alter1( edf_t & , int epoch , suds_stage_t stage );
-
-  // pick N of each stage at random
-  void resoap_pickN( edf_t & , int );
-
-  // re-fit actual model after making above types of changes
-  void resoap( edf_t & , bool ); 
-
-  // update 'ambiguous' epochs (given a confidence threshold)
-  // using SOAP; assumes U matrix etc already calculated, i.e.
-  // as this is only called from SUDS
-  
-  int resoap_update_pp( std::vector<std::string> * , 			
-			Eigen::MatrixXd * pp ,
-			const std::vector<std::string> & labels , 
-			const bool global_mode );
-  
-  //
-  // wrapper to add a trainer and save to the libary
-  //
-
-  void add_trainer( edf_t & edf , param_t & param );
   
   //
   // wrapper to add as a model (i.e. not w/ data, so no re-preds) 
@@ -288,27 +263,6 @@ struct suds_indiv_t {
   int proc_coda( suds_helper_t * );
 
   void report_epoch_counts( const std::string & l = "" );
-  
-  //
-  // write trainers to file (text only) 
-  //
-  
-  void write( edf_t & edf , param_t & param ) const;
-  
-  //
-  // read/write helpers
-  //
-  
-  inline static void bwrite( std::ofstream & O , const std::string & s );
-  inline static void bwrite( std::ofstream & O , int );
-  inline static void bwrite( std::ofstream & O , double );
-
-  inline static std::string bread_str( std::ifstream & );
-  inline static int bread_int( std::ifstream & );
-  inline static double bread_dbl( std::ifstream & );
-
-  // to jump over X
-  inline static void bskip_dbl( std::ifstream & , const int n);
 				
   //
   // fit LDA/QDA, i.e. after reloading U
@@ -401,11 +355,6 @@ struct suds_indiv_t {
   
   void dump_stage_associations( const std::string & filename );
   
-  //
-  // dump trainer matrix
-  //
-  
-  void dump_trainer_epoch_matrix( edf_t & , std::map<trkap_t,std::vector<suds_stage_t> > & , std::map<std::string,double> & wgt , const std::string & filename );
   
   
   //
@@ -415,11 +364,6 @@ struct suds_indiv_t {
   void dump_svd( const std::string & froot );
   
   
-  //
-  // get KL weights across trainers
-  //
-
-  Eigen::ArrayXd wgt_kl() const;
   
   //
   // Member variables
@@ -474,8 +418,6 @@ struct suds_indiv_t {
 
   std::map<std::string,int> counts;
 
-  // set priors?
-  std::vector<double> get_priors( const std::vector<double> & p ) const;
 
   //
   // retained epochs (for targets only)
@@ -507,35 +449,9 @@ struct suds_t {
 
   static suds_model_t model;
   
-  //
-  // read trainer data from disk (binary only)
-  //
-  
-  static std::string suds_lib_version;
-  
-  static void attach_db( const std::string & , bool , bool );
-  
-  static void attach_lib( const std::string & );
-  
-  static void attach_db_prefit( const std::string & fitfile );
-  
-  static void attach_hjorth_limits( const std::string & hjorthfile );
-  
-  static std::vector<suds_indiv_t*> binary_reload( const std::string & filename , bool load_rawx = false );
-  
-  // convert from text --> binary format for a library file [ +/- feature matrix ] 
-  static void text2binary( const std::string & , const std::string & , const bool );
-  
-  static void combine_trainers( param_t & param );
-
-  static void score( edf_t & edf , param_t & param );
-  
-  static suds_indiv_t cached;
 
   static Eigen::MatrixXd add_time_track( const int nr , const int tt );
   
-  // final stage/elapsed sleep model
-  static void read_elapsed_stages( const std::string & f );
   
   static void set_options( param_t & param );
 
@@ -567,15 +483,11 @@ struct suds_t {
   // slope parameters
   static std::vector<double> slope_range;
   static double slope_th;
-  static double slope_epoch_th;
 
   static bool flat_priors;
   
   static std::vector<double> fixed_priors;
 
-  static bool es_model;
-
-  static std::string es_filename;
 
   static int ns;
 
@@ -651,7 +563,6 @@ struct suds_t {
   static std::string single_trainer;
   static std::string single_wtrainer;
 
-  static double denoise_fac;
 
   static bool standardize_X;
 
@@ -694,55 +605,22 @@ struct suds_t {
   
   static std::string mat_dump_file;
 
-  static bool use_bands;  // no PSC, bands instead 
 
-  static bool cache_target; // for iterative SOAP updates
   
 private: 
 
   // trainer library
-  static std::map<std::string,suds_indiv_t*> bank;
 
   // weight-trainer library
-  static std::map<std::string,suds_indiv_t*> wbank;
   
   // precomputed ES model weights:  ES , N1 , N2 , N3 , R , W 
   static Eigen::MatrixXd ES_probs;
   static std::vector<double> ES_mins;
 
-  static Eigen::MatrixXd apply_es_model( const Eigen::MatrixXd & , const std::vector<std::string> & stg );
   
 public:
 
   // clear library
-  static void empty_banks()
-  {
-    // trainers
-    std::map<std::string,suds_indiv_t*>::iterator ii = bank.begin();
-    while ( ii != bank.end() )
-      {
-	// delete from bank
-	delete ii->second;
-
-	// if wbank also pointed to this person, make sure not to delete twice
-	std::map<std::string,suds_indiv_t*>::iterator ww = wbank.find( ii->first );
-	if ( ww != wbank.end() ) ww->second = NULL;
-
-	++ii;
-      }
-
-    // weight trainers
-    ii = wbank.begin();
-    while ( ii != wbank.end() )
-      {
-	if ( ii->second != NULL ) // already deleted from above?
-	  delete ii->second;
-	++ii;	
-      }
-
-    bank.clear();
-    
-  }
 
 
   //
@@ -942,9 +820,6 @@ public:
 								    const std::vector<std::string> & b , 
 								    const bool print = false );
 
-  static void trainer_1x1_evals( const suds_indiv_t & , 
-				 const Eigen::ArrayXd & wgt , 
-				 const std::vector<std::string> & );
   
   static std::pair<double,int> context_acc_stats( const std::vector<int> & obs_ ,
 						  const std::vector<int> & pred_ ,

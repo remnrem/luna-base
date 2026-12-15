@@ -2139,15 +2139,11 @@ cmdline_proc_t parse_cmdline( int argc , char ** argv , int * param_from_command
   
   // some further redundant / obscure options 
   clmap[ "--otsu" ]         = PROC_OTSU;
-  clmap[ "--copy-suds" ]    = PROC_COPY_SUDS;
-  clmap[ "--combine-suds" ] = PROC_COMBINE_SUDS;
   clmap[ "--lgbm" ]         = PROC_LGBM;
   clmap[ "--assoc" ]        = PROC_ASSOC;
   clmap[ "--massoc" ]       = PROC_MASSOC;
   clmap[ "--pdc" ]          = PROC_PDC;
   clmap[ "--pdlib" ]        = PROC_PDLIB;
-  clmap[ "--mapper" ]       = PROC_MAPPER;
-  clmap[ "--mapper-html" ]  = PROC_MAPPER_HTML;
 
   // do we recognize the first arg as a special cmd?
   // if so, stop now but pass the cmdline function
@@ -3151,20 +3147,8 @@ void exec_cmdline_procs( cmdline_proc_t & cmdline , int argc , char ** argv, int
     }
 
   
-  if ( cmdline == PROC_COPY_SUDS )
-    {
-      // expects input from std::cin
-      proc_copy_suds_cmdline();
-      return;
-    }
 
 
-  if ( cmdline == PROC_COMBINE_SUDS )
-    {
-      // expects input from std::cin
-      proc_combine_suds_cmdline();
-      return;
-    }
   
   
   // --eval
@@ -3279,36 +3263,6 @@ void exec_cmdline_procs( cmdline_proc_t & cmdline , int argc , char ** argv, int
       return;
     }
 
-  //
-  // map channels/ annots
-  //
-
-  if ( argc >=2 && cmdline == PROC_MAPPER )
-    {
-      global.api();      
-      // expecting form: cmap=xxx amap=xxx c=xxx a=yyy 
-      std::vector<std::string> tok;
-      for (int i=2;i<argc;i++)
-	tok.push_back( argv[i] );
-      Helper::channel_annot_mapper( tok , false ) ;
-      return;
-    }
-  
-  //
-  // map channels/ annots, HTML style output
-  //
-  
-  if ( argc >=2 && cmdline == PROC_MAPPER_HTML )
-    {
-      global.api();
-      
-      // expecting form: cmap=xxx amap=xxx c=xxx a=yyy 
-      std::vector<std::string> tok;
-      for (int i=2;i<argc;i++)
-	tok.push_back( argv[i] );
-      Helper::channel_annot_mapper( tok , true ) ;
-      return;
-    }
   
 }
 

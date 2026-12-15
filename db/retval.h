@@ -164,13 +164,6 @@ struct retval_t {
   // output to tables
   std::map<std::string,std::map<std::string,rtable_t> > make_tables() const ;
   
-  // IGNORE THIS FOR NOW... was only going to be used for 
-  // quikcly making luna-web sstores, but this probably
-  // isn't the best route...  stick w/ destrat | prepss | loadss 
-
-  // to a sstore_t on disk
-  //  void write_sstore( const std::string & f );
-
   // add a double
   void add( const retval_indiv_t & id, 
 	    const retval_cmd_t & cmd ,
@@ -311,7 +304,7 @@ struct retval_strata_t {
   
   retval_strata_t( const strata_t & strata , const timepoint_t & tp );
 
-  retval_strata_t() { }  // dummy baseline strata, used in lw_prep_t
+  retval_strata_t() { }  // dummy baseline strata
 
   std::set<retval_factor_level_t> factors;
 

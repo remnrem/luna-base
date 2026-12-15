@@ -144,8 +144,10 @@ void dsptools::xcorr( edf_t & edf , param_t & param )
 	      if ( epoch_output )
 		writer.level( signals.label(s2) , globals::signal2_strat );
 
-	      // calculate cross-correl
-	      xcorr_t xc( D[s1], D[s2] , mxlag , cent );
+	      // calculate cross-correl: note argument order (CH2, CH1), such that
+	      // a positive lag means CH1 leads CH2 (i.e. CH2 lags CH1), matching
+	      // the sign convention of PSI
+	      xcorr_t xc( D[s2], D[s1] , mxlag , cent );
 	      
 	      // track delay (and mirror) [ for means ] 
 	      delay[s1][s2] += xc.lags[xc.mx]; 
@@ -162,8 +164,9 @@ void dsptools::xcorr( edf_t & edf , param_t & param )
 	      // track Xcorr
 	      for (int i=0; i<xc.lags.size(); i++)
 		{
-		  // in reporting range? this will fill in symm pair also 
-		  if ( xc.lags[i] >= cent - mxlag && xc.lags[i] <= cent + mxlag )
+		  // in reporting range? this will fill in symm pair also
+		  // (w=0, i.e. mxlag == 0, means no lag restriction, as in xcorr_t)
+		  if ( mxlag == 0 || ( xc.lags[i] >= cent - mxlag && xc.lags[i] <= cent + mxlag ) )
 		  {
 		      xcorr[s1][s2][ xc.lags[i] ] += xc.C[i];
 		      xcorr[s2][s1][ - xc.lags[i] ] += xc.C[i];

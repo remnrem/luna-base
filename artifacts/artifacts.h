@@ -52,6 +52,5 @@ void      mse_per_epoch( edf_t & , param_t & );
 
 void      lzw_per_epoch( edf_t & , param_t & );
 
-void      spike_signal( edf_t & edf , int s1 , int s2 , double wgt , const std::string & ns = "" );
 
 #endif

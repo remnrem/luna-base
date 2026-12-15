@@ -647,6 +647,15 @@ void scoh_t::proc_and_output( const coherence_t & coherence ,
 	      writer.value( "LCOH" , lcoh );
 	    if ( Helper::realnum( cross_spectra_dB ) )
 	      writer.value( "CSPEC" , cross_spectra_dB );
+	    // real part of coherency and cross-spectral phase (Sxy = X conj(Y)):
+	    // PHASE > 0 means CH1 is ahead in phase; a pure delay of CH2 by tau
+	    // gives PHASE = 2 pi f tau. With ICOH, RCOH + i ICOH is the complex
+	    // coherency, which should be averaged (not PHASE) across individuals
+	    const double rcoh = Re / sqrt( Sxx * Syy );
+	    if ( Helper::realnum( rcoh ) )
+	      writer.value( "RCOH" , rcoh );
+	    if ( phi > 0 && Helper::realnum( Re ) && Helper::realnum( Im ) )
+	      writer.value( "PHASE" , std::atan2( Im , Re ) );
 	  }      
       
     } // next frequency 'k'

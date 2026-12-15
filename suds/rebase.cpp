@@ -75,7 +75,7 @@ void suds_indiv_t::rebase( edf_t & edf , param_t & param , double elen )
   logger << "  fitting SOAP model with epoch size " << elen0
 	 << "s, and overlap of " << elap0 << "s\n";
   
-  // track ID (needed if caching for RESOAP)
+  // track ID
   id = edf.id;
 
   // this impacts whether epochs w/ missing values are dropped or not  

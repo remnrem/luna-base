@@ -267,12 +267,16 @@ void run_impl(edf_t & edf, param_t & param) {
     previous_stop=interval.stop; records.push_back(r);
   }
   require(!records.empty() && records.size()==h.nr,"empty or inconsistent retained record timeline");
+  edf.pack_samples(inputs);
+  std::vector<double> scratch;
   auto block=[&](int r) {
-    edf.ensure_loaded(r);
+    auto interval=edf.timeline.record2interval(r);
+    ++interval.stop;
     Eigen::MatrixXd x(ni,samples);
     for(int c=0;c<ni;++c) {
-      auto data=edf.records.at(r).get_pdata(inputs[c]);
-      require(data.size()==samples,"inconsistent input record length");
+      size_t count=0;
+      const double * data=edf.sample_view(inputs[c],interval,scratch,count);
+      require(count==samples,"inconsistent input record length");
       for(int t=0;t<samples;++t) x(c,t)=data[t]*scales[c];
     }
     require(x.allFinite(),"nonfinite input samples");
@@ -321,8 +325,7 @@ void run_impl(edf_t & edf, param_t & param) {
     if(verbose) logger << "  output " << row << " parcel " << op.parcel_ids[row] << " -> " << op.outputs[row] << "; " << stored << "; step " << ranges[row].step << "\n";
   }
   if(param.has("check")) { logger << "  PROJECT check complete; EDF unchanged\n"; return; }
-  // No expected validation failures beyond this point. init_signal allocates
-  // ordinary int16 records; explicit sample count avoids floating point truncation.
+  // Explicit samples per record avoid floating-point truncation during allocation.
   const int first=h.ns;
   for(int row=0;row<no;++row) {
     require(edf.init_signal(op.outputs[row],rate,samples),"failed to initialize output");

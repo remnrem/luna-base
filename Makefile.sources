@@ -21,13 +21,11 @@ SRCS = globals.cpp eval.cpp param.cpp cmddefs.cpp optdefs.cpp dummy.cpp \
        $(wildcard cwt/*.cpp) \
        $(wildcard stats/*.cpp) \
        $(wildcard stats/catch22/*.cpp) \
-       $(wildcard staging/*.cpp) \
        $(wildcard suds/*.cpp) \
        $(wildcard db/*.cpp) \
        $(wildcard ica/*.cpp) \
        $(wildcard clocs/*.cpp) \
        $(wildcard pdc/*.cpp) \
-       $(wildcard sstore/*.cpp) \
        $(wildcard dsp/libsamplerate/*.cpp) \
        $(wildcard pops/*.cpp) \
        $(wildcard assoc/*.cpp) \

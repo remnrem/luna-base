@@ -226,6 +226,19 @@ void dense_sample_store_t::replace( int signal , std::vector<double> values )
   channel.partial = buffer_t();
 }
 
+void dense_sample_store_t::overwrite_records( int signal , int first , int last ,
+                                              const std::vector<double> & values )
+{
+  const auto begin = std::lower_bound( retained->begin(), retained->end(), first );
+  const auto end = std::upper_bound( begin, retained->end(), last );
+  if ( end - begin != last - first + 1 )
+    Helper::halt( "cannot update records that are absent from the dense sample store" );
+  pack( { signal } );
+  auto & channel = channels[signal].packed.values;
+  const size_t offset = ( begin - retained->begin() ) * size_t(edf.header.n_samples[signal]);
+  std::copy( values.begin(), values.end(), channel.begin() + offset );
+}
+
 void dense_sample_store_t::drop( int signal )
 {
   channels.erase( channels.begin() + signal );

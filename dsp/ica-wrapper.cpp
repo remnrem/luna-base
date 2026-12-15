@@ -409,23 +409,17 @@ void dsptools::ica_adjust( edf_t & edf , param_t & param )
     if ( edf.header.n_samples[ adjs(a) ] != edf.header.n_samples[ signals(0) ] )
       Helper::halt( "different SRs, not to RESAMPLE first" );
 
-  int rec = edf.timeline.first_record();
-  while ( rec != -1 )
-    {      
-      edf.ensure_loaded( rec );
-      edf_record_t & record = edf.records.find(rec)->second;            
-      // get data
-      for (int a=0;a<na;a++) 		
-	{	  
-	  std::vector<double> t = record.get_pdata( adjs(a) );	  
-	  for (int j=0;j<t.size();j++)
-	    adjdata[a].push_back( t[j] );
-	}
-      // next record
-      rec = edf.timeline.next_record(rec);       
-    }
+  const interval_t interval = edf.timeline.wholetrace(true);
+  const auto read_channels = [&]( const signal_list_t & channels, std::vector<std::vector<double>> & data )
+  {
+    for ( int ch = 0; ch < channels.size(); ++ch )
+      {
+        slice_t slice( edf, channels(ch), interval );
+        data[ch] = *slice.pdata();
+      }
+  };
+  read_channels( adjs, adjdata );
 
-    
   //
   // fetch any correlation factors
   //
@@ -439,23 +433,8 @@ void dsptools::ica_adjust( edf_t & edf , param_t & param )
     if ( edf.header.n_samples[ corrsigs(c) ] != edf.header.n_samples[ signals(0) ] )
       Helper::halt( "different SRs, not to RESAMPLE first" );
   
-  rec = edf.timeline.first_record();
-  while ( rec != -1 )
-    {
-      edf.ensure_loaded( rec );
-      edf_record_t & record = edf.records.find(rec)->second;      
-      // get data
-      for (int c=0;c<nc;c++)
-	{
-	  std::vector<double> t = record.get_pdata( corrsigs(c) );
-	  for (int j=0;j<t.size();j++)
-	    corrdata[c].push_back( t[j] );
-	}
-      // next record
-      rec = edf.timeline.next_record(rec);       
-    }
-  
-  
+  read_channels( corrsigs, corrdata );
+
   //
   // fetch target (to-be-adjusted) signal data
   //
@@ -466,22 +445,7 @@ void dsptools::ica_adjust( edf_t & edf , param_t & param )
     if ( edf.header.n_samples[ signals(s) ] != edf.header.n_samples[ signals(0) ] )
       Helper::halt( "different SRs, not to RESAMPLE first" );
   
-  rec = edf.timeline.first_record();
-  while ( rec != -1 )
-    {
-      edf.ensure_loaded( rec );
-      edf_record_t & record = edf.records.find(rec)->second;      
-      // get data
-      for (int s=0;s<ns;s++)
-	{
-	  std::vector<double> t = record.get_pdata( signals(s) );
-	  for (int j=0;j<t.size();j++)
-	    sigdata[s].push_back( t[j] );
-	}
-      // next record
-      rec = edf.timeline.next_record(rec);       
-    }
-
+  read_channels( signals, sigdata );
 
   //
   // Spatial spread of the component (variance of A matrix) 

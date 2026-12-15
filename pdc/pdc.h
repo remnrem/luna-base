@@ -138,7 +138,6 @@ struct pd_dist_t {
 };
 
 
-
 struct pdc_t { 
 
   friend struct pdc_obs_t;
@@ -210,31 +209,15 @@ struct pdc_t {
     channels.clear();
   }
 
-  
-  //
-  // Helper test function
-  //
-
-  void test();
-  
-  
   //
   // Read/write current observations 
   //
   
   void write_pdlib( const std::string & );
   
-  static void read_pdlib( const std::string & , const std::set<std::string> * incl_chs = NULL );
   
   static void read_tslib( const std::string & );
 
-  //
-  // Wrapper to get TS-LIB from EDFs
-  //
-
-  static void construct_tslib( edf_t & edf , param_t & param );
-
-  
   //
   // Wrapper to generate an epoch-by-epoch ("ExE") matrix
   //
@@ -280,28 +263,11 @@ struct pdc_t {
   //  static void channel_checker( edf_t & edf , param_t & param );
 
   //
-  // Primary routine to autoscore, assuming a library has been attached
-  //
-
-  static void simple_sleep_scorer( edf_t & edf , param_t & param );
-
-  //
-  // Write results of the above to XML (NSRR format)
-  //
-
-  static void write_xml( const std::string & filename , const std::vector<std::string> & stges );
-  
-  //
   // Get distance between two observations, from all channels 
   //
   
   static double distance( const pdc_obs_t & a, const pdc_obs_t & b );  
   
-  //
-  // Get distance between two observations, from a subset of channels
-  //
-
-  static double distance( const pdc_obs_t & a, const pdc_obs_t & b , const std::vector<int> & chs );  
   
   
   //
@@ -310,14 +276,6 @@ struct pdc_t {
 
   static Data::Matrix<double> all_by_all();
 
-
-  //
-  // For a single observation, find the best nmatches in terms of 'label'
-  //
-  
-  static std::set<pd_dist_t> match( const pdc_obs_t & target , const int nbest = 10 );
-
-  static std::map<std::string,double> summarize( const std::set<pd_dist_t> & matches , std::string * cat , double * conf );
 
   // might end of being redundant, but edit this to allow unequal ref/class N
   //  static std::map<std::string,double> summarize2( const std::set<pd_dist_t> & matches , std::string * cat , double * conf );
@@ -387,13 +345,10 @@ public:
   static std::vector<double> calc_pd( const std::vector<double> & x , int m , int t , int * sum );
 private:
   
-  static int num_pd(int m);
   
   static double entropy( const std::vector<double> & );
   
-  static double hellinger( const std::vector<double> & , const std::vector<double> & );
 
-  static double squared_hellinger( const std::vector<double> & , const std::vector<double> & );
   
   static double symmetricAlphaDivergence( const std::vector<double> & , const std::vector<double> & );
   

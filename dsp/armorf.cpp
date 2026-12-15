@@ -209,7 +209,9 @@ armorf_t::armorf_t( const Eigen::MatrixXd & X ,
      coeff.block( 0 , j * L , L , L ) = ap[0].inverse() * ap[j+1] ;
    }
  
- // reverse signs
+ // reverse signs: return predictor coefficients B (x_t = sum B_m x_{t-m} + e)
+ // nb. the original BSMART armorf.m returns the un-negated polynomial coefficients;
+ // this follows the copy distributed with Cohen (2014); see gc.cpp for use
  coeff *= -1;
 
  // save E

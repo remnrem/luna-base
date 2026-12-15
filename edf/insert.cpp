@@ -28,7 +28,6 @@
 #include "helper/logger.h"
 #include "helper/helper.h"
 #include "stats/eigen_ops.h"
-#include "dsp/tsync.h"
 #include "dsp/xcorr.h"
 #include "dsp/spline.h"
 #include "dsp/fir.h"

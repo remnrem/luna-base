@@ -66,7 +66,7 @@ struct gc_t {
     y2x_sum.clear();
     x2y_sum.clear();
     tf_x2y_sum.clear();
-    tf_x2y_sum.clear();
+    tf_y2x_sum.clear();
     ne = 0;
   }
 

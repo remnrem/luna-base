@@ -35,14 +35,6 @@ struct edf_t;
 struct edf_header_t;
 struct param_t;
 
-struct cansigs_t {
-  std::set<std::string> used;
-  std::map<std::string,bool> okay;
-  std::map<std::string,std::string> sig;
-  std::map<std::string,std::string> ref;
-};
-
-
 struct canon_rule_t {
   
   canon_rule_t( const std::vector<std::string> & lines );
@@ -137,13 +129,10 @@ struct canonical_t
   // options
   bool drop_originals;
   bool dry_run;
-  bool only_check_labels; // no output (for use w/ the mapper utility)
   bool verbose;
   bool retain_prefiltering;
   bool dump_definition_file; // if using templates, show the actual thing (debug mode)
    
-  // output class used in mapper-cgi-util mode
-  cansigs_t retval;
 
   // only inc these canonica rules
   std::set<std::string> canins;

@@ -20,6 +20,7 @@
 #include "cmddefs.h"
 #include "defs/defs.h"
 #include "helper/helper.h"
+#include "helper/logger.h"
 
 #include <algorithm>
 #include <cctype>
@@ -30,6 +31,8 @@
 #include <memory>
 #include <set>
 #include <unordered_map>
+
+extern logger_t logger;
 
 namespace {
 using namespace luna_duck;
@@ -777,10 +780,19 @@ public:
       auto c = t.var_col.find(vname);
       if (c != t.var_col.end()) col = c->second;
       else {
-        const vtype_t vt = variable_type(t, vname);
-        if (vt == VT_UNDEFINED)
-          fail_cmddefs("variable " + vname + " of " + t.def.command + " [" + (t.def.core_factors.empty() ? "baseline" : t.def.core_factors)
-                       + "] is not defined in cmddefs");
+        vtype_t vt = variable_type(t, vname);
+        if (vt == VT_UNDEFINED) {
+          // Not in cmddefs: as with SQLite output, keep the value rather than
+          // halting. The column type is inferred from the first non-missing
+          // value: numeric -> DOUBLE, otherwise TEXT. A later non-numeric
+          // value for a DOUBLE column is still an error (see convert()).
+          const bool is_missing = x.missing || (x.is_string() && missing_token(trim(x.s)));
+          if (is_missing) return true;   // nothing to store; type decided by a later value
+          vt = x.any_number() ? VT_REAL : VT_TEXT;
+          logger << "  warning: " << t.def.command << " [" << (t.def.core_factors.empty() ? "baseline" : t.def.core_factors)
+                 << "] " << vname << " is not defined in cmddefs; stored as "
+                 << (vt == VT_REAL ? "DOUBLE" : "TEXT") << "\n";
+        }
         col = add_variable_column(t, vname, vt);
       }
       t.var_cache[var] = col;

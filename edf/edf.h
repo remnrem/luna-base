@@ -44,7 +44,6 @@ struct param_t;
 struct edf_t;
 class dense_sample_store_t;
 
-struct cansigs_t;
 
 struct edf_header_t
 {
@@ -339,8 +338,6 @@ private:
 
 
 
-
-
 struct edf_t
 {
   
@@ -507,7 +504,6 @@ public:
 
   void update_records( int a , int b , int s , const std::vector<double> * );
 
-  void data_dumper( const std::string & , const param_t & );
   
   void tabulate( param_t & param );
 
@@ -517,7 +513,6 @@ public:
   
   void record_table( param_t & param );
 
-  void data_epoch_dumper( param_t & param , std::set<std::string> * = NULL );
 
   void epoch_matrix_dumper( param_t & param );
 
@@ -550,15 +545,7 @@ public:
 
   void combine( param_t & param );
   
-  void guess_canonicals( param_t & , bool make_signals );
 
-  cansigs_t make_canonicals( const std::vector<std::string> & files,
-			     const std::string &  group ,
-			     const bool make_signals ,
-			     const bool drop_originals , 
-			     const std::string & prefix ,
-			     const std::set<std::string> * cs = NULL ,
-			     const bool only_check_labels = false );
     
   void flip( const int s );
 
@@ -575,7 +562,6 @@ public:
   // Basic stats
   //
 
-  void covar( const std::string & s1, const std::string & s2 );
 
   
   //

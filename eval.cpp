@@ -871,7 +871,11 @@ bool cmd_t::eval( edf_t & edf )
            ! ( is( c, "READ" ) || is( c, "STATS" ) || is( c, "PSD" ) || is( c, "EPOCH" ) ||
                is( c, "MASK" ) || is( c, "RE" ) || is( c, "RESTRUCTURE" ) ||
                is( c, "COPY" ) || is( c, "SIGNALS" ) || is( c, "REVERSE" ) ||
-               is( c, "FLIP" ) || is( c, "FILTER" ) ) )
+               is( c, "FLIP" ) || is( c, "FILTER" ) || is( c, "REPORT" ) ||
+               is( c, "REQUIRES" ) || is( c, "CONTAINS" ) || is( c, "EMPTY" ) ||
+               is( c, "REFERENCE" ) || is( c, "DEREFERENCE" ) || is( c, "COMBINE" ) ||
+               is( c, "ADJUST" ) || is( c, "PROJECT" ) || is( c, "INTERPOLATE" ) || is( c, "CHEP" ) ||
+               is( c, "RESAMPLE" ) ) )
         Helper::halt( "sample-store=dense does not support command " + cmd(c) );
 
       //
@@ -964,15 +968,11 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "STAGE" ) )        { fnd = true; proc_sleep_stage( edf , param(c) , false ); }
       if ( (!fnd) && is( c, "HYPNO" ) )        { fnd = true; proc_sleep_stage( edf , param(c) , true ); }
       if ( (!fnd) && is( c, "SIG-CYCLES") )    { fnd = true; proc_ecycle( edf , param(c) ); }
-      if ( (!fnd) && is( c, "TSLIB" ) )        { fnd = true; pdc_t::construct_tslib( edf , param(c) ); }
-      if ( (!fnd) && is( c, "SSS" ) )          { fnd = true; pdc_t::simple_sleep_scorer( edf , param(c) ); }
       if ( (!fnd) && is( c, "EXE" ) )          { fnd = true; pdc_t::similarity_matrix( edf , param(c) ); }
-      if ( (!fnd) && is( c, "DUMP" ) )         { fnd = true; proc_dump( edf, param(c) );  }
       if ( (!fnd) && is( c, "DUMP-RECORDS" ) ) { fnd = true; proc_record_dump( edf , param(c) ); }
       if ( (!fnd) && is( c, "RECS" ) )         { fnd = true; proc_record_table( edf , param(c) ); }
       if ( (!fnd) && is( c, "SEGMENTS" ) )          { fnd = true; proc_dump_segs( edf , param(c) ); }
       if ( (!fnd) && is( c, "ALIGN-SCAN" ) ) { fnd = true; proc_review_alignment( edf , param(c) ); }
-      if ( (!fnd) && is( c, "DUMP-EPOCHS" ) )  { fnd = true; proc_epoch_dump( edf, param(c) ); } // REDUNDANT -> ANNOTS epoch
       if ( (!fnd) && is( c, "ANNOTS" ) )       { fnd = true; proc_list_all_annots( edf, param(c) ); }
       if ( (!fnd) && is( c, "ESPAN" ) )        { fnd = true; proc_espan( edf , param(c) ); }
       if ( (!fnd) && is( c, "MAKE-ANNOTS" ) )  { fnd = true; proc_make_annots( edf , param(c) ); }
@@ -1008,21 +1008,17 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "SIGSTATS" ) )    { fnd = true; proc_rms( edf, param(c) ); }
       if ( (!fnd) && is( c, "MSE" ) )          { fnd = true; proc_mse( edf, param(c) ); }
       if ( (!fnd) && is( c, "LZW" ) )          { fnd = true; proc_lzw( edf, param(c) ); }
-      if ( (!fnd) && is( c, "ZR" ) )           { fnd = true; proc_zratio( edf , param(c) ); }
       if ( (!fnd) && is( c, "ANON" ) )         { fnd = true; proc_anon( edf , param(c) ); }
       if ( (!fnd) && is( c, "EPOCH" ) )        { fnd = true; proc_epoch( edf, param(c) ); }
       if ( (!fnd) && is( c, "ALIGN" ) )        { fnd = true; proc_align( edf , param(c) ); }
       if ( (!fnd) && is( c, "SLICE" ) )        { fnd = true; proc_slice( edf , param(c) , 1 ); }
       if ( (!fnd) && is( c, "INSERT" ) )       { fnd = true; proc_insert( edf , param(c) ); }
       if ( (!fnd) && is( c, "CTYPES" ) )       { fnd = true; proc_ctypes( edf, param(c) ); } 
-      if ( (!fnd) && is( c, "SUDS" ) )         { fnd = true; proc_suds( edf , param(c) ); }
-      if ( (!fnd) && is( c, "MAKE-SUDS" ) )    { fnd = true; proc_make_suds( edf , param(c) ); }
       if ( (!fnd) && is( c, "RUN-POPS" ) )     { fnd = true; proc_runpops( edf , param(c) ); } // wrapper
       if ( (!fnd) && is( c, "POPS" ) )         { fnd = true; proc_pops( edf , param(c) ); }
       if ( (!fnd) && is( c, "EVAL-STAGES" ) )  { fnd = true; proc_eval_stages( edf , param(c) ); }
       if ( (!fnd) && is( c, "HDSTATS" ) )      { fnd = true; proc_hdstats( edf , param(c) ); }
       if ( (!fnd) && is( c, "SOAP" ) )         { fnd = true; proc_self_suds( edf , param(c) ); }
-      if ( (!fnd) && is( c, "COMPLETE" ) )     { fnd = true; proc_resoap( edf , param(c) ); }
       if ( (!fnd) && is( c, "REBASE" ) )       { fnd = true; proc_rebase_soap( edf , param(c) ); } // e.g. 20->30s epochs using SOAP
       if ( (!fnd) && is( c, "PLACE" ) )        { fnd = true; proc_place_soap( edf , param(c) ); } // e.g. find where should go
       if ( (!fnd) && is( c, "TRANS" ) )        { fnd = true; proc_trans( edf , param(c) ); }
@@ -1033,13 +1029,12 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "FREEZE" ) )       { fnd = true; proc_freeze( edf , param(c) ); }
       if ( (!fnd) && is( c, "THAW" ) )         { fnd = true; proc_thaw( edf , param(c) ); }
       if ( (!fnd) && is( c, "CLEAN-FREEZER"))  { fnd = true; proc_clean_freezer( edf , param(c) ); }
-      if ( (!fnd) && is( c, "FILE-MASK" ) )    { fnd = true; proc_file_mask( edf , param(c) ); } // not supported/implemented
+      if ( (!fnd) && is( c, "FILE-MASK" ) )    { fnd = true; proc_file_mask( edf , param(c) ); }
       if ( (!fnd) && is( c, "DUMP-MASK" ) )    { fnd = true; proc_dump_mask( edf, param(c) ); }
       if ( (!fnd) && is( c, "ANNOT-MASK" ) )   { fnd = true; proc_annot_mask( edf, param(c) ); }
       if ( (!fnd) && is( c, "CHEP" ) )         { fnd = true; timeline_t::proc_chep( edf, param(c) ); }
       if ( (!fnd) && is( c, "CHEP-MASK" ) )    { fnd = true; proc_chep_mask( edf, param(c) ); }
       if ( (!fnd) && is( c, "EPOCH-ANNOT" ) )  { fnd = true; proc_file_annot( edf , param(c) ); }
-      if ( (!fnd) && is( c, "EPOCH-MASK" ) )   { fnd = true; proc_epoch_mask( edf, param(c) ); }
       if ( (!fnd) && is( c, "HB" ) )           { fnd = true; proc_hypoxic_burden( edf, param(c) ); }
       if ( (!fnd) && is( c, "DESAT" ) )       { fnd = true; proc_desat( edf, param(c) ); }
       if ( (!fnd) && is( c, "RESP-LINK" ) )   { fnd = true; proc_desat_link( edf, param(c) ); }
@@ -1052,12 +1047,9 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "CWT-DESIGN" ) )   { fnd = true; proc_cwt_design( edf , param(c) ); }
       if ( (!fnd) && is( c, "CWT" ) )          { fnd = true; proc_cwt( edf , param(c) ); }
       if ( (!fnd) && is( c, "HILBERT" ) )      { fnd = true; proc_hilbert( edf , param(c) ); }
-      if ( (!fnd) && is( c, "SYNC" ) )         { fnd = true; proc_sync( edf , param(c) ); }
-      if ( (!fnd) && is( c, "TSYNC" ) )        { fnd = true; proc_tsync( edf , param(c) ); }
       if ( (!fnd) && is( c, "XCORR" ) )        { fnd = true; proc_xcorr( edf, param(c) ); }
       if ( (!fnd) && is( c, "TV" ) )           { fnd = true; proc_tv_denoise( edf , param(c) ); }
       if ( (!fnd) && is( c, "OTSU" ) )         { fnd = true; proc_otsu( edf, param(c) ); }
-      if ( (!fnd) && is( c, "COVAR" ) )        { fnd = true; proc_covar( edf, param(c) ); }
       if ( (!fnd) && is( c, "PSD" ) )          { fnd = true; proc_psd( edf, param(c) ); }
       if ( (!fnd) && is( c, "FFT" ) )          { fnd = true; proc_fft( edf , param(c) ); }
       if ( (!fnd) && is( c, "MTM" ) )          { fnd = true; proc_mtm( edf, param(c) ); }
@@ -1109,7 +1101,6 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "ORT" ) )          { fnd = true; proc_ort( edf , param(c) ); }
       if ( (!fnd) && is( c, "TAG" ) )          { fnd = true; proc_tag( param(c) ); }
       if ( (!fnd) && is( c, "RESAMPLE" ) )     { fnd = true; proc_resample( edf, param(c) ); }
-      if ( (!fnd) && is( c, "FIX-SAMPLING" ) ) { fnd = true; proc_fix_sampling( edf , param(c) ); }
       if ( (!fnd) && is( c, "ZOH" ) )          { fnd = true; proc_zoh( edf, param(c) ); }
       if ( (!fnd) && is( c, "LINE-DENOISE" ) ) { fnd = true; dsptools::line_denoiser( edf, param(c) ); }
       if ( (!fnd) && is( c, "ZC" ) )           { fnd = true; dsptools::detrend( edf, param(c) ); }
@@ -1122,14 +1113,12 @@ bool cmd_t::eval( edf_t & edf )
       if ( (!fnd) && is( c, "RIPPLES" ) )      { fnd = true; proc_ripples( edf , param(c) ); }
       if ( (!fnd) && is( c, "PCOUPL" ) )       { fnd = true; proc_generic_coupling( edf , param(c) ); }
       if ( (!fnd) && is( c, "POL" ) )          { fnd = true; proc_polarity( edf, param(c) ); }	  
-      if ( (!fnd) && is( c, "REMS" ) )         { fnd = true; proc_rems( edf, param(c) ); }
       if ( (!fnd) && is( c, "QC" ) )           { fnd = true; proc_qc( edf, param(c) ); }
       if ( (!fnd) && is( c, "ARTIFACTS" ) )    { fnd = true; proc_artifacts( edf, param(c) ); }
       if ( (!fnd) && is( c, "EDGER" ) )        { fnd = true; proc_trim( edf, param(c) ) ; }
       if ( (!fnd) && is( c, "CACHE" ) )        { fnd = true; proc_dump_cache( edf , param(c) ); }
       if ( (!fnd) && is( c, "SIGGEN" ) )       { fnd = true; proc_siggen( edf , param(c) ); }
       if ( (!fnd) && is( c, "SIMUL" ) )        { fnd = true; proc_simul( edf , param(c) ); }
-      if ( (!fnd) && is( c, "SPIKE" ) )        { fnd = true; proc_spike( edf , param(c) ); }
       if ( (!fnd) && is( c, "SHIFT" ) )        { fnd = true; proc_shift( edf , param(c) ); }
       if ( (!fnd) && is( c, "SCRAMBLE" ) )     { fnd = true; proc_scramble( edf , param(c) ); }
       
@@ -1625,72 +1614,6 @@ void proc_rebase_soap( edf_t & edf , param_t & param  )
   
 }
 
-
-// RESOAP : single observation accuracies and probabilities;
-//  given a previous call to SOAP, can update observed stages
-//  and model/predictions (i.e. for iterative staging)
-void proc_resoap( edf_t & edf , param_t & param  )
-{  
-  // check that this same individual has been cached by 
-  // a previous SOAP run
-  if ( suds_t::cached.id != edf.id ) 
-    Helper::halt( "need to SOAP w/ 'save' option before running RESOAP" );
-
-  // need to reset only y[]
-  // keep obs_stage[] and obs_stage_valid[] as is (i.e. any 'original' true staging)
-
-  //
-  // scrub all stages?
-  //
-  
-  if ( param.has( "scrub" ) )
-    {
-      for (int i=0; i < suds_t::cached.y.size(); i++)
-	suds_t::cached.y[i] = suds_t::str( SUDS_UNKNOWN );            
-      return;
-    }
-  
-  //
-  // pick N of each epoch at random?
-  //
-  
-  if ( param.has( "pick" ) )
-    {
-      int n = param.requires_int( "pick" );
-      suds_t::cached.resoap_pickN( edf , n );
-      suds_t::cached.resoap( edf , param.has( "verbose" ) );
-      return;
-    }
-
-  //
-  // else, alter a single epoch
-  //
-  
-  // which epoch is being updated...
-  int epoch = param.requires_int( "epoch" );
-  // ...to which stage?
-  suds_stage_t stage = suds_t::type( param.requires( "stage" ) );
-
-  // update and refit model based on set PSC 
-  suds_t::cached.resoap_alter1( edf , epoch , stage );
-  suds_t::cached.resoap( edf , param.has( "verbose" ) );
-  
-}
-
-// MAKE-SUDS : populate folder 'db' with trainers
-void proc_make_suds( edf_t & edf , param_t & param  )
-{
-  // misc options
-  suds_t::set_options( param );  
-  
-  // load model, if not already done
-  if ( ! suds_t::model.loaded() ) 
-    suds_t::model.read( param.requires( "model" ) );
-  
-  // load this individual's data, process and output text-format in 'db' folder
-  suds_indiv_t trainer;
-  trainer.add_trainer( edf , param );  
-}
 
 
 // EVAL-STAGES : given an external file (.eannot), calculate kappa and all other POPS stats
@@ -2580,66 +2503,6 @@ void proc_pops( edf_t & edf , param_t & param )
 }
 
 
-// SUDS : staging
-void proc_suds( edf_t & edf , param_t & param )
-{
-  // clear cache?
-  if ( param.has( "clear" ) )
-    {
-      suds_t::empty_banks();
-      logger << "  clearing SUDS cache\n";
-      return;
-    }
-  
-  // set up global parameters (i.e. should apply to target /and/ all trainers)
-  suds_t suds;
-  suds_t::set_options( param );
-
-  // load model, if not already done                                                                                                     
-  if ( ! suds_t::model.loaded() )
-    suds_t::model.read( param.requires( "model" ) );
-
-  // load trainers, if not already done
-  //
-  // bank() and wbank() can share the same individuals 
-  // (but nore, they are loaded twice, currently... need to fix)
-  //
-  // The feature matrix X is only loaded for wdb members
-  
-  if ( param.has( "wdb" ) )
-    {
-      // load as separate files (i.e. duplicate) 
-      suds.attach_db( param.requires( "db" ) , true , false );
-      suds.attach_db( param.value( "wdb" ) , false , true );
-    }
-  else if ( param.has( "db" ) )
-    {
-      suds.attach_db( param.value( "db" ) , true , false );
-    }
-  else if ( param.has( "lib" ) ) 
-    {
-      suds.attach_lib( param.value( "lib" ) );
-    }
-  else
-    Helper::halt( "no library attached" );
-	   
-  // do actual scoring  
-  suds.score( edf , param );
-  
-}
-
-
-
-
-// ZR : Z-ratio 
-void proc_zratio( edf_t & edf , param_t & param )
-{    
-  std::string signal = param.requires( "sig" );
-
-  staging_t staging;
-  staging.zratio.calc( edf , signal );
-}
-
 
 // CORRECT : use regression or PCA to correct artifacts 
 
@@ -2737,19 +2600,8 @@ void proc_hilbert( edf_t & edf , param_t & param )
   dsptools::hilbert( edf , param );
 }
 
-// SYNC
-void proc_sync( edf_t & edf , param_t & param )
-{
-  dsptools::sync( edf , param );
-}
 
-// TSYNC
-void proc_tsync( edf_t & edf , param_t & param )
-{
-  dsptools::tsync( edf , param );
-}
-
-// XCORR - better TSYNC for basic XCORR
+// XCORR : cross-correlation
 void proc_xcorr( edf_t & edf , param_t & param )
 {
   dsptools::xcorr( edf , param );
@@ -2776,70 +2628,6 @@ void proc_cwt_design_cmdline()
 }
 
 
-// -copy-suds-db  from the command line
-void proc_copy_suds_cmdline()
-{
-
-  // this takes a SINGLE text-format file,
-  // (which may contain multiple individuals)
-  // and writes out a SINGLE binary file
-
-  // we now have the following functions only
-  //  MAKE-SUDS   : write a library ( text format, one file per trainer only, written to a folder)
-  //  cat         : merge library (multiple individuals to single library)
-  //  --copy-suds : reformat text->binary single 
-  //  SUDS        : read a single binary format file
-  
-  // expect parameters on STDIN
-  param_t param;
-  while ( ! std::cin.eof() )
-    {
-      std::string x;
-      std::cin >> x;      
-      if ( std::cin.eof() ) break;
-      if ( x == "" ) continue;
-      param.parse( x ); 
-    }  
-
-  std::string f1 = param.requires( "from" );
-  std::string f2 = param.requires( "to" );
-  suds_t::text2binary( f1 , f2 , param.has( "with-features" ) ) ;
-  
-}
-
-// --combine-suds  from the command line
-void proc_combine_suds_cmdline()
-{
-
-  // this takes a SINGLE text-format file,
-  // (which may contain multiple individuals)
-  //  1) extracts the features and stages 
-  //  2) creates a single 'collated' individual (based on the existing features)
-  //  3) runs SVD as usual
-  //  4) writes the output as a single text-format file
-  //   (i.e.  which can then be transformed w/ --copy-suds)
-
-  // we now have the following functions only
-  //  MAKE-SUDS   : write a library ( text format, one file per trainer only, written to a folder)
-  //  cat         : merge library (multiple individuals to single library)
-  //  --combine-suds : merge feature matrics across individuals and recompute SVD
-  //  --copy-suds : reformat text->binary single  
-  //  SUDS        : read a single binary format file
-  
-  // expect parameters on STDIN
-  param_t param;
-  while ( ! std::cin.eof() )
-    {
-      std::string x;
-      std::cin >> x;      
-      if ( std::cin.eof() ) break;
-      if ( x == "" ) continue;
-      param.parse( x ); 
-    }  
-
-  suds_t::combine_trainers( param );
-  
-}
 
 // FILTER-DESIGN : general FIR design
 void proc_filter_design( edf_t & edf , param_t & param )	  
@@ -2865,11 +2653,6 @@ void proc_resample( edf_t & edf , param_t & param )
   dsptools::resample_channel( edf, param );
 }
 
-// FIX-SAMPLING : cublic spline to fix bad EDF record/SR combos
-void proc_fix_sampling( edf_t & edf , param_t & param )
-{
-  dsptools::fix_sampling( edf , param );
-}
 
 // MS: microstate analysis
 void proc_microstates( edf_t & edf , param_t & param )
@@ -3156,13 +2939,6 @@ void proc_anon( edf_t & edf , param_t & param )
 }
 
 
-// DUMP : dump all data
-void proc_dump( edf_t & edf , param_t & param )	  
-{
-  std::string signal = param.requires( "sig" );  
-  edf.data_dumper( signal , param );	  
-}
-
 
 // INSERT
 void proc_insert( edf_t & edf , param_t & param )
@@ -3211,20 +2987,6 @@ void proc_align( edf_t & edf , param_t & param )
 }
 
 
-// EPOCH DUMP 
-void proc_epoch_dump( edf_t & edf , param_t & param )
-{
-  // REDUNDANT ; command not documented
-  std::set<std::string> * annots = NULL;
-  if ( param.has( "annot" ) )
-    {
-      annots = new std::set<std::string>;
-      *annots = param.strset( "annot" ); // parse comma-delim list
-    }
-
-  edf.data_epoch_dumper( param , annots );
-}
-
 
 // MATRIX 
 void proc_epoch_matrix( edf_t & edf , param_t & param )
@@ -3257,13 +3019,6 @@ void proc_psi( edf_t & edf , param_t & param )
   dsptools::psi_wrapper( edf , param );
 }
 
-// COVAR : covariance between two signals (not implemented)
-void proc_covar( edf_t & edf , param_t & param )
-{  
-  std::string signals1 = param.requires( "sig1" );
-  std::string signals2 = param.requires( "sig2" );
-  edf.covar(signals1,signals2);
-}
 
 // AROUSALS : current local-rise sleep arousal detector
 void proc_arousals( edf_t & edf , param_t & param )
@@ -3329,11 +3084,6 @@ void proc_qc( edf_t & edf , param_t & param )
   dsptools::qc_t qc( edf , param );
 }
 
-// REMS : detect REMS via simple heuristic
-void proc_rems( edf_t & edf , param_t & param )
-{
-  dsptools::rems( edf , param );
-}
 
 // SO : detect slow waves, do time-locked FFT on rest of signal
 void proc_slowwaves( edf_t & edf , param_t & param )
@@ -3969,18 +3719,9 @@ void proc_file_mask( edf_t & edf , param_t & param )
   else if ( param.has("exclude") ) f = param.requires("exclude"); 
   else Helper::halt( "need either include or exclude for MASK-FILE");
   
-  if ( param.has( "intervals" ) )
-    edf.timeline.load_interval_list_mask( f , exclude );
-  else
-    edf.timeline.load_mask( f , exclude );
+  edf.timeline.load_mask( f , exclude );
 }
 
-
-// EPOCH-MASK  : based on epoch-annotations, apply mask
-void proc_epoch_mask( edf_t & edf , param_t & param )
-{
-  Helper::halt( "EPOCH-MASK command is redundant" );
-}
 
 
 // FREEZE : make a copy of the current (internal) EDF 
@@ -4748,28 +4489,6 @@ void proc_simul( edf_t & edf , param_t & param )
   dsptools::simul( edf , param );
 }
 
-// SPIKE : spike in a new bit of signal
-void proc_spike( edf_t & edf , param_t & param )
-{
-
-  // create a new signal?
-  std::string ns = "";
-  
-  if ( param.has( "new" ) ) ns = param.value( "new" );
-  
-  signal_list_t from_signal = edf.header.signal_list( param.requires( "from" ) );  
-  signal_list_t to_signal   = edf.header.signal_list( param.requires( "to" ) );  
-  
-  if ( from_signal.size() != 1 ) Helper::halt( "no from={signal}" );
-  if ( to_signal.size() != 1 ) Helper::halt( "no to={signal}" );
-  
-  int s1 = to_signal(0);
-  int s2 = from_signal(0);
-  
-  double wgt = param.requires_dbl( "wgt" );
-
-  spike_signal( edf , s1 , s2 , wgt , ns );
-}
 
 // PAC : phase amplitude coupling
 void proc_pac( edf_t & edf , param_t & param )
@@ -5633,49 +5352,7 @@ void proc_remap_annots( edf_t & edf , param_t & param )
 // CANONICAL
 void proc_canonical( edf_t & edf , param_t & param )
 {
-  
-  if ( ! param.has( "legacy" ) )
-    {
-      canonical_t canonical( edf , param );  
-      return;
-    }
-  
-  // dry-run or make the actual signals?
-  bool make_signals = ! param.has( "check" );
-
-  // just try to guess... no file specification
-  if ( param.has( "guess" ) )
-    {
-      edf.guess_canonicals( param , make_signals );
-      return;
-    }
-
-  // canonical signal file
-  if ( ! ( param.has( "file" ) || param.has( "files" ) ) )
-    Helper::halt( "one or more definition files required, file=cs1.txt,cs2.txt" );
-  
-  const std::vector<std::string> files = param.strvector( param.has( "file" ) ? "file" : "files" );
-  
-  // (optional) group for the canonical file?
-  const std::string group = param.has( "group" ) ? param.value( "group" ) : "." ; 
-
-  // add prefix to canonical labels? 
-  const std::string prefix = param.has( "prefix" ) ? param.value( "prefix" ) : "" ;
-
-  // drop all non-canonical signals from EDF after processing?
-  const bool drop_originals = param.has( "drop-originals" );
-
-  // if ( drop_originals && ! make_signals )
-  //   Helper::halt( "cannot have drop-originals and check options together for CANONICAL" );
-
-  // cs = additional subset of canonical signals to focus on
-  if ( ! param.has( "cs" ) )    
-    cansigs_t cs0 = edf.make_canonicals( files , group , make_signals , drop_originals , prefix );
-  else
-    {
-      const std::set<std::string> cs = param.strset( "cs" );
-      cansigs_t cs0 = edf.make_canonicals( files , group , make_signals , drop_originals , prefix , &cs );
-    }
+  canonical_t canonical( edf , param );
 }
 
 
@@ -5744,7 +5421,7 @@ void proc_reference( edf_t & edf , param_t & param )
   if ( pairwise )
     edf.pairwise_reference( signals , references , make_new , new_channels , new_sr , false );
   else
-    edf.reference( signals , references , make_new , new_channels[0] , new_sr , false );
+    edf.reference( signals , references , make_new , make_new ? new_channels[0] : "" , new_sr , false );
   
 }
 
@@ -5784,7 +5461,7 @@ void proc_dereference( edf_t & edf , param_t & param )
   if ( pairwise ) 
     edf.pairwise_reference( signals , references , make_new , new_channels , new_sr , true );
   else
-    edf.reference( signals , references , make_new , new_channels[0] , new_sr , true );
+    edf.reference( signals , references , make_new , make_new ? new_channels[0] : "" , new_sr , true );
   
 }
 

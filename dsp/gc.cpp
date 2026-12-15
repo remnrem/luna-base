@@ -51,7 +51,11 @@ void gc_wrapper( edf_t & edf , param_t & param )
 
   signal_list_t signals = edf.header.signal_list( param.requires( "sig" ) , no_annotations );
   
-  if ( signals.size() < 2 ) return;
+  if ( signals.size() < 2 )
+    {
+      logger << "  GP requires at least two signals; found " << signals.size() << ", skipping\n";
+      return;
+    }
   
   const int ns = signals.size();
   
@@ -84,6 +88,12 @@ void gc_wrapper( edf_t & edf , param_t & param )
   //
   
   int compute_bic = param.has( "bic" ) ? param.requires_int( "bic" ) : 0 ;
+
+  // time-reversed GP (Haufe et al. 2013): fit models to the time-reversed data
+  // within each epoch; true directed influence should flip direction, whereas
+  // asymmetries driven by instantaneous mixing / unequal SNR should not
+  const bool reverse = param.has( "reverse" );
+  if ( reverse ) logger << "  fitting models to time-reversed data (within each epoch)\n";
   
 
   //
@@ -145,10 +155,21 @@ void gc_wrapper( edf_t & edf , param_t & param )
 
       // fit Granger prediction
 
-      gc_t gc( X , signals , sr , 
-	       timewin_ms , order_ms , 	       
-	       has_frqs ? &frqs : NULL , 
-	       compute_bic );
+      if ( reverse )
+	{
+	  const Eigen::MatrixXd Xr = X.colwise().reverse();
+	  gc_t gc( Xr , signals , sr , 
+		   timewin_ms , order_ms , 	       
+		   has_frqs ? &frqs : NULL , 
+		   compute_bic );
+	}
+      else
+	{
+	  gc_t gc( X , signals , sr , 
+		   timewin_ms , order_ms , 	       
+		   has_frqs ? &frqs : NULL , 
+		   compute_bic );
+	}
       
     }
 
@@ -326,11 +347,17 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
 		  
 		  double f = (*frqs)[fi];
 		  	      
-		  // transfer matrix
+		  // AR polynomial A(f) = I - sum_m B_m exp(-i 2 pi f m / sr), inverted below
+		  // to give the transfer matrix. armorf_t returns *predictor* coefficients
+		  // B_m (x_t = sum_m B_m x_{t-m} + e_t), because it negates the Morf
+		  // polynomial coefficients (as in the armorf.m distributed with Cohen's
+		  // "Analyzing Neural Time Series"; the original BSMART armorf.m does not
+		  // negate them, and its spectrum.m therefore adds them). Adding the
+		  // predictor coefficients here (as in Cohen's chapter28.m) is a sign error.
 		  Eigen::MatrixXcd H = Eigen::MatrixXd::Identity( N , N );
 	      
 		  for (int m=1; m<= order; m++)
-		    H += (arm12.coeff.block( 0 , (m-1)*N , N , N ).array() 
+		    H -= (arm12.coeff.block( 0 , (m-1)*N , N , N ).array() 
 			  * exp( dcomp( 0 , -m * 2 * M_PI * f / (double)sr ) )).matrix();
 		  
        		  Eigen::MatrixXcd Hi = H.inverse();

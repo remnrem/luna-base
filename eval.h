@@ -325,7 +325,6 @@ void proc_canonical( edf_t & edf , param_t & param );
 void proc_remap_annots( edf_t & edf , param_t & param );
      
 void proc_set_annot_metadata( edf_t & , param_t & );
-void proc_dump( edf_t & , param_t & );
 void proc_dump_mask( edf_t & , param_t & );
 void proc_annot_mask( edf_t & , param_t & );
 //void proc_chep( edf_t & , param_t & ); // now in timeline_t
@@ -333,10 +332,7 @@ void proc_chep_mask( edf_t & , param_t & );
 void proc_file_mask( edf_t & , param_t & );
 void proc_file_annot( edf_t & , param_t & );
 void proc_sleep_stage( edf_t & , param_t & , bool verbose = false );
-void proc_suds( edf_t & , param_t & );
-void proc_make_suds( edf_t & , param_t & );
 void proc_self_suds( edf_t & , param_t & );
-void proc_resoap( edf_t & , param_t & );
 void proc_rebase_soap( edf_t & , param_t & );
 void proc_place_soap( edf_t & , param_t & );
 
@@ -348,8 +344,6 @@ void proc_pops( edf_t & , param_t & );
 void proc_eval_stages( edf_t & , param_t & );
 void proc_hdstats( edf_t & , param_t & );
 
-void proc_copy_suds_cmdline();
-void proc_combine_suds_cmdline();
 
 void proc_hypoxic_burden( edf_t & , param_t & );
 void proc_desat( edf_t & , param_t & );
@@ -376,10 +370,8 @@ void proc_align( edf_t & edf , param_t & param );
 void proc_align_epochs( edf_t & edf , param_t & param );
 void proc_align_annots( edf_t & edf , param_t & param );
 void proc_insert( edf_t & edf , param_t & param );
-void proc_epoch_dump( edf_t & , param_t & );
 void proc_epoch_matrix( edf_t & , param_t & );
 void proc_head_matrix( edf_t & , param_t & );
-void proc_epoch_mask( edf_t & , param_t & );
 void proc_mask( edf_t & , param_t & );
 void proc_eval( edf_t & , param_t & );
 void proc_derive( edf_t & , param_t & );
@@ -396,7 +388,6 @@ void proc_combine( edf_t & , param_t & );
 void proc_timetrack( edf_t & , param_t & );
 void proc_continuous( edf_t & , param_t & );
 
-void proc_covar( edf_t & , param_t & );
 
 void proc_qc( edf_t & , param_t & );
 void proc_artifacts( edf_t & , param_t & );
@@ -404,11 +395,9 @@ void proc_trim( edf_t & , param_t & );
 void proc_rms( edf_t & , param_t & );
 void proc_mse( edf_t & , param_t & );
 void proc_lzw( edf_t & , param_t & );
-void proc_zratio( edf_t & , param_t & );
 void proc_correct( edf_t & , param_t & );
 
 void proc_resample( edf_t & , param_t & );
-void proc_fix_sampling( edf_t & , param_t & );
 void proc_zoh( edf_t & , param_t & );
 void proc_median_filter( edf_t & , param_t & );
 void proc_moving_average( edf_t & , param_t & );
@@ -429,8 +418,6 @@ void proc_tv_denoise( edf_t & , param_t & );
 void proc_otsu( edf_t & , param_t & );
 void proc_cwt( edf_t & , param_t & );
 void proc_hilbert( edf_t & , param_t & );
-void proc_sync(edf_t & , param_t & );
-void proc_tsync(edf_t & , param_t & );
 void proc_xcorr(edf_t & , param_t & );
 void proc_qdynam(edf_t & , param_t & );
 
@@ -491,13 +478,11 @@ void proc_generic_coupling( edf_t & , param_t & );
 void proc_polarity( edf_t & , param_t & );
 void proc_slowwaves( edf_t & , param_t & );
 void proc_cwt( edf_t & , param_t & );
-void proc_rems( edf_t & , param_t & );
 
 void proc_dump_cache( edf_t & , param_t & );
 
 void proc_siggen( edf_t & , param_t & );
 void proc_simul( edf_t & , param_t & );
-void proc_spike( edf_t & , param_t & );
 void proc_shift( edf_t & , param_t & );
 void proc_scramble( edf_t & , param_t & );
 

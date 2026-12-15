@@ -254,9 +254,6 @@ tocol: utils/tocol.o
 fixrows: utils/fixrows.o
 	$(CXX) -o $@ utils/fixrows.o $(LDFLAGS)
 
-cgi-mapper: utils/cgi-mapper.o libluna.a
-	$(CXX) -o $@ $^ $(LDFLAGS) $(DEP_LIB) $(if $(LSF_DUCK_ENABLED),$(DUCK_LIBS))
-
 behead: utils/behead.o
 	$(CXX) -o $@ utils/behead.o $(LDFLAGS)
 
@@ -293,7 +290,7 @@ test-write-names: luna
 	python3 tests/write_names.py --luna ./luna
 
 clean:
-	-$(RM) $(TARGETS) destrat2 regional tocol cgi-mapper dmerge simassoc \
+	-$(RM) $(TARGETS) destrat2 regional tocol dmerge simassoc \
 		libluna.dylib libluna.so libluna.a luna-static main.o main.d cli_workers.o cli_workers.d tests/native-result-io-test tests/native-result-io-test.d \
 		fftw/.backend-* $(OBJS) $(DEPS) $(addsuffix ~,$(SRCS) $(CSRCS))
 	-$(RM) utils/*.o utils/*.d utils/*~ duckdb/*.o duckdb/*.d duckdb/.build-mode-* lgbm/.link-mode-* destrat-duckdb destrat-sqlite

@@ -55,7 +55,7 @@ extern writer_t writer;
 void suds_indiv_t::evaluate( edf_t & edf , param_t & param )
 {
   
-  // track ID (needed if caching for RESOAP)
+  // track ID
   id = edf.id;
 
   // this impacts whether epochs w/ missing values are dropped or not  
@@ -73,15 +73,6 @@ void suds_indiv_t::evaluate( edf_t & edf , param_t & param )
   // report
   writer.value( "NSS" , n_unique_stages );
 
-  //
-  // Cache for RESOAP?
-  //
-
-  if ( suds_t::cache_target ) 
-    {
-      logger << "\n  caching " << id << " for a subsequent RESOAP\n";
-      suds_t::cached = *this;
-    }
 
 
   //

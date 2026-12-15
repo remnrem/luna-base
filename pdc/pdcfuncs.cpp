@@ -42,47 +42,6 @@ double pdc_t::symmetricAlphaDivergence( const std::vector<double> & x , const st
 
 
 
-double pdc_t::squared_hellinger( const std::vector<double> & x , const std::vector<double> & y )
-{
-  
-  const int n = x.size();
-  
-  if ( y.size() != n ) Helper::halt( "internal error in pdc_t::squared_hellinger()" );
-
-  double retval = 0;
-  
-  for (int i=0;i<n;i++)
-    {
-      double t = sqrt(x[i]) - sqrt( y[i] );
-      retval += t*t;
-    }
-
-  return 0.5 * retval;
-
-}
-
-
-
-double pdc_t::hellinger( const std::vector<double> & x , const std::vector<double> & y )
-{
-  //return( 1/(sqrt(2))* sqrt( sum( (sqrt(x)-sqrt(y))**2 ) ))
-
-  if ( x.size() != y.size() ) Helper::halt( "internal error in pdc_t::hellinger()" );
-
-  double retval = 0 ; 
-
-  const int n = x.size();
-
-  for (int i = 0 ; i < n ; i++ )
-    {
-      double t = sqrt( x[i] ) - sqrt( y[i] ) ;
-      retval += t*t;
-    }
-  
-  return  1/sqrt(2.0) * sqrt( retval );
-  
-}
-
   
 double pdc_t::entropy( const std::vector<double> & x )
 {
@@ -125,8 +84,6 @@ double pdc_t::permutation_entropy( const std::vector<double> & x )
   return e / log2( n );
 
 }
-
-
 
 
 
@@ -241,20 +198,6 @@ std::vector<double> pdc_t::calc_pd( const std::vector<double> & x , int m , int 
   return ret;
 
 }                                                                        
-
-
-
-int pdc_t::num_pd(int m) 
-{
-  if ( m == 1 ) return 0;
-  if ( m == 2 ) return 2;
-  if ( m == 3 ) return 6;
-  if ( m == 4 ) return 24;
-  if ( m == 5 ) return 120;
-  if ( m == 6 ) return 720;
-  if ( m == 7 ) return 5040;
-  return -1;
-}
 
 
 

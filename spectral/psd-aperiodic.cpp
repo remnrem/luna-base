@@ -154,7 +154,6 @@ void psd_aperiodic_t::epoch( const std::vector<double> & f, const std::vector<do
                             int epoch, double start, double stop )
 {
   if (!enabled) return;
-  channel_label=channel;
   if (frequencies.empty()) { frequencies=f; sum.assign(p.size(),0); }
   if (f!=frequencies || p.size()!=sum.size())
     Helper::halt("PSD aperiodic requires a consistent frequency grid across epochs");
@@ -270,16 +269,17 @@ void psd_aperiodic_t::summary( bool bands )
       writer.value("APER_MAXGAP",max_gap);
       writer.value("APER_NFILL",adding ? failed_count : 0);
     }
-  logger << "  PSD aperiodic windows for " << channel_label << ": " << count
-         << " total, " << failed_count << " failed (" << flat_count << " constant), "
-         << fallback_count << " robust-fit fallbacks, longest invalid run " << max_gap
-         << " windows" << (adding ? "; failed windows will be filled\n" : "\n");
+  logger << "    Aperiodic windows: " << count << " total, " << failed_count
+         << " failed (" << flat_count << " constant), " << fallback_count
+         << " robust-fit fallbacks, longest invalid run " << max_gap;
+  if (adding && failed_count) logger << ", filling " << failed_count;
+  logger << "\n";
 }
 
-void psd_aperiodic_t::add( edf_t & edf, const std::string & label,
+int psd_aperiodic_t::add( edf_t & edf, const std::string & label,
                          int observed, int expected, int pad1, int pad2 )
 {
-  if (!enabled || !count) return;
+  if (!enabled || !count) return 0;
   if (edf.timeline.num_epochs()!=edf.timeline.num_total_epochs())
     Helper::halt("PSD aperiodic add requires all epochs to be unmasked");
   for (const auto & track : tracks)
@@ -320,7 +320,5 @@ void psd_aperiodic_t::add( edf_t & edf, const std::string & label,
       data.insert(data.end(),pad2,0);
       edf.add_signal(prefix+label+quality.first,1,data,0,1,0,32767);
     }
-  if (!tracks.empty())
-    logger << "  added " << tracks.size() << " aperiodic/excess signals for " << label
-           << " at 1 Hz, with " << pad1 << " leading and " << pad2 << " trailing padding samples\n";
+  return tracks.size() + 2;
 }

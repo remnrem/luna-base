@@ -2201,7 +2201,6 @@ void cmddefs_t::init()
   add_param( "CANONICAL" , "dump" , "" , "Dump parsed rule templates without applying them" );
   add_param( "CANONICAL" , "drop-originals" , "T" , "Drop non-canonical original signals after processing" );
   add_param( "CANONICAL" , "check" , "T" , "Dry-run mode: validate mappings without modifying the EDF" );
-  add_param( "CANONICAL" , "mapper-util-mode" , "" , "Only check label mappings without full canonical processing" );
   add_param( "CANONICAL" , "verbose" , "" , "Verbose canonicalization logging" );
   add_param( "CANONICAL" , "prefiltering" , "T" , "Retain prefiltering header fields on canonical signals" );
 
@@ -2386,10 +2385,10 @@ void cmddefs_t::init()
   add_param( "ROBUST-NORM" , "epoch" , "" , "Normalize each epoch separately" );
   add_param( "ROBUST-NORM" , "simple-demean" , "" , "Only subtract the mean, without scaling" );
   add_param( "ROBUST-NORM" , "IQR" , "" , "Use IQR-based normalization" );
-  add_param( "ROBUST-NORM" , "center" , "F" , "Control robust centering" );
-  add_param( "ROBUST-NORM" , "scale" , "F" , "Control robust scaling" );
-  add_param( "ROBUST-NORM" , "winsor" , "3" , "Winsorize at this threshold before optional second normalization" );
-  add_param( "ROBUST-NORM" , "second-norm" , "T" , "Apply a second non-robust normalization after winsorization" );
+  add_param( "ROBUST-NORM" , "center" , "F" , "Median-centering (default T, or F with simple-demean)" );
+  add_param( "ROBUST-NORM" , "scale" , "F" , "Robust (IQR-based SD) scaling (default T, or F with simple-demean)" );
+  add_param( "ROBUST-NORM" , "winsor" , "0.005" , "Winsorize each tail at this proportion (percentiles p and 1-p; default: none)" );
+  add_param( "ROBUST-NORM" , "second-norm" , "T" , "Apply a second (mean/SD) normalization after winsorization (default F)" );
   add_param( "ROBUST-NORM" , "silent" , "T" , "Suppress normalization logging" );
 
   //
@@ -3324,27 +3323,25 @@ void cmddefs_t::init()
       add_param( cmd , "dur" , "300" , "Optional duration in seconds used to set N for ngaus summaries when n is not specified" );
       add_param( cmd , "n" , "2048" , "Number of samples used for ngaus summaries; overrides dur; defaults to 2048 if neither n nor dur is specified" );
 
-      add_table( cmd , "" , "Filter design parameters" );
-      add_var( cmd , "" , "FIR" , "Filter label constructed from input parameters" , VT_TEXT );
-      add_var( cmd , "" , "TYPE" , "Filter type" , VT_TEXT );
-      add_var( cmd , "" , "FS" , "Sampling rate used to evaluate the filter" , VT_REAL );
-      add_var( cmd , "" , "NTAPS" , "Number of FIR taps for FIR filters" , VT_INTEGER );
-      add_var( cmd , "" , "N" , "Number of samples used for narrow Gaussian summaries" , VT_INTEGER );
-      add_var( cmd , "" , "FC" , "Center frequency for narrow Gaussian summaries" , VT_REAL );
-      add_var( cmd , "" , "FWHM" , "Full-width at half maximum for narrow Gaussian summaries" , VT_REAL );
+      add_table( cmd , "FIR" , "Filter design parameters" );
+      add_var( cmd , "FIR" , "TYPE" , "Filter type" , VT_TEXT );
+      add_var( cmd , "FIR" , "FS" , "Sampling rate used to evaluate the filter" , VT_REAL );
+      add_var( cmd , "FIR" , "NTAPS" , "Number of FIR taps for FIR filters" , VT_INTEGER );
+      add_var( cmd , "FIR" , "N" , "Number of samples used for narrow Gaussian summaries" , VT_INTEGER );
+      add_var( cmd , "FIR" , "FC" , "Center frequency for narrow Gaussian summaries" , VT_REAL );
+      add_var( cmd , "FIR" , "FWHM" , "Full-width at half maximum for narrow Gaussian summaries" , VT_REAL );
 
       add_table( cmd , "F,FIR" , "Frequency-response characteristics" );
-      add_var( cmd , "F,FIR" , "F" , "Frequency (Hz)" , VT_REAL );
-      add_var( cmd , "F,FIR" , "FIR" , "Filter label" , VT_TEXT );
       add_var( cmd , "F,FIR" , "MAG" , "Magnitude response" , VT_REAL );
       add_var( cmd , "F,FIR" , "MAG_DB" , "Magnitude response (dB)" , VT_REAL );
       add_var( cmd , "F,FIR" , "PHASE" , "Phase response" , VT_REAL );
 
       add_table( cmd , "FIR,SEC" , "Impulse and step response" );
-      add_var( cmd , "FIR,SEC" , "SEC" , "Time (seconds)" , VT_REAL );
-      add_var( cmd , "FIR,SEC" , "FIR" , "Filter label" , VT_TEXT );
       add_var( cmd , "FIR,SEC" , "IR" , "Impulse-response coefficient" , VT_REAL );
       add_var( cmd , "FIR,SEC" , "SR" , "Step response" , VT_REAL );
+
+      add_table( cmd , "FIR,TAP" , "FIR window coefficients" );
+      add_var( cmd , "FIR,TAP" , "W" , "Window weight for this tap" , VT_REAL );
     }
 
   /////////////////////////////////////////////////////////////////////////////////
@@ -3458,6 +3455,8 @@ void cmddefs_t::init()
   add_var( "SUPPRESS-ECG" , "" , "BPM_U95" , "Upper 95% confidence interval for mean HR" , VT_REAL );
   add_var( "SUPPRESS-ECG" , "" , "BPM_N_REMOVED" , "Number of epochs flagged as having invalid HR estimates" , VT_INTEGER );
   add_var( "SUPPRESS-ECG" , "" , "BPM_PCT_REMOVED" , "Proportion of epochs flagged as having invalid HR estimates" , VT_REAL );
+  add_var( "SUPPRESS-ECG" , "" , "P_INV" , "Proportion of R-peaks suggesting an inverted ECG" , VT_REAL );
+  add_var( "SUPPRESS-ECG" , "" , "ECG_INVERTED" , "ECG treated as inverted (P_INV > 0.5)" , VT_BOOLEAN );
 
   add_table( "SUPPRESS-ECG" , "E" , "Epoch-level metrics" );
   add_var( "SUPPRESS-ECG" , "E" , "BPM" , "HR for this epoch" , VT_REAL );
@@ -4192,6 +4191,51 @@ void cmddefs_t::init()
   add_var( "EVTDYN" , "DYN,ANNOT,CH,VAR1,VAR2" , "CORR" , "Pearson correlation between two event-level properties (matched by event)" , VT_REAL );
   add_var( "EVTDYN" , "DYN,ANNOT,CH,VAR1,VAR2" , "N" , "Number of events with valid values for both properties" , VT_INTEGER );
 
+  // same tables for annotations not tied to a channel (no CH factor)
+  add_table( "EVTDYN" , "DYN,ANNOT" , "Event-level dynamics summaries" );
+  add_table( "EVTDYN" , "DYN,ANNOT,LAG" , "Per-bin consecutive-pair lag histogram" );
+  add_table( "EVTDYN" , "DYN,ANNOT,VAR" , "Event-level property dynamics summaries" );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "N" , "Number of events in eligible background" , VT_INTEGER );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "MINS" , "Eligible background duration in minutes" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "DENS" , "Event density per minute of eligible background" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "TB" , "Median event timing within eligible background (0=start, 1=end)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "TA" , "Median event timing versus all elapsed sleep-period time" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "TS" , "Median event timing versus elapsed sleep time" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "EARLY_LATE_LR" , "Log2 ratio of early- versus late-night event counts" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "ISI_MD" , "Median within-background inter-event interval in seconds" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "REFR_OBS_EXP" , "Log2 observed/expected ratio in refractory window" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "EXCIT_OBS_EXP" , "Log2 observed/expected ratio in excitatory window" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "LAG_PEAK_T" , "Lag at peak bin of consecutive-pair lag histogram in seconds" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "LAG_PEAK_H" , "Log2 height of lag histogram peak versus flat-baseline expectation" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,LAG" , "LAG_N" , "Number of consecutive pairs in this lag bin" , VT_INTEGER );
+  add_var( "EVTDYN" , "DYN,ANNOT,LAG" , "LAG_OE" , "Log2 observed/expected count in this lag bin versus flat baseline" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "CLST_FRAC" , "Proportion of events near another event (clustered)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "TRAIN_FRAC" , "Proportion of events occurring within a train" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "TRAIN_LEN_MN" , "Mean number of events per train" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "TRAIN_DENS" , "Event-train density per minute of eligible background" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "CYCLE_SLOPE" , "Linear slope of event density across NREM cycles" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "WCYC_TB" , "Median within-cycle relative position of events (0=cycle start, 1=cycle end; background-restricted)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "WCYC_EARLY_LATE_LR" , "Log2 ratio of early- versus late-half-cycle event density (pooled across cycles)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "N2_N3_LR" , "Log2 ratio of N2 versus N3 event density" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "N2_ASC_DSC_DIFF" , "Ascending minus descending N2 event-density difference" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT" , "N2_ASC_DSC_LR" , "Log2 ratio of ascending versus descending N2 event density" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "MEAN" , "Mean event-level property value" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "MEDIAN" , "Median event-level property value" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "SD" , "SD of event-level property values" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "TIME_CORR" , "Correlation between event timing and event-level property" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "TIME_BETA" , "Slope of event-level property regressed on event timing" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "EARLY_LATE_DIFF" , "Early- minus late-night mean property difference" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "N2_N3_DIFF" , "N2 minus N3 mean property difference" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "CYCLE_SLOPE" , "Linear slope of mean property across NREM cycles" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "WCYC_CORR" , "Correlation of property with within-cycle relative position (pooled across cycles)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "WCYC_BETA" , "Slope of property regressed on within-cycle relative position (pooled across cycles)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "WCYC_EARLY_LATE_DIFF" , "Early- minus late-half-cycle mean property difference (pooled across cycles)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "CLST_SOL_DIFF" , "Clustered minus solitary mean property difference" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR" , "N2_ASC_DSC_DIFF" , "Ascending minus descending N2 mean property difference" , VT_REAL );
+  add_table( "EVTDYN" , "DYN,ANNOT,VAR1,VAR2" , "Pairwise event-level property correlations (corr / corr1+corr2)" );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR1,VAR2" , "CORR" , "Pearson correlation between two event-level properties (matched by event)" , VT_REAL );
+  add_var( "EVTDYN" , "DYN,ANNOT,VAR1,VAR2" , "N" , "Number of events with valid values for both properties" , VT_INTEGER );
+
   /////////////////////////////////////////////////////////////////////////////////
   //
   // STAGING
@@ -4237,7 +4281,6 @@ void cmddefs_t::init()
   add_param( "SOAP" , "ignore-prior" , "" , "Ignore existing target-stage priors" );
   add_param( "SOAP" , "flat-priors" , "" , "Use flat priors" );
   add_param( "SOAP" , "fixed-priors" , "0.2,0.2,0.2,0.2,0.2" , "Specify fixed stage priors" );
-  add_param( "SOAP" , "save" , "" , "Cache the fitted target for subsequent RESOAP use" );
   add_param( "SOAP" , "feature-matrix" , "" , "Dump the predictor matrix to stdout" );
   add_param( "SOAP" , "dump-features" , "soap.features" , "Write the predictor matrix to a file" );
   add_param( "SOAP" , "dump-stage-assocs" , "soap.assocs" , "Write feature/stage associations" );
@@ -4300,6 +4343,10 @@ void cmddefs_t::init()
   add_var( "SOAP" , "CH,ETYPE,SS" , "N" , "Epoch count" , VT_INTEGER );
 
   add_table( "SOAP" , "CH,NSS,PRED,OBS" , "Confusion matrix" );
+  add_table( "SOAP" , "CH,OFFSET,TTYPE" , "Transition-centered summaries [trans]" );
+  add_var( "SOAP" , "CH,OFFSET,TTYPE" , "N" , "Number of transitions contributing at this offset" , VT_INTEGER );
+  add_table( "SOAP" , "CH,OFFSET,SS,TTYPE" , "Transition-centered posteriors [trans]" );
+  add_var( "SOAP" , "CH,OFFSET,SS,TTYPE" , "PP" , "Mean posterior probability for this stage at this offset" , VT_REAL );
   add_var( "SOAP" , "CH,NSS,PRED,OBS" , "N" , "Number" , VT_INTEGER );
   add_var( "SOAP" , "CH,NSS,PRED,OBS" , "P" , "Proportion" , VT_REAL );
 
@@ -4590,8 +4637,25 @@ void cmddefs_t::init()
   add_param( "REBASE" , "segment-sec" , "4" , "Welch segment length (seconds)" );
   add_param( "REBASE" , "segment-overlap" , "2" , "Welch segment overlap (seconds)" );
   add_table( "REBASE" , "SS" , "Rebased stage summaries" );
-  add_var( "REBASE" , "SS" , "PRF" , "Predicted stage duration, weighted" , VT_REAL );
-  add_var( "REBASE" , "SS" , "PR1" , "Predicted stage duration, hard calls" , VT_REAL );
+  add_var( "REBASE" , "SS" , "DUR_OBS" , "Observed stage duration (mins, included epochs)" , VT_REAL );
+  add_var( "REBASE" , "SS" , "DUR_PRD" , "Predicted stage duration (mins, included epochs)" , VT_REAL );
+
+  add_table( "REBASE" , "E" , "Epoch-level output (rebased epochs)" );
+  add_var( "REBASE" , "E" , "DISC" , "Discordant epoch" , VT_BOOLEAN );
+  add_var( "REBASE" , "E" , "DISC3" , "Discordant epoch, 3-class" , VT_BOOLEAN );
+  add_var( "REBASE" , "E" , "INC" , "Epoch included" , VT_BOOLEAN );
+  add_var( "REBASE" , "E" , "PP_N1" , "N1 posterior probability" , VT_REAL );
+  add_var( "REBASE" , "E" , "PP_N2" , "N2 posterior probability" , VT_REAL );
+  add_var( "REBASE" , "E" , "PP_N3" , "N3 posterior probability" , VT_REAL );
+  add_var( "REBASE" , "E" , "PP_NR" , "NR posterior probability" , VT_REAL );
+  add_var( "REBASE" , "E" , "PP_R" , "REM posterior probability" , VT_REAL );
+  add_var( "REBASE" , "E" , "PP_W" , "Wake posterior probability" , VT_REAL );
+  add_var( "REBASE" , "E" , "PRED" , "Predicted stage" , VT_TEXT );
+  add_var( "REBASE" , "E" , "PRIOR" , "Original stage" , VT_TEXT );
+
+  add_table( "REBASE" , "VAR" , "PSC info" );
+  add_var( "REBASE" , "VAR" , "INC" , "Component included" , VT_BOOLEAN );
+  add_var( "REBASE" , "VAR" , "PV" , "1-way ANOVA p-value for association w/ observed stage" , VT_REAL );
 
   //
   // PLACE
@@ -5520,7 +5584,9 @@ void cmddefs_t::init()
   add_var( "PSD" , "CH,B" , "KURT" , "Kurtosis" , VT_REAL );
 
   add_table( "PSD" , "CH,B1,B2" , "Whole-night, per-channel band power ratios" );
-  add_var( "PSD" , "CH,B1,B2" , "RATIO" , "Band power ratios" , VT_REAL );
+  add_var( "PSD" , "CH,B1,B2" , "RATIO" , "Band power ratio (mean of per-epoch ratios)" , VT_REAL );
+  add_var( "PSD" , "CH,B1,B2" , "RATIO_MN" , "Band power ratio (ratio of mean band powers)" , VT_REAL );
+  add_var( "PSD" , "CH,B1,B2" , "RATIO_MD" , "Band power ratio (median of per-epoch ratios)" , VT_REAL );
   
   add_table( "PSD" , "CH,F" , "Whole-night, per-channel power" );
   add_var( "PSD" , "CH,F" , "PSD" , "Power (mean over epochs)" , VT_REAL );
@@ -5605,6 +5671,73 @@ void cmddefs_t::init()
   add_table( "PSD", "CH,B,VAR,QD,Q" , "PSD band dynamics quantiles" );
   add_var( "PSD" , "CH,B,VAR,QD,Q" , "OS" , "Original smoothed band-dynamics value at this quantile" , VT_REAL );
   add_var( "PSD" , "CH,B,VAR,QD,Q" , "SS" , "Normalized smoothed band-dynamics value at this quantile" , VT_REAL );
+
+  // dynam output (qdynam) for other commands: same layout as PSD dynamics
+  for ( const auto & cs : std::vector<std::pair<std::string,std::string> >{
+	  { "SIGDYN" , "CH" } , { "SO" , "CH" } , { "SPINDLES" , "CH,F" } ,
+	  { "STATS" , "CH" } , { "SIGSTATS" , "CH" } , { "IRASA" , "CH,F" } ,
+	  { "PSI" , "CH,F" } , { "PSI" , "CH1,CH2,F" } , { "CORREL" , "CH1,CH2" } } )
+    {
+      const std::string & cmd = cs.first;
+      const std::string t1 = cs.second + ",VAR,QD";
+      const std::string t2 = cs.second + ",VAR,QD,Q";
+      add_table( cmd , t1 , "Metric dynamics across the night [dynam]" );
+      add_var( cmd , t1 , "A_P2P" , "Peak-to-peak amplitude of the dynamics profile" , VT_REAL );
+      add_var( cmd , t1 , "T_P2P" , "Epoch distance from trough to peak in the dynamics profile" , VT_REAL );
+      add_var( cmd , t1 , "U" , "Linear trend correlation with epoch order" , VT_REAL );
+      add_var( cmd , t1 , "U2" , "Quadratic trend coefficient with epoch order" , VT_REAL );
+      add_var( cmd , t1 , "MEAN" , "Mean of the normalized smoothed dynamics profile" , VT_REAL );
+      add_var( cmd , t1 , "OMEAN" , "Mean of the original smoothed dynamics profile" , VT_REAL );
+      add_var( cmd , t1 , "SD" , "Standard deviation of the dynamics profile" , VT_REAL );
+      add_var( cmd , t1 , "N" , "Number of epochs or sections contributing to the profile" , VT_INTEGER );
+      add_table( cmd , t2 , "Metric dynamics quantiles [dynam]" );
+      add_var( cmd , t2 , "OS" , "Original smoothed dynamics value at this quantile" , VT_REAL );
+      add_var( cmd , t2 , "SS" , "Normalized smoothed dynamics value at this quantile" , VT_REAL );
+    }
+
+  //
+  // CFC
+  //
+
+  add_cmd( "power" , "CFC" , "Cross-frequency coupling (GLM method)" );
+  add_url( "CFC" , "cross-frequency-coupling/#cfc" );
+  add_param( "CFC" , "sig" , "C3" , "Signal(s) to analyse" );
+  add_param( "CFC" , "a" , "0.5,4" , "Lower (phase/amplitude-providing) frequency band (Hz)" );
+  add_param( "CFC" , "b" , "12,16" , "Upper (amplitude) frequency band (Hz)" );
+  add_param( "CFC" , "epoch" , "" , "Compute per-epoch output" );
+  add_param( "CFC" , "ripple" , "0.02" , "Kaiser window ripple" );
+  add_param( "CFC" , "tw" , "0.5" , "Filter transition width (Hz)" );
+
+  add_table( "CFC" , "CH,FRQS" , "Whole-trace CFC metrics" );
+  add_table( "CFC" , "CH,E,FRQS" , "Epoch-level CFC metrics [epoch]" );
+  for ( const std::string t : { "CH,FRQS" , "CH,E,FRQS" } )
+    {
+      add_var( "CFC" , t , "OKAY" , "Valid GLM fit" , VT_BOOLEAN );
+      add_var( "CFC" , t , "R2_PAC" , "Phase-amplitude coupling R-squared [0,1]" , VT_REAL );
+      add_var( "CFC" , t , "C_AMP" , "Amplitude-amplitude coupling correlation [-1,+1]" , VT_REAL );
+      add_var( "CFC" , t , "Z_AMP" , "Fisher-transformed C_AMP" , VT_REAL );
+      add_var( "CFC" , t , "R2_TOT" , "Total model R-squared" , VT_REAL );
+    }
+
+  //
+  // PAC
+  //
+
+  add_cmd( "power" , "PAC" , "Phase-amplitude coupling (wavelet, mean-vector-length)" );
+  add_url( "PAC" , "cross-frequency-coupling/#pac" );
+  add_param( "PAC" , "sig" , "C3" , "Signal(s) to analyse" );
+  add_param( "PAC" , "ph" , "0.5,1,2,4" , "Phase frequencies (Hz)" );
+  add_param( "PAC" , "amp" , "12,15,18" , "Amplitude frequencies (Hz)" );
+  add_param( "PAC" , "nreps" , "1000" , "Number of permutation replicates" );
+  add_param( "PAC" , "epoch" , "" , "Compute per-epoch output" );
+
+  add_table( "PAC" , "CH,FRQS" , "Whole-trace PAC, per phase x amplitude frequency pair" );
+  add_table( "PAC" , "CH,E,FRQS" , "Epoch-level PAC [epoch]" );
+  for ( const std::string t : { "CH,FRQS" , "CH,E,FRQS" } )
+    {
+      add_var( "PAC" , t , "ZPAC" , "PAC (mean vector length) Z-score versus permutation null" , VT_REAL );
+      add_var( "PAC" , t , "PPAC" , "Empirical permutation p-value" , VT_REAL );
+    }
 
   //
   // PCOUPL
@@ -5768,10 +5901,11 @@ void cmddefs_t::init()
   add_var( "ASYMM", "F,CHS,TR" , "R2NR_EMP" , "REM-to-NREM transition means, null empirical expectation" , VT_REAL );
 
   add_table( "ASYMM" , "E" , "Epoch-level hypnogram statistic" );
-  add_var( "ASYMM", "E" , "STAGE" , "Sleep stage" , VT_TEXT );  // TYPE? STAGE defined 4x in ASYMM E table with different descs (stage/numeric/original/elapsed mins) - only last survives
-  add_var( "ASYMM", "E" , "STAGE" , "Sleep stage (numeric encoding)" , VT_TEXT );  // TYPE? STAGE defined 4x in ASYMM E table with different descs (stage/numeric/original/elapsed mins) - only last survives
-  add_var( "ASYMM", "E" , "STAGE" , "Original sleep stage" , VT_TEXT );  // TYPE? STAGE defined 4x in ASYMM E table with different descs (stage/numeric/original/elapsed mins) - only last survives
-  add_var( "ASYMM", "E" , "STAGE" , "Elapsed minutes" , VT_TEXT );  // TYPE? STAGE defined 4x in ASYMM E table with different descs (stage/numeric/original/elapsed mins) - only last survives
+  add_var( "ASYMM", "E" , "STAGE" , "Sleep stage (text value)" , VT_TEXT );
+  add_var( "ASYMM", "E" , "STAGE_N" , "Numeric encoding of sleep stage" , VT_INTEGER );
+  add_var( "ASYMM", "E" , "OSTAGE" , "Original stage label (before modifications)" , VT_TEXT );
+  add_var( "ASYMM", "E" , "MINS" , "Elapsed time from start of EDF (minutes)" , VT_REAL );
+  add_var( "ASYMM", "E" , "START_SEC" , "Start time (seconds since start of EDF)" , VT_REAL );
   add_var( "ASYMM", "E" , "CLOCK_TIME" , "Clock time hh:mm:ss" , VT_TEXT );
 
   //
@@ -5786,7 +5920,8 @@ void cmddefs_t::init()
             "oscillatory structure varies jointly over frequency and characteristic "
             "time interval or cycle count. It is useful when a simple band-power "
             "summary is too coarse and the target phenomenon spans both time and "
-            "frequency scales. Contiguous segments are transformed independently. "
+            "frequency scales. Connected power excursions contribute their incremental power by duration. "
+            "Excursions touching either segment edge are censored. Contiguous segments are transformed independently. "
             "FIP reports mean incremental power over eligible samples, and ZIP reports "
             "the fraction of retained mass at a frequency." );
 
@@ -5804,13 +5939,16 @@ void cmddefs_t::init()
   add_param( "FIP" , "c-inc" , "1" , "Duration bin width in cycles" );
   add_param( "FIP" , "cycles" , "7" , "Use this many cycles to set Morlet width. Omit for frequency-dependent FWHM. Zero selects envelope mode" );
   add_param( "FIP" , "envelope" , "" , "Analyse spline envelopes and rescaled raw signal in place of the CWT" );
-  add_param( "FIP" , "th" , "0" , "Minimum starting height as a multiple of segment mean after transformations" );
+  add_param( "FIP" , "th" , "0" , "Power floor as a multiple of the segment mean after transformations" );
   add_param( "FIP" , "log" , "" , "Apply signed log(1 + abs(value)) before normalization and thresholding" );
   add_param( "FIP" , "norm" , "" , "Min-max scale each contiguous segment and frequency to [0,1]" );
-  add_param( "FIP" , "pattern-spectrum" , "" , "Use time-symmetric connected excursions and censor components touching either edge" );
   add_param( "FIP" , "verbose" , "" , "Log analysed segments and frequencies" );
   add_param( "FIP" , "annot" , "N2,N3" , "Stratify by annotation class. Assign mass in proportion to overlapping samples, keeping each excursion's full duration. Point annotations have zero exposure" );
   add_param( "FIP" , "annot-contained" , "" , "Count only excursions fully contained in a single instance of the requested annotation class" );
+
+  add_param( "FIP" , "surrogates" , "20" , "Generate this many spectrum-matched phase-randomized signals; defaults to off" );
+  add_param( "FIP" , "surrogate-seed" , "1" , "Nonnegative random seed for surrogate phases" );
+  add_param( "FIP" , "surrogate-blocks" , "N2" , "Annotation classes whose nonoverlapping intervals define randomization blocks. Other samples remain unchanged" );
 
   add_table( "FIP" , "CH,TBIN,F" , "F/I plot" );
   add_var( "FIP", "CH,TBIN,F" , "FIP" , "Mean incremental power in the duration bin over eligible samples" , VT_REAL );
@@ -5821,7 +5959,13 @@ void cmddefs_t::init()
   add_var( "FIP", "CH,ANNOT,F,TBIN", "ZIP", "Share of retained mass in the duration bin", VT_REAL );
   add_table( "FIP" , "CH,ANNOT,F" , "Eligible exposure by annotation class" );
   add_var( "FIP", "CH,ANNOT,F", "SEC", "Seconds of eligible annotated samples, counting same-class overlap once", VT_REAL );
-  add_var( "FIP", "CH,ANNOT,F", "N", "Number of annotation instances with eligible samples", VT_INT );
+  add_var( "FIP", "CH,ANNOT,F", "N", "Number of annotation instances with eligible samples", VT_INTEGER );
+
+  for (const auto & strata : {"CH,TBIN,F", "CH,ANNOT,F,TBIN"})
+    {
+      add_var( "FIP", strata, "FIP_NULL", "Mean FIP across phase-randomized replicates", VT_REAL );
+      add_var( "FIP", strata, "FIP_DIFF", "Observed FIP minus the surrogate mean", VT_REAL );
+    }
 
   //
   // FFT
@@ -6278,7 +6422,6 @@ void cmddefs_t::init()
   add_param( "SPINDLES" , "prop" , "" , "Estimate spindle propagation across channels" );
   add_param( "SPINDLES" , "collate-within-channel" , "" , "Merge overlapping spindle detections within channel only" );
   add_param( "SPINDLES" , "collate-annot" , "MSP" , "Write merged spindle events as annotations" );
-  add_param( "SPINDLES" , "pdf" , "tag" , "Write per-channel spindle PDF summaries" );
   hidden_param( "SPINDLES" , "show-coef" , "" , "Request (very verbose) coefficient output (to stdout)" );
 
   // output
@@ -6333,6 +6476,19 @@ void cmddefs_t::init()
 
   add_table( "SPINDLES" , "CH,E,F" , "Epoch-level output [epoch]" ); 
   add_var( "SPINDLES" , "CH,E,F" , "N" , "Number of spindles observed in that epoch (for that target frequency/channel)" , VT_INTEGER );
+  add_var( "SPINDLES" , "CH,E,F" , "AMP" , "Mean spindle amplitude in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "ACT_MX" , "Mean max spindle activity (normed CWT) in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "ACT_MN" , "Mean average spindle activity (normed CWT) in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "DUR" , "Mean spindle duration in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "FRQ" , "Mean spindle frequency in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "NOSC" , "Mean number of oscillations per spindle in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "ISA" , "Mean integrated spindle activity in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "SYMM" , "Mean spindle symmetry in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "SYMM2" , "Mean spindle folded-symmetry in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "CHIRP" , "Mean spindle chirp in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "FRQ1" , "Mean first-half spindle frequency in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "FRQ2" , "Mean second-half spindle frequency in epoch" , VT_REAL );
+  add_var( "SPINDLES" , "CH,E,F" , "COUPL_OVERLAP" , "Mean SO/SP overlap in epoch [so]" , VT_REAL );
 
   add_table( "SPINDLES" , "CH,F,SPINDLE" , "Spindle-level output [per-spindle]" ); 
   add_var( "SPINDLES" , "CH,F,SPINDLE" , "AMP" , "Spindle amplitude (uV or mV units)" , VT_REAL );
@@ -6378,7 +6534,7 @@ void cmddefs_t::init()
   add_var( "SPINDLES" , "" , "MSP_MINS" , "Denominator for density, i.e. minutes of signal analyzed" , VT_REAL );
 
   add_table( "SPINDLES" , "F" , "m-spindle density stratified by m-spindle frequency [collate]" );
-  add_var( "SPINDLES" , "F" , "MSP_DENS" , "m-spindle density conditional on m-spindle frequency" , VT_REAL );
+  add_var( "SPINDLES" , "F" , "MSP_FDENS" , "m-spindle density conditional on m-spindle frequency" , VT_REAL );
   
 
   add_table( "SPINDLES" , "F,SEED" , "Spindle propagation seed summaries" );
@@ -6504,35 +6660,6 @@ void cmddefs_t::init()
   add_var( "SPINDLES" , "CH" , "SO_TH_NEG" , "Negative peak threshold [mag]" , VT_REAL );
   add_var( "SPINDLES" , "CH" , "SO_TH_P2P" , "Peak-to-peak threshold [mag]" , VT_REAL );
 
-  add_table( "SPINDLES" , "CH,E" , "Epoch-level SO statistics" );
-  add_var( "SPINDLES" , "CH,E" , "N" , "Number of SO detected" , VT_INTEGER );
-  add_var( "SPINDLES" , "CH,E" , "DOWN_AMP" , "Number of SO detected" , VT_REAL );  // TYPE? defined names DOWN_AMP/UP_AMP/P2P_AMP but slow-waves.cpp emits AMP_NEG/AMP_POS/AMP_P2P here - desc says Number of SO
-  add_var( "SPINDLES" , "CH,E" , "UP_AMP" , "Number of SO detected" , VT_REAL );  // TYPE? defined names DOWN_AMP/UP_AMP/P2P_AMP but slow-waves.cpp emits AMP_NEG/AMP_POS/AMP_P2P here - desc says Number of SO
-  add_var( "SPINDLES" , "CH,E" , "P2P_AMP" , "Number of SO detected" , VT_REAL );  // TYPE? defined names DOWN_AMP/UP_AMP/P2P_AMP but slow-waves.cpp emits AMP_NEG/AMP_POS/AMP_P2P here - desc says Number of SO
-  add_var( "SPINDLES" , "CH,E" , "SLOPE_NEG1" , "Negative peak falling slope" , VT_REAL );
-  add_var( "SPINDLES" , "CH,E" , "SLOPE_NEG2" , "Negative peak rising slope" , VT_REAL );
-  add_var( "SPINDLES" , "CH,E" , "SLOPE_POS1" , "Positive peak rising slope" , VT_REAL );
-  add_var( "SPINDLES" , "CH,E" , "SLOPE_POS2" , "Positive peak falling slope" , VT_REAL );
-  
-  add_table( "SPINDLES" , "CH,N" , "per-SO statistics" );
-  add_var( "SPINDLES" , "CH,N" , "DOWN_AMP" , "Negative peak SO amplitude" , VT_REAL );
-  add_var( "SPINDLES" , "CH,N" , "DOWN_IDX" , "Negative peak sample index" , VT_INTEGER ); 
-  add_var( "SPINDLES" , "CH,N" , "UP_AMP" , "Positive peak SO ampltiude" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "UP_IDX" , "Positive peak sample index" , VT_INTEGER ); 
-  add_var( "SPINDLES" , "CH,N" , "START" , "Start of SO (in seconds elapsed from start of EDF)" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "START_IDX" , "Start of SO (in sample-point units)" , VT_INTEGER ); 
-  add_var( "SPINDLES" , "CH,N" , "STOP" , "Stop of SO (in seconds elapsed from start of EDF)" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "STOP_IDX" , "Stop of SO (in sample-point units)" , VT_INTEGER ); 
-  add_var( "SPINDLES" , "CH,N" , "DUR" , "SO duration (sec)" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "DUR1" , "SO HW1 duration (sec)" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "DUR2" , "SO HW2 duration (sec)" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "TRANS" , "SO transition (sec)" , VT_REAL );
- 
-  add_var( "SPINDLES" , "CH,N" , "P2P_AMP" , "SO peak-to-peak amplitude" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "SLOPE_POS1" , "Positive peak rising slope" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "SLOPE_POS2" , "Positive peak falling slope" , VT_REAL ); 
-  add_var( "SPINDLES" , "CH,N" , "SLOPE_NEG1" , "Negative peak falling slope" , VT_REAL );
-  add_var( "SPINDLES" , "CH,N" , "SLOPE_NEG2" , "Negative peak rising slope" , VT_REAL );
   
   //
   // SP/SO coupling (w/out ANCHOR)
@@ -6621,6 +6748,63 @@ void cmddefs_t::init()
   //
   // SO
   //
+  // RIPPLES
+  //
+
+  add_cmd( "trans" , "RIPPLES" , "High-frequency ripple detection" );
+  add_param( "RIPPLES" , "sig" , "C3" , "Signal(s) to analyse" );
+  add_param( "RIPPLES" , "f-lwr" , "70" , "Lower ripple frequency (Hz)" );
+  add_param( "RIPPLES" , "f-upr" , "150" , "Upper ripple frequency (Hz)" );
+  add_param( "RIPPLES" , "ripple" , "0.02" , "Kaiser window ripple" );
+  add_param( "RIPPLES" , "tw" , "5" , "Filter transition width (Hz)" );
+  add_param( "RIPPLES" , "th" , "90" , "Detection threshold (percentile, 0-100)" );
+  add_param( "RIPPLES" , "otsu" , "" , "Report an empirical (Otsu) threshold estimate" );
+  add_param( "RIPPLES" , "msec" , "6" , "Minimum ripple duration (msec)" );
+  add_param( "RIPPLES" , "peaks" , "6" , "Minimum number of peaks in the filtered signal" );
+  add_param( "RIPPLES" , "peaks-raw" , "6" , "Minimum number of peaks in the raw signal (default: same as peaks)" );
+  add_param( "RIPPLES" , "peaks-raw-prop" , "0.01" , "Minimum raw peak-to-peak size, as proportion, for raw peak counting" );
+  add_param( "RIPPLES" , "max-abs" , "500" , "Reject events above this absolute amplitude" );
+  add_param( "RIPPLES" , "max-pct" , "99" , "Reject events above this amplitude percentile" );
+  add_param( "RIPPLES" , "bands" , "1" , "Number of sub-bands to split the frequency range into" );
+  add_param( "RIPPLES" , "edges" , "1" , "Seconds to exclude at segment edges" );
+  add_param( "RIPPLES" , "exclude" , "IED" , "Annotations whose regions are excluded" );
+  add_param( "RIPPLES" , "combine" , "10" , "Merge events closer than this (msec)" );
+  add_param( "RIPPLES" , "tolog" , "" , "Log-transform the magnitude before thresholding" );
+  add_param( "RIPPLES" , "annot" , "ripples" , "Add ripples as annotations with this label" );
+  add_param( "RIPPLES" , "verbose" , "" , "Verbose output" );
+
+  add_table( "RIPPLES" , "CH" , "Channel-level ripple summaries" );
+  add_var( "RIPPLES" , "CH" , "N" , "Number of ripples" , VT_INTEGER );
+  add_var( "RIPPLES" , "CH" , "DENS" , "Ripple density (per minute of included signal)" , VT_REAL );
+  add_var( "RIPPLES" , "CH" , "MINS_TOT" , "Total signal duration (minutes)" , VT_REAL );
+  add_var( "RIPPLES" , "CH" , "MINS" , "Included signal duration, excluding edges (minutes)" , VT_REAL );
+  add_var( "RIPPLES" , "CH" , "SECS_TOT" , "Total signal duration (seconds)" , VT_REAL );
+  add_var( "RIPPLES" , "CH" , "SECS" , "Included signal duration, excluding edges (seconds)" , VT_REAL );
+  add_var( "RIPPLES" , "CH" , "NSEG" , "Number of contiguous segments" , VT_INTEGER );
+  add_var( "RIPPLES" , "CH" , "EMPTH" , "Empirical (Otsu) threshold, raw units [otsu]" , VT_REAL );
+  add_var( "RIPPLES" , "CH" , "EMPF" , "Empirical (Otsu) threshold, as percentile [otsu]" , VT_REAL );
+
+  add_table( "RIPPLES" , "CH,TH" , "Otsu between-class variance by threshold [otsu]" );
+  add_var( "RIPPLES" , "CH,TH" , "SIGMAB" , "Between-class variance" , VT_REAL );
+  add_var( "RIPPLES" , "CH,TH" , "F" , "Percentile corresponding to this threshold" , VT_REAL );
+
+  add_table( "RIPPLES" , "CH,N" , "Per-ripple output" );
+  add_var( "RIPPLES" , "CH,N" , "START" , "Start (seconds from EDF start)" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "STOP" , "Stop (seconds from EDF start)" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "MID" , "Midpoint: negative peak of the middle wave (seconds from EDF start)" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "START_SP" , "Start (sample index)" , VT_INTEGER );
+  add_var( "RIPPLES" , "CH,N" , "STOP_SP" , "Stop (sample index)" , VT_INTEGER );
+  add_var( "RIPPLES" , "CH,N" , "PCT" , "Magnitude percentile" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "FRQ" , "Frequency, from half-wave zero-crossings (Hz)" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "MAG" , "Raw magnitude" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "SP" , "Duration (sample points)" , VT_INTEGER );
+  add_var( "RIPPLES" , "CH,N" , "NHW" , "Number of half-waves" , VT_INTEGER );
+  add_var( "RIPPLES" , "CH,N" , "AMP" , "Maximum peak-to-peak amplitude" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "DUR" , "Duration (seconds)" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "SKEW" , "Skewness" , VT_REAL );
+  add_var( "RIPPLES" , "CH,N" , "KURT" , "Kurtosis" , VT_REAL );
+
+  //
 
   add_cmd( "trans" , "SO" , "Slow oscillation detection" );
   add_url( "SO" , "spindles-so/#so" );
@@ -6705,42 +6889,49 @@ void cmddefs_t::init()
   add_var( "SO" , "CH" , "SO_TH_NEG" , "Negative peak threshold [mag]" , VT_REAL );
   add_var( "SO" , "CH" , "SO_TH_P2P" , "Peak-to-peak threshold [mag]" , VT_REAL );
 
-  add_table( "SO" , "CH,E" , "Epoch-level statistics" );
-  add_var( "SO" , "CH,E" , "N" , "Number of SO detected" , VT_INTEGER );
-  add_var( "SO" , "CH,E" , "AMP_NEG" , "Mean negative peak amplitude" , VT_REAL );
-  add_var( "SO" , "CH,E" , "AMP_POS" , "Mean positive peak amplitude" , VT_REAL );
-  add_var( "SO" , "CH,E" , "AMP_P2P" , "Mean peak-to-peak SO amplitude" , VT_REAL );
-  add_var( "SO" , "CH,E" , "DUR" , "Mean SO duration" , VT_REAL );
-  add_var( "SO" , "CH,E" , "DUR_POS" , "Mean positive HW duration" , VT_REAL );
-  add_var( "SO" , "CH,E" , "DUR_NEG" , "Mean negative HW duration" , VT_REAL );
-  add_var( "SO" , "CH,E" , "TRANS" , "Mean SO transition time (sec)" , VT_REAL );
-  add_var( "SO" , "CH,E" , "TRANS_FREQ" , "Mean SO transition freq (Hz)" , VT_REAL );
-  add_var( "SO" , "CH,E" , "SLOPE_NEG1" , "Negative peak falling slope" , VT_REAL );
-  add_var( "SO" , "CH,E" , "SLOPE_NEG2" , "Negative peak rising slope" , VT_REAL );
-  add_var( "SO" , "CH,E" , "SLOPE_POS1" , "Positive peak rising slope" , VT_REAL );
-  add_var( "SO" , "CH,E" , "SLOPE_POS2" , "Positive peak falling slope" , VT_REAL );
-  add_var( "SO" , "CH,E" , "SLOPE" , "Negative peak rising slope" , VT_REAL );
-  
-  add_table( "SO" , "CH,N" , "Per-SO statistics" );
-  add_var( "SO" , "CH,N" , "AMP_NEG" , "Negative peak amplitude" , VT_REAL );  
-  add_var( "SO" , "CH,N" , "AMP_POS" , "Positive peak ampltiude" , VT_REAL );
-  add_var( "SO" , "CH,N" , "AMP_P2P" , "Peak-to-peak ampltiude" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "DUR" , "SO duration" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "DUR_NEG" , "SO HW1 duration" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "DUR_POS" , "SO HW2 duration" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "TRANS" , "SO transition (sec)" , VT_REAL );
-  add_var( "SO" , "CH,N" , "SLOPE_POS1" , "Positive peak rising slope" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "SLOPE_POS2" , "Positive peak falling slope" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "SLOPE_NEG1" , "Negative peak falling slope" , VT_REAL );
-  add_var( "SO" , "CH,N" , "SLOPE_NEG2" , "Negative peak rising slope" , VT_REAL );
-  add_var( "SO" , "CH,N" , "SLOPE" , "Negative peak rising slope" , VT_REAL );
-  add_var( "SO" , "CH,N" , "IDX_NEG" , "Negative peak sample index" , VT_INTEGER );
-  add_var( "SO" , "CH,N" , "IDX_POS" , "Positive peak sample index" , VT_INTEGER ); 
-  add_var( "SO" , "CH,N" , "START" , "Start of SO (in seconds elapsed from start of EDF)" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "START_IDX" , "Start of SO (in sample-point units)" , VT_INTEGER ); 
-  add_var( "SO" , "CH,N" , "STOP" , "Stop of SO (in seconds elapsed from start of EDF)" , VT_REAL ); 
-  add_var( "SO" , "CH,N" , "STOP_IDX" , "Stop of SO (in sample-point units)" , VT_INTEGER ); 
-  
+  // per-epoch and per-SO tables: shared by SO and by SPINDLES with the so option
+  for ( const std::string cmd : { "SO" , "SPINDLES" } )
+    {
+      add_table( cmd , "CH,E" , "Epoch-level statistics" );
+      add_var( cmd , "CH,E" , "N" , "Number of SO detected" , VT_INTEGER );
+      add_var( cmd , "CH,E" , "AMP_NEG" , "Mean negative peak amplitude" , VT_REAL );
+      add_var( cmd , "CH,E" , "AMP_POS" , "Mean positive peak amplitude" , VT_REAL );
+      add_var( cmd , "CH,E" , "AMP_P2P" , "Mean peak-to-peak SO amplitude" , VT_REAL );
+      add_var( cmd , "CH,E" , "DUR" , "Mean SO duration" , VT_REAL );
+      add_var( cmd , "CH,E" , "DUR_POS" , "Mean positive HW duration" , VT_REAL );
+      add_var( cmd , "CH,E" , "DUR_NEG" , "Mean negative HW duration" , VT_REAL );
+      add_var( cmd , "CH,E" , "TRANS" , "Mean SO transition time (sec)" , VT_REAL );
+      add_var( cmd , "CH,E" , "TRANS_FREQ" , "Mean SO transition freq (Hz)" , VT_REAL );
+      add_var( cmd , "CH,E" , "SLOPE_NEG1" , "Negative peak falling slope" , VT_REAL );
+      add_var( cmd , "CH,E" , "SLOPE_NEG2" , "Negative peak rising slope" , VT_REAL );
+      add_var( cmd , "CH,E" , "SLOPE_POS1" , "Positive peak rising slope" , VT_REAL );
+      add_var( cmd , "CH,E" , "SLOPE_POS2" , "Positive peak falling slope" , VT_REAL );
+      add_var( cmd , "CH,E" , "SLOPE" , "Negative peak rising slope" , VT_REAL );
+
+      add_table( cmd , "CH,N" , "Per-SO statistics" );
+      add_var( cmd , "CH,N" , "AMP_NEG" , "Negative peak amplitude" , VT_REAL );
+      add_var( cmd , "CH,N" , "AMP_POS" , "Positive peak ampltiude" , VT_REAL );
+      add_var( cmd , "CH,N" , "AMP_P2P" , "Peak-to-peak ampltiude" , VT_REAL );
+      add_var( cmd , "CH,N" , "DUR" , "SO duration" , VT_REAL );
+      add_var( cmd , "CH,N" , "DUR_NEG" , "SO HW1 duration" , VT_REAL );
+      add_var( cmd , "CH,N" , "DUR_POS" , "SO HW2 duration" , VT_REAL );
+      add_var( cmd , "CH,N" , "TRANS" , "SO transition (sec)" , VT_REAL );
+      add_var( cmd , "CH,N" , "TRANS_FREQ" , "SO transition frequency (Hz)" , VT_REAL );
+      add_var( cmd , "CH,N" , "SO" , "Wave classified as an SO (vs delta wave)" , VT_BOOLEAN );
+      add_var( cmd , "CH,N" , "DELTA" , "Wave classified as a delta wave (vs SO)" , VT_BOOLEAN );
+      add_var( cmd , "CH,N" , "SLOPE_POS1" , "Positive peak rising slope" , VT_REAL );
+      add_var( cmd , "CH,N" , "SLOPE_POS2" , "Positive peak falling slope" , VT_REAL );
+      add_var( cmd , "CH,N" , "SLOPE_NEG1" , "Negative peak falling slope" , VT_REAL );
+      add_var( cmd , "CH,N" , "SLOPE_NEG2" , "Negative peak rising slope" , VT_REAL );
+      add_var( cmd , "CH,N" , "SLOPE" , "Negative peak rising slope" , VT_REAL );
+      add_var( cmd , "CH,N" , "IDX_NEG" , "Negative peak sample index" , VT_INTEGER );
+      add_var( cmd , "CH,N" , "IDX_POS" , "Positive peak sample index" , VT_INTEGER );
+      add_var( cmd , "CH,N" , "START" , "Start of SO (in seconds elapsed from start of EDF)" , VT_REAL );
+      add_var( cmd , "CH,N" , "START_IDX" , "Start of SO (in sample-point units)" , VT_INTEGER );
+      add_var( cmd , "CH,N" , "STOP" , "Stop of SO (in seconds elapsed from start of EDF)" , VT_REAL );
+      add_var( cmd , "CH,N" , "STOP_IDX" , "Stop of SO (in sample-point units)" , VT_INTEGER );
+    }
+
   add_table( "SO" , "CH,CH2,SP" , "SO time-locked signal averaging [tl]" );
   add_var( "SO" , "CH,CH2,SP" , "SOTL" , "SO time-locked signal average" , VT_REAL );
 
@@ -6771,7 +6962,11 @@ void cmddefs_t::init()
 
   add_param( "COH" , "sr" , "125" , "Set sample rate (i.e. if different for some channels)" );
   add_param( "COH" , "spectrum" , "" , "Show full coherence spectra as well as bands" );
-  add_param( "COH" , "max" , "50" , "Upper frequency for spectra" );
+  add_param( "COH" , "max" , "50" , "Upper frequency for spectra (default 20)" );
+  add_param( "COH" , "min" , "0.5" , "Lower frequency for spectra (default: no lower limit)" );
+  add_param( "COH" , "segment-sec" , "4" , "Welch segment length in seconds (default 4)" );
+  add_param( "COH" , "segment-inc" , "2" , "Welch segment overlap in seconds (default 2; must be < segment-sec)" );
+  add_param( "COH" , "hann" , "" , "Use a Hann taper (default: 50% Tukey)" );
   add_param( "COH" , "epoch" , "" , "Show per-epoch coherence" );
   add_param( "COH" , "epoch-spectrum" , "" , "Show per-epoch full coherence spectra" );
 
@@ -6785,6 +6980,8 @@ void cmddefs_t::init()
   add_var( "COH" , "F,CH1,CH2" , "ICOH" , "Imaginary coherence" , VT_REAL );
   add_var( "COH" , "F,CH1,CH2" , "LCOH" , "Lagged coherence" , VT_REAL );
   add_var( "COH" , "F,CH1,CH2" , "CSPEC" , "Cross-spectrum in dB" , VT_REAL );
+  add_var( "COH" , "F,CH1,CH2" , "RCOH" , "Real part of coherency (with ICOH, the complex coherency)" , VT_REAL );
+  add_var( "COH" , "F,CH1,CH2" , "PHASE" , "Cross-spectral phase, radians (+ = CH1 ahead)" , VT_REAL );
 
   add_table( "COH" , "B,CH1,CH2,E" , "Epoch-level band coherence" );
   add_var( "COH" , "B,CH1,CH2,E" , "COH" , "Magnitude-squared coherence" , VT_REAL );
@@ -6796,6 +6993,8 @@ void cmddefs_t::init()
   add_var( "COH" , "CH1,CH2,E,F" , "ICOH" , "Imaginary coherence" , VT_REAL );
   add_var( "COH" , "CH1,CH2,E,F" , "LCOH" , "Lagged coherence" , VT_REAL );
   add_var( "COH" , "CH1,CH2,E,F" , "CSPEC" , "Cross-spectrum in dB" , VT_REAL );
+  add_var( "COH" , "CH1,CH2,E,F" , "RCOH" , "Real part of coherency" , VT_REAL );
+  add_var( "COH" , "CH1,CH2,E,F" , "PHASE" , "Cross-spectral phase, radians (+ = CH1 ahead)" , VT_REAL );
 
   // as these files can get large...
   set_compressed( "COH" , tfac_t( "CH1,CH2,B,E" ) );
@@ -6815,22 +7014,26 @@ void cmddefs_t::init()
             "useful for directionality analyses that are more robust than raw phase "
             "differences at a single frequency." );
 
-  add_param( "PSI" , "sig" , "C3,C4" , "Restrict analysis to these channels (all-by-all pairs)" );
+  add_param( "PSI" , "sig" , "C3,C4" , "Channels to analyse (required; all-by-all pairs)" );
   add_param( "PSI" , "epoch" , "" , "Epoch level analysis" );
 
-  add_param( "PSI" , "f" , "3" , "Frequency center(s)" );
-  add_param( "PSI" , "f-lwr" , "3" , "Lower frequency range" );
-  add_param( "PSI" , "f-upr" , "25" , "Upper frequency range" );
-  add_param( "PSI" , "w" , "5" , "Window width (Hz)" );
-  add_param( "PSI" , "r" , "1" , "Window increment (Hz)" );
+  add_param( "PSI" , "f" , "3" , "Frequency center(s); band is f-w to f+w" );
+  add_param( "PSI" , "f-lwr" , "3" , "Lower band edge(s), or first center frequency if r is given" );
+  add_param( "PSI" , "f-upr" , "25" , "Upper band edge(s), or last center frequency if r is given" );
+  add_param( "PSI" , "w" , "5" , "With f: band half-width (Hz, default 3); with f-lwr/f-upr/r: full band width (Hz)" );
+  add_param( "PSI" , "r" , "1" , "Step between center frequencies (Hz), with f-lwr/f-upr/w" );
+  add_param( "PSI" , "eplen" , "4" , "Block length (seconds) for cross-spectra and jackknife" );
+  add_param( "PSI" , "seglen" , "2" , "Welch segment length (seconds; default eplen/2)" );
+  add_param( "PSI" , "double-entry" , "T" , "Report pairwise PSI for both CH1,CH2 and CH2,CH1" );
+  add_param( "PSI" , "verbose" , "" , "Also report raw PSI, SD and absolute (APSI) metrics" );
 
   add_table( "PSI" , "F" , "Phase-slope index parameters" );
   add_var( "PSI" , "F" , "F1" , "Lower frequency bound" , VT_REAL );
   add_var( "PSI" , "F" , "F2" , "Upper frequency bound" , VT_REAL );
-  add_var( "PSI" , "F" , "NF" , "NUmber of frequency bins" , VT_INTEGER );
+  add_var( "PSI" , "F" , "NF" , "Number of frequency bins" , VT_INTEGER );
 
   add_table( "PSI" , "F,CH" , "Net (single-channel) Phase-slope index parameters" );
-  add_var( "PSI" , "F,CH" , "PSI" , "Net Phase-slope index, normalized" , VT_REAL );
+  add_var( "PSI" , "F,CH" , "PSI" , "Net Phase-slope index, normalized (+ve = net sender)" , VT_REAL );
   add_var( "PSI" , "F,CH" , "PSI_RAW" , "Net Phase-slope index, raw" , VT_REAL );
   add_var( "PSI" , "F,CH" , "STD" , "Net Phase-slope index, SD" , VT_REAL );
   add_var( "PSI" , "F,CH" , "APSI" , "Absolute net phase-slope index, normalized" , VT_REAL );
@@ -6838,7 +7041,7 @@ void cmddefs_t::init()
   add_var( "PSI" , "F,CH" , "ASTD" , "Absolute net phase-slope index, SD" , VT_REAL );
 
   add_table( "PSI" , "F,CH1,CH2" , "Pairwise Phase-slope index parameters" );
-  add_var( "PSI" , "F,CH1,CH2" , "PSI" , "Phase-slope index, normalized" , VT_REAL );
+  add_var( "PSI" , "F,CH1,CH2" , "PSI" , "Phase-slope index, normalized (+ve = CH1 leads CH2)" , VT_REAL );
   add_var( "PSI" , "F,CH1,CH2" , "PSI_RAW" , "Phase-slope index, raw" , VT_REAL );
   add_var( "PSI" , "F,CH1,CH2" , "STD" , "Phase-slope index, SD" , VT_REAL );
 
@@ -6856,42 +7059,6 @@ void cmddefs_t::init()
   set_compressed( "PSI" , tfac_t( "E,F,CH1,CH2" ) );
 
   //
-  // SYNC
-  //
-
-  add_cmd( "exp" , "SYNC" , "Global phase synchrony" , true );
-  add_url( "SYNC" , "cross-signal-analysis/#sync" );
-  add_verb( "SYNC" ,
-            "SYNC estimates multichannel phase synchrony using the Kuramoto order "
-            "parameter (KOP). Unlike pairwise methods such as IPC, XCORR, or "
-            "TSYNC, it collapses across a set of channels to summarize how tightly "
-            "their phases align as a group.\n\n"
-            "Two methods are available. In fft mode, SYNC computes a per-epoch FFT "
-            "for each channel and derives KOP at each frequency bin from the phase "
-            "angles. In the filter-Hilbert mode, it band-pass filters the full "
-            "signals in one or more frequency bands, extracts analytic phase, and "
-            "then summarizes the mean KOP within each epoch. The Hilbert path can "
-            "also add new KOP signals back into the EDF." );
-  
-  add_param( "SYNC" , "sig" , "C3,C4" , "Restrict analysis to these channels" );
-  add_param( "SYNC" , "fft" , "" , "Use per-epoch FFT phase instead of filter-Hilbert phase" );
-  add_param( "SYNC" , "min" , "0.5" , "Lower frequency bound for fft mode" );
-  add_param( "SYNC" , "max" , "20" , "Upper frequency bound for fft mode" );
-  add_param( "SYNC" , "f-lwr" , "0.5" , "Lower bound(s) of Hilbert frequency bands" );
-  add_param( "SYNC" , "f-upr" , "4" , "Upper bound(s) of Hilbert frequency bands" );
-  add_param( "SYNC" , "f" , "10" , "Center frequency or frequencies for Hilbert mode" );
-  add_param( "SYNC" , "w" , "3" , "Band half-width or sliding-band width for Hilbert mode" );
-  add_param( "SYNC" , "r" , "1" , "Step size when constructing sliding Hilbert bands" );
-  add_param( "SYNC" , "tw" , "1" , "FIR transition width for Hilbert filtering" );
-  add_param( "SYNC" , "ripple" , "0.025" , "FIR ripple for Hilbert filtering" );
-  add_param( "SYNC" , "tag" , "KOP" , "Prefix for new KOP channels added to the EDF" );
-  add_param( "SYNC" , "no-new-channels" , "" , "Do not add KOP channels back into the EDF" );
-
-  add_table( "SYNC" , "E,F" , "Epoch-wise analysis" );
-  add_var( "SYNC" , "E,F" , "KOP" , "Kuramoto order parameter for that epoch and frequency/frequency-band" , VT_REAL );
-  set_compressed( "SYNC" , tfac_t( "E,F" ) );
-
-  //
   // XCORR
   //
 
@@ -6905,14 +7072,15 @@ void cmddefs_t::init()
             "strongly. It can report delay estimates from whole-record averages, "
             "epoch-level analyses, and the full lag profile." );
 
-  add_param( "XCORR" , "sig" , "C3,C4" , "Restrict analysis to these channel" );
-  add_param( "XCORR" , "w" , "10" , "Restrict to window of +/- 10 seconds" );
-  add_param( "XCORR" , "verbose" , "10" , "Restrict to window of +/- 10 seconds" );
-  add_param( "XCORR" , "epoch" , "10" , "Epoch-level outputs" );
+  add_param( "XCORR" , "sig" , "C3,C4" , "Channels to analyse (required; at least two)" );
+  add_param( "XCORR" , "w" , "0.1" , "Maximum lag (seconds) either side of c for delay search (default 0 = no limit)" );
+  add_param( "XCORR" , "c" , "0" , "Center of the lag search window (seconds; +ve = CH1 leads)" );
+  add_param( "XCORR" , "verbose" , "" , "Write the epoch-averaged cross-correlation at each lag" );
+  add_param( "XCORR" , "epoch" , "" , "Also write per-epoch delays" );
 
   add_table( "XCORR" , "CH1,CH2" , "Pairwise outputs" );
-  add_var( "XCORR" , "CH1,CH2" , "D" , "Delay in seconds (+ve means CH1 lags CH2)" , VT_REAL );
-  add_var( "XCORR" , "CH1,CH2" , "S" , "Delay in samples" , VT_INTEGER );
+  add_var( "XCORR" , "CH1,CH2" , "D" , "Delay in seconds (+ve means CH1 leads CH2, as for PSI)" , VT_REAL );
+  add_var( "XCORR" , "CH1,CH2" , "S" , "Delay in samples (+ve means CH1 leads CH2, as for PSI)" , VT_INTEGER );
   add_var( "XCORR" , "CH1,CH2" , "D_MN" , "Delay in seconds, mean over epochs" , VT_REAL );
   add_var( "XCORR" , "CH1,CH2" , "S_MN" , "Delay in samples, mean over epochs" , VT_REAL );
   add_var( "XCORR" , "CH1,CH2" , "D_MD" , "Delay in seconds, median over epochs" , VT_REAL );
@@ -6920,32 +7088,10 @@ void cmddefs_t::init()
   
   add_table( "XCORR" , "CH1,CH2,D" , "Lag-wise x-corrs" );
   add_var( "XCORR" , "CH1,CH2,D" , "T" , "Lag time (seconds)" , VT_REAL );
-  add_var( "XCORR" , "CH1,CH2,D" , "XCORR" , "Cross correlation" , VT_REAL );
+  add_var( "XCORR" , "CH1,CH2,D" , "XCORR" , "Raw cross-correlation (sum of cross-products), mean over epochs" , VT_REAL );
 
   add_table( "XCORR" , "CH1,CH2,E" , "Epoch-wise outputs" );
-  add_var( "XCORR" , "CH1,CH2,E" , "D" , "Delay in seconds" , VT_REAL );
-
-  //
-  // TSYNC
-  //
-
-  add_cmd( "cc" , "TSYNC" , "Hilbert-based phase-delay synchrony" );
-  add_url( "TSYNC" , "cross-signal-analysis/#tsync" );
-  add_verb( "TSYNC" ,
-            "Estimate pairwise synchrony from Hilbert-derived phase and amplitude "
-            "signals.\n\n"
-            "Unlike XCORR, which works directly on the raw time series and searches "
-            "for the lag that maximizes cross-correlation, TSYNC assumes analytic "
-            "signals already exist (`*_ht_ph` and `*_ht_mag`) and then evaluates how "
-            "phase locking changes as one signal is shifted relative to the other. "
-            "Unlike IPC, which summarizes zero-lag phase coherence only, TSYNC "
-            "returns a lag profile of phase locking across a delay window." );
-  add_param( "TSYNC" , "sig" , "C3,C4" , "Explicit list of signal roots to analyze" );
-  add_param( "TSYNC" , "w" , "0.25" , "Half-window in seconds for delay estimation" );
-  add_param( "TSYNC" , "verbose" , "" , "Emit full delay profiles" );
-  add_param( "TSYNC" , "ht" , "" , "Use associated _ht_ph and _ht_mag signals (recommended mode)" );
-  add_table( "TSYNC" , "CH1,CH2,D" , "Lag-wise synchrony profiles" );
-  add_var( "TSYNC" , "CH1,CH2,D" , "PHL" , "Average phase-locking value at this lag" , VT_REAL );
+  add_var( "XCORR" , "CH1,CH2,E" , "D" , "Delay in seconds (+ve means CH1 leads CH2)" , VT_REAL );
 
   //
   // GP
@@ -6967,6 +7113,7 @@ void cmddefs_t::init()
   add_param( "GP" , "bic" , "20" , "Evaluate BIC up to this AR order" );
   add_param( "GP" , "f" , "1,25,20" , "Linear frequency grid: lower,upper,count" );
   add_param( "GP" , "f-log" , "1,25,20" , "Log-spaced frequency grid: lower,upper,count" );
+  add_param( "GP" , "reverse" , "" , "Fit to time-reversed data (true directed effects flip; mixing/SNR artefacts do not)" );
   add_table( "GP" , "CH1,CH2" , "Time-domain Granger summaries" );
   add_var( "GP" , "CH1,CH2" , "Y2X" , "Directed predictability from CH2 to CH1" , VT_REAL );
   add_var( "GP" , "CH1,CH2" , "X2Y" , "Directed predictability from CH1 to CH2" , VT_REAL );
@@ -7849,9 +7996,9 @@ void cmddefs_t::init()
   add_cmd( "cc" , "CC" , "Coupling and connectivity" );
   add_url( "CC" , "cc/#cc" );
   add_verb( "CC" ,
-            "Estimate wavelet- or Hilbert-based coupling and connectivity metrics, "
+            "Estimate wavelet-based coupling and connectivity metrics, "
             "including dPAC and wPLI.\n\n"
-            "CC constructs analytic representations in one or two frequency bands "
+            "CC constructs complex Morlet wavelet representations at one or two sets of frequencies "
             "and then evaluates either within-channel phase-amplitude coupling "
             "(dPAC) or cross-channel phase-lag connectivity (wPLI). It can scan "
             "across frequency grids, run permutation-based normalization, and emit "
@@ -7868,18 +8015,19 @@ void cmddefs_t::init()
   add_param( "CC" , "fc-range" , "1,20" , "Range of fc values" );
   add_param( "CC" , "num" , "10" , "Number of steps for fc-range" );
   add_param( "CC" , "linear" , "" , "Uniform ranged fc in linear space (versus log)" );
-  add_param( "CC" , "fc2-range" , "20,40" , "Range of fc2 values" );
+  add_param( "CC" , "fc-range2" , "20,40" , "Range of fc2 values (requires num2)" );
   add_param( "CC" , "fwhm-range" , "5,0.25" , "Range of fwhm values" );
-  add_param( "CC" , "fwhm2-range" , "5,0.25" , "Range of fwhm2 values" );
+  add_param( "CC" , "fwhm-range2" , "5,0.25" , "Range of fwhm2 values (requires num2)" );
+  add_param( "CC" , "num2" , "10" , "Number of steps for fc-range2 / fwhm-range2" );
   add_param( "CC" , "no-epoch-output" , "" , "Do not output epoch-level results" );
 
   add_table( "CC" , "CH1,CH2,F1,F2" , "Primary CC output" );
   add_var( "CC" , "CH1,CH2,F1,F2" , "CFC" , "Cross-frequency coupling 0/1" , VT_BOOLEAN );
   add_var( "CC" , "CH1,CH2,F1,F2" , "XCH" , "Cross-channel coupling 0/1" , VT_BOOLEAN );
-  add_var( "CC" , "CH1,CH2,F1,F2" , "wPLI" , "Weighted phase lag index" , VT_REAL );
-  add_var( "CC" , "CH1,CH2,F1,F2" , "wPLI_Z" , "Z-normalized weighted phase lag index" , VT_REAL );
-  add_var( "CC" , "CH1,CH2,F1,F2" , "dPAC" , "dPAC metric" , VT_REAL );
-  add_var( "CC" , "CH1,CH2,F1,F2" , "dPAC_Z" , "Z-normalized dPAC metric" , VT_REAL );
+  add_var( "CC" , "CH1,CH2,F1,F2" , "wPLI" , "Weighted phase lag index, pooled over all epochs" , VT_REAL );
+  add_var( "CC" , "CH1,CH2,F1,F2" , "wPLI_Z" , "Empirical Z of pooled wPLI vs pooled time-shift null" , VT_REAL );
+  add_var( "CC" , "CH1,CH2,F1,F2" , "dPAC" , "dPAC metric, pooled over all epochs" , VT_REAL );
+  add_var( "CC" , "CH1,CH2,F1,F2" , "dPAC_Z" , "Empirical Z of pooled dPAC vs pooled time-shift null" , VT_REAL );
 
   add_table( "CC" , "E,CH1,CH2,F1,F2" , "Epoch-level CC output" );
   add_var( "CC" , "E,CH1,CH2,F1,F2" , "CFC" , "Cross-frequency coupling 0/1" , VT_BOOLEAN );
@@ -8971,8 +9119,10 @@ void cmddefs_t::init()
   add_param( "HRV" , "rp-w" , "0.02" , "Median-filter window for the R-peak detector" );
 
   add_table( "HRV" , "CH" , "Whole-trace or epoch-summarized HRV metrics" );
-  add_var( "HRV" , "CH" , "IMPUTED" , "Number of imputed RR intervals" , VT_INTEGER );
+  add_var( "HRV" , "CH" , "IMPUTED" , "Proportion of imputed RR intervals" , VT_REAL );
   add_var( "HRV" , "CH" , "P_INV" , "Estimated probability that the ECG is inverted" , VT_REAL );
+  add_var( "HRV" , "CH" , "ORDER_INV" , "Proportion of beats whose trough precedes the peak (inversion evidence)" , VT_REAL );
+  add_var( "HRV" , "CH" , "POLARITY_CONF" , "Confidence in the ECG polarity call (0-1)" , VT_REAL );
   add_var( "HRV" , "CH" , "INV" , "0/1 flag indicating ECG inversion" , VT_BOOLEAN );
   add_var( "HRV" , "CH" , "NP" , "Number of retained R-peaks" , VT_INTEGER );
   add_var( "HRV" , "CH" , "NP_TOT" , "Total number of R-peaks before exclusions or summarization" , VT_INTEGER );
@@ -8992,8 +9142,10 @@ void cmddefs_t::init()
   add_var( "HRV" , "CH" , "LF2HF" , "Low-to-high frequency power ratio" , VT_REAL );
 
   add_table( "HRV" , "CH,E" , "Epoch-level HRV metrics [epoch]" );
-  add_var( "HRV" , "CH,E" , "IMPUTED" , "Number of imputed RR intervals" , VT_INTEGER );
+  add_var( "HRV" , "CH,E" , "IMPUTED" , "Proportion of imputed RR intervals" , VT_REAL );
   add_var( "HRV" , "CH,E" , "P_INV" , "Estimated probability that the ECG is inverted" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "ORDER_INV" , "Proportion of beats whose trough precedes the peak (inversion evidence)" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "POLARITY_CONF" , "Confidence in the ECG polarity call (0-1)" , VT_REAL );
   add_var( "HRV" , "CH,E" , "INV" , "0/1 flag indicating ECG inversion" , VT_BOOLEAN );
   add_var( "HRV" , "CH,E" , "NP" , "Number of retained R-peaks" , VT_INTEGER );
   add_var( "HRV" , "CH,E" , "RR" , "Mean RR interval" , VT_REAL );
@@ -9428,6 +9580,38 @@ void cmddefs_t::init()
   add_var( "LM" , "TYPE,EVENT" , "PLM" , "PLM flag (final-event rows)" , VT_BOOLEAN );
   add_var( "LM" , "TYPE,EVENT" , "STAGE" , "Sleep stage at onset" , VT_TEXT );
   add_var( "LM" , "TYPE,EVENT" , "STATE" , "Sleep state at onset (W/S)" , VT_TEXT );
+  add_var( "LM" , "TYPE,EVENT" , "SIG" , "Channel label [COMP]" , VT_TEXT );
+  add_var( "LM" , "TYPE,EVENT" , "DETECTOR" , "Detector used [COMP/LM]" , VT_TEXT );
+  add_var( "LM" , "TYPE,EVENT" , "GRAMMAR" , "Event grammar (WASM2016) [COMP/LM]" , VT_TEXT );
+  add_var( "LM" , "TYPE,EVENT" , "MODE" , "Channel mode [LM]" , VT_TEXT );
+  add_var( "LM" , "TYPE,EVENT" , "BASE" , "Baseline level B(t) at onset [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "SCALE" , "Noise scale S(t) at onset [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "ON_THR" , "Onset threshold at onset [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "OFF_THR" , "Offset threshold at onset [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "PEAK" , "Maximum rectified amplitude [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "PEAK_EXC" , "Maximum excursion above baseline (y - B) [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "PEAK_Z" , "Maximum scaled excursion (y - B)/S [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "MORPH" , "Maximum 0.5 s window-median excursion [COMP]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "QC_BASE_HIGH" , "Baseline flagged as high [COMP/LM]" , VT_BOOLEAN );
+  add_var( "LM" , "TYPE,EVENT" , "NCOMP" , "Number of contributing components [LM]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "COMP_IDS" , "IDs of contributing components [LM]" , VT_TEXT );
+  add_var( "LM" , "TYPE,EVENT" , "N_L" , "Number of left-leg components [LM] or events [SEQ]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "N_R" , "Number of right-leg components [LM] or events [SEQ]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "N_B" , "Number of bilateral events [SEQ]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "N_LEG" , "Number of single-channel (LEG) events [SEQ]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "SEQ" , "PLM sequence ID (if in a sequence) [LM]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "SEQ_POS" , "Position within the PLM sequence (1-based) [LM]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "SEQ_N" , "Length of the PLM sequence [LM]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_PREV" , "Inter-movement interval to previous CLM (s) [LM]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_NEXT" , "Inter-movement interval to next CLM (s) [LM]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "PEAK_EXC_MAX" , "Maximum PEAK_EXC across components [LM]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "PEAK_Z_MAX" , "Maximum PEAK_Z across components [LM]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "N" , "Number of events in the sequence [SEQ]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_N" , "Number of IMIs in the sequence [SEQ]" , VT_INTEGER );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_MEAN" , "Mean IMI within the sequence (s) [SEQ]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_SD" , "SD of IMIs within the sequence (s) [SEQ]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_MIN" , "Minimum IMI within the sequence (s) [SEQ]" , VT_REAL );
+  add_var( "LM" , "TYPE,EVENT" , "IMI_MAX" , "Maximum IMI within the sequence (s) [SEQ]" , VT_REAL );
 
   //
   // DESAT
@@ -9597,6 +9781,9 @@ void cmddefs_t::init()
   add_var( "RESP-LINK" , "" , "TEMPLATE_DROP"     , "Template baseline-to-nadir drop magnitude (%)" , VT_REAL );
   add_var( "RESP-LINK" , "" , "DROP_MEAN"         , "Mean linked desaturation magnitude across linked events (%)" , VT_REAL );
   add_var( "RESP-LINK" , "" , "DELAY_MEAN"        , "Mean event-end to nadir delay across linked events (seconds)" , VT_REAL );
+  for ( const std::string r : { "NO_SEG" , "BAD_BASE_WINDOW" , "BAD_NADIR_WINDOW" , "NO_BASELINE" , "NO_NADIR" ,
+				"NO_RECOVERY" , "ARTIFACT_BETWEEN" , "DROP_LT_TH" , "NADIR_PRE_END" , "UNLINKED" } )
+    add_var( "RESP-LINK" , "" , "REJECT_" + r , "Number of events not linked, reason: " + r , VT_INTEGER );
 
   add_table( "RESP-LINK" , "TPL" , "Learned event-centered template profile" );
   add_var( "RESP-LINK" , "TPL" , "T"      , "Time relative to respiratory event end (seconds)" , VT_REAL );

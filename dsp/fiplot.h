@@ -38,7 +38,7 @@ struct fiplot_t
             double threshold, bool normalize, bool log_power,
             double t_lwr, double t_upr, double t_inc, bool by_cycles,
             double f_lwr, double f_upr, double f_inc, int wavelet_cycles, bool logspace = true,
-            bool verbose = false, bool pattern_spectrum = false );
+            bool verbose = false );
 };
 
 #endif

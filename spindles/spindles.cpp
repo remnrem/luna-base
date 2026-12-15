@@ -29,7 +29,6 @@ int  prune_n;
 
 #include "spindles.h"
 #include "mspindles.h"
-#include "plot-spindles.h"
 #include "propag.h"
 #include "dynamics/qdynam.h"
 #include "dynamics/evtdyn.h"
@@ -545,7 +544,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
   // Draw spindles
   //
 
-  bool spindle_pdf = param.has( "pdf" );
   
 
 
@@ -963,8 +961,12 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	      // if just estimating thresholds, we should skip the actual spindle detection part
 	      // go on to next frequency/channel
 
-	      if ( ! use_empirical_thresholds ) 
-		continue;
+	      if ( ! use_empirical_thresholds )
+		{
+		  // close the F level (normally done at the end of this loop body)
+		  writer.unlevel( globals::freq_strat );
+		  continue;
+		}
 	      
 	    }
 	
@@ -2502,21 +2504,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 
 
 	  //
-	  // plot spindles?  
-	  //
-	  
-	  if ( spindle_pdf && some_data )
-	    {
-	      std::string analysis_label = "wavelet-" + Helper::dbl2str(frq[fi]) ;
-	      std::string fname = param.value( "pdf" ) + "-" + signals.label(s) + "-" + analysis_label + ".pdf";
-	      logger << "  writing PDF of spindle traces to " << fname << "\n";
-	      std::map<uint64_t,double> avgmap;
-	      for (int j=0;j<averaged.size();j++) avgmap[ (*tp)[j] ] = averaged[j] ;
-	      draw_spindles( edf , param , fname , signals(s) , spindles, &avgmap );
-	    }
-
-	  
-	  //
 	  // output: time-locked signal averaging 
 	  //
 	  
@@ -3114,7 +3101,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
   if ( do_prop ) 
     {
 
-      props.regional( 1 );
       
       const double w = 1.0; // 1 sec window
 
@@ -3225,8 +3211,6 @@ annot_t * spindle_wavelet( edf_t & edf , param_t & param )
 	  // some output
 	  mspindles.output( signals , merge_annot );
 	  
-	  // plot merged spindles? (not implemented / ignore ) 
-	  mspindles.plot( "mspindles.pdf" );
 	}
 
     }

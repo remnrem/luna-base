@@ -25,11 +25,12 @@
 
 #include "db/db.h"
 #include "helper/logger.h"
-#include "dsp/hilbert.h"
 #include "edf/slice.h"
 #include "miscmath/crandom.h"
 #include "cwt/cwt.h"
 #include "stats/matrix.h"
+#include <limits>
+#include <cmath>
 
 extern writer_t writer;
 
@@ -87,90 +88,19 @@ void dsptools::connectivity_coupling( edf_t & edf , param_t & param )
   // TF-decomposition approach
   //
   
-  bool use_hilbert = param.has( "hilbert" );
-   
+  if ( param.has( "hilbert" ) )
+    Helper::halt( "CC hilbert mode has been removed: use wavelets (fc/fwhm, or fc-range/fwhm-range with num)" );
+
   bool do_pac = param.has( "pac" );
   
   bool do_xch = param.has( "xch" );
   
   bool do_xpac = param.has( "xpac" );
-    
 
-      
   //
-  // filter-Hilbert approach
+  // Wavelet parameters
   //
 
-  if ( use_hilbert )
-    {
-
-      double w = param.requires_dbl( "w" );
-	    
-      std::vector<double> lf0 = param.dblvector( "lwr" );
-      std::vector<freq_range_t> fb1;
-      
-      if ( lf0.size() < 1 || lf0.size() > 3 ) Helper::halt( "expecting lwr to have 1, 2 or 3 values (start,end,step), but found " + Helper::int2str( (int)lf0.size() ) );
-      if ( lf0.size() == 1 ) lf0.push_back( lf0[0] );
-      if ( lf0.size() == 2 ) lf0.push_back( 1 );
-      if ( lf0[0] - w < 0 ) Helper::halt( "lwr start (" + Helper::dbl2str( lf0[0] ) + ") minus w (" + Helper::dbl2str( w ) + ") must not be negative" );
-      for (double v = lf0[0] ; v <= lf0[1] ; v += lf0[2] )
-	fb1.push_back( freq_range_t( v-w , v+w ) );
-      
-      // optional, second freq. range
-
-      std::vector<freq_range_t> fb2; // used for cross-frequency (PAC) measures
-      if ( param.has( "upr" ) )
-	{
-	  std::vector<double> uf0 = param.dblvector( "upr" );
-
-	  if ( uf0.size() == 1 ) uf0.push_back( uf0[0] );
-	  
-	  if ( uf0.size() < 1 || uf0.size() > 3 ) Helper::halt( "expecting upr to have 1, 2 or 3 values (start,end,step), but found " + Helper::int2str( (int)uf0.size() ) );
-
-	  if ( lf0[0] > lf0[1] ) Helper::halt( "bad format for lwr: start (" + Helper::dbl2str( lf0[0] ) + ") is greater than end (" + Helper::dbl2str( lf0[1] ) + ")" );
-	  
-	  if ( uf0.size() == 2 ) uf0.push_back( 1 );
-	  
-	  if ( uf0[0] > uf0[1] ) Helper::halt( "bad format for upr: start (" + Helper::dbl2str( uf0[0] ) + ") is greater than end (" + Helper::dbl2str( uf0[1] ) + ")" );
-	  
-	  if ( uf0[0] - w < 0 ) Helper::halt( "upr start (" + Helper::dbl2str( uf0[0] ) + ") minus w (" + Helper::dbl2str( w ) + ") must not be negative" );
-	  
-	  for (double v = uf0[0] ; v <= uf0[1] ; v += uf0[2] )
-	    fb2.push_back( freq_range_t( v-w , v+w ) );
-	}
-
-
-      // require at least 4 Hz separation between 
-      //      double a2c_frq_gap = param.has( "pac-gap" ) ? param.require_dbl( "pac-gap" ) : 0 ; 
-
-      // filter parameters
-            
-      double ripple = param.has( "ripple" ) ? param.requires_dbl( "ripple" ) : 0.05;
-      
-      double tw = param.has( "tw" ) ? param.requires_dbl( "tw" ) : 2 ;
-
-      // output
-      bool epoch_level_output = ! param.has( "no-epoch-output" );
-      
-      // do it
-      
-      conncoupl_t cc( edf , signals , Fs[0] ,
-		      fb1 , fb2 , 
-		      ripple, tw , 
-		      nreps ,
-		      epoch_sec ,
-		      do_pac , do_xch , do_xpac ,
-		      epoch_level_output );
-
-
-    }
-  
-  
-  //
-  // OR Wavelet parameters
-  //
-
-  if ( ! use_hilbert )
     {
     
       // for cross-channel connectivity
@@ -300,15 +230,6 @@ void conncoupl_t::setup()
 	  //for (int si2=0;si2<signals.size();si2++)
 	  {
 	    
-	    if ( use_hilbert )
-	      for (int f=0;f<fint1.size();f++)
-		{
-		  s1.push_back( si1 ); s2.push_back( si2 );
-		  f1.push_back( str( fint1[f] ) ); f2.push_back( str( fint1[f] ) ); 
-		  cfc.push_back( false );
-		  xch.push_back( true );
-		}
-	    else
 	      for (int f=0;f<fc1.size();f++)
 		{
 		  s1.push_back( si1 ); s2.push_back( si2 );
@@ -329,18 +250,6 @@ void conncoupl_t::setup()
     {
       for (int si1=0;si1<signals.size();si1++)
 	{
-	  if ( use_hilbert )
-	    for (int fi1=0;fi1<fint1.size();fi1++)
-	      for (int fi2=0;fi2<fint2.size();fi2++)
-		{
-		  if ( fint1[fi1] < fint2[fi2] )
-		    {
-		      s1.push_back( si1 ); s2.push_back( si1 );
-		      f1.push_back( str( fint1[fi1] ) ); f2.push_back( str( fint2[fi2] ) ); 
-		      cfc.push_back( true ); xch.push_back( false );
-		    }
-		}
-	  else
 	    for (int fi1=0;fi1<fc1.size();fi1++)
 	      for (int fi2=0;fi2<fc2.size();fi2++)
 		{
@@ -362,18 +271,6 @@ void conncoupl_t::setup()
 	for (int si2=0;si2<signals.size();si2++) // need to do all pairs i-j as well as j-i 
 	  {
 	    if ( si1 == si2 ) continue; // alreadt done within-channel CFC
-	    if ( use_hilbert )
-	      for (int fi1=0;fi1<fint1.size();fi1++)
-		for (int fi2=0;fi2<fint2.size();fi2++)
-		  {
-		    if ( fint1[fi1] < fint2[fi2] )
-		      {
-			s1.push_back( si1 ); s2.push_back( si2 );
-			f1.push_back( str( fint1[fi1] ) ); f2.push_back( str( fint2[fi2] ) ); 
-			cfc.push_back( true ); xch.push_back( true );
-		      }
-		  }
-	    else
 	      for (int fi1=0;fi1<fc1.size();fi1++)
 		for (int fi2=0;fi2<fc2.size();fi2++)
 		  {
@@ -403,14 +300,7 @@ void conncoupl_t::pre_calc()
   // get all unique frequencies/intervals
   // (using strings to avoid floating point equalities)    
 
-  if ( use_hilbert )
-    {
-      for ( int i = 0 ; i < fint1.size() ; i++ )
-	fmap[ str( fint1[i] ) ] = fint1[i];
-      for ( int i = 0 ; i < fint2.size() ; i++ )
-	fmap[ str( fint2[i] ) ] = fint2[i];
-    }
-  else // wavelet (just use first slot of freq_range_t for Fc, second slot for FWHM)
+  // wavelets: first slot of freq_range_t for Fc, second slot for FWHM
     {
       for ( int i = 0 ; i < fc1.size() ; i++ )
 	fmap[ str( freq_range_t( fc1[i] , fwhm1[i] ) ) ] = freq_range_t( fc1[i] , fwhm1[i] ) ;
@@ -518,8 +408,7 @@ void conncoupl_t::pre_calc()
       // get wavelets per channel across all frequencies
       //
       
-      if ( ! use_hilbert )
-	{
+      {
 
 	  //
 	  // Initialize CWT
@@ -587,16 +476,6 @@ void conncoupl_t::pre_calc()
 	}
 	  
       
-      // 	      // hilbert
-      // double freq_lwr = ff->second.first;
-	  //	      double freq_upr = ff->second.second;	
-      
-	  // if ( use_hilbert )
-	  //   {
-	  //     hilbert_t hilbert( *d , sr , freq_lwr , freq_upr , ripple , tw , true );
-	  //     // TODO: store
-	  //     //a[ ec ][ s ][ label ] = hilbert.get_complex();	      
-	  //   }
 
       
       
@@ -618,7 +497,7 @@ void conncoupl_t::pre_calc()
 void conncoupl_t::calc()
 {
 
-  // at this point, for each epoch/signal we have real/imag parts of the signal (from wavelet or filter-Hilbert)
+  // at this point, for each epoch/signal we have real/imag parts of the signal (from wavelets)
   // for each signal for each frequency/interval in both f1 and f2
   
   // across channel, consider all f1-f1 cross-channel pairings (for wPLI)
@@ -641,8 +520,23 @@ void conncoupl_t::calc()
   results[ "wPLI" ] = conncoupl_res_t( ne , nt );
   results[ "dPAC" ] = conncoupl_res_t( ne , nt );
   //  results[ "dPAC_PHASE" ] = conncoupl_res_t( ne , nt );
-  
-  
+
+  //
+  // Whole-recording (pooled) accumulators: rather than averaging
+  // per-epoch statistics (and per-epoch Z-scores), we accumulate the
+  // unnormalized sums that define each statistic across all epochs,
+  // for both the observed data and each null replicate (using the
+  // same within-epoch circular shifts), and form the whole-recording
+  // statistic and its empirical Z from these pooled sums.
+  //
+  //  dPAC : complex sum over all samples of ( exp(i.phase) - epoch-mean ) * amp^2
+  //  wPLI : stored as dcomp( sum Im(Sxy) , sum |Im(Sxy)| )
+  //
+
+  std::vector<dcomp> pooled_obs( nt , dcomp(0,0) );
+  std::vector<std::vector<dcomp> > pooled_null( nt , std::vector<dcomp>( nreps , dcomp(0,0) ) );
+  double pooled_n = 0;
+
   //
   // For each epoch
   //
@@ -732,7 +626,9 @@ void conncoupl_t::calc()
 	      
 	      for (int i=0; i<es_pts; i++)
 		dPAC += ( ph[i] - debias_term ) * mag[i] ;
-	      
+
+	      pooled_obs[t] += dPAC;
+
 	      dPAC /= dcomp( es_pts , 0 );
 
 	      double obs_dPAC = abs( dPAC );
@@ -757,7 +653,9 @@ void conncoupl_t::calc()
 		  
 		  for (int i=0; i<es_pts; i++)
 		    perm_dPAC += ( ph[i] - debias_term ) * mag[ sh[i] ] ;
-		  
+
+		  pooled_null[t][r] += perm_dPAC;
+
 		  perm_dPAC /= dcomp( es_pts , 0 );
 		  
 		  null_stats[r] = abs( perm_dPAC );
@@ -824,7 +722,9 @@ void conncoupl_t::calc()
 		}
 	      
 	      double wPLI = abs( numer / (double)np ) / ( denom / (double)np );
-	      
+
+	      pooled_obs[t] += dcomp( numer , denom );
+
 	      results[ "wPLI" ].stats( e , t ) = wPLI;
 
 	    }
@@ -909,8 +809,10 @@ void conncoupl_t::calc()
 		  //
 
 		  double wPLI = abs( wPLI_numer / (double)es_pts ) / ( wPLI_denom / (double)es_pts );
-		  
+
 		  null_stats[ r ] = wPLI ;
+
+		  pooled_null[t][r] += dcomp( wPLI_numer , wPLI_denom );
 
 		}
 	      
@@ -947,52 +849,63 @@ void conncoupl_t::calc()
 
       
   //
-  // Average results over epochs, and report results
+  // Whole-recording statistics, from sums pooled over epochs (see above);
+  // the empirical Z is versus the pooled null replicates
   //
 
-  Data::Vector<double> mean_s_wPLI = Statistics::mean( results[ "wPLI" ].stats );
-  Data::Vector<double> mean_s_dPAC = Statistics::mean( results[ "dPAC" ].stats );
+  pooled_n = (double)ne * (double)es_pts;
 
-  Data::Vector<double> mean_z_wPLI, mean_z_dPAC;
-  if ( nreps )
+  // pooled statistic from accumulated sums
+  //  dPAC : |sum| / N
+  //  wPLI : |sum Im| / sum |Im|
+  auto pooled_stat = [&]( const dcomp & s , const bool is_pac ) -> double
+  {
+    if ( is_pac )
+      return pooled_n > 0 ? abs( s ) / pooled_n : std::numeric_limits<double>::quiet_NaN();
+    return std::imag( s ) > 0 ? fabs( std::real( s ) ) / std::imag( s ) : std::numeric_limits<double>::quiet_NaN();
+  };
+
+  std::vector<double> pooled_s( nt ) , pooled_z( nt , std::numeric_limits<double>::quiet_NaN() );
+
+  for (int t=0;t<nt;t++)
     {
-      mean_z_wPLI = Statistics::mean( results[ "wPLI" ].emp_z );
-      mean_z_dPAC = Statistics::mean( results[ "dPAC" ].emp_z );
+      const bool is_pac = cfc[t];
+      pooled_s[t] = pooled_stat( pooled_obs[t] , is_pac );
+
+      if ( nreps > 1 )
+	{
+	  std::vector<double> nulls( nreps );
+	  for (int r=0; r<nreps; r++)
+	    nulls[r] = pooled_stat( pooled_null[t][r] , is_pac );
+	  const double mean = MiscMath::mean( nulls );
+	  const double sd   = MiscMath::sdev( nulls , mean );
+	  if ( sd > 0 && std::isfinite( pooled_s[t] ) )
+	    pooled_z[t] = ( pooled_s[t] - mean ) / sd;
+	}
     }
 
   //
-  // calculate empirical p-value based on distrubution of mean STAT for each test, over epochs
+  // Report whole-recording results
   //
-  
+
   for (int t=0;t<nt;t++)
     {
 
       writer.level( signals.label( s1[t] ) , "CH1" );
       writer.level( signals.label( s2[t] ) , "CH2" );
       
-      if ( use_hilbert )
-	{
-	  writer.level( f1[t] , "F1" );
-	  writer.level( f1[t] , "F2" );	      
-	}
-      else
-	{
 	  writer.level( disp_f1[t] , "F1" );
 	  writer.level( disp_f2[t] , "F2" );
-	}
-      
-      writer.value( "CFC" , cfc[t] );
-      writer.value( "XCH" , xch[t] );      
 
-      if ( xch[t] & ! cfc[t] ) {	
-	writer.value( "wPLI" , mean_s_wPLI[t] );
-	if ( nreps ) writer.value( "wPLI_Z" , mean_z_wPLI[t] );
-      }
-      
-      if ( cfc[t] ) {	
-	writer.value( "dPAC" , mean_s_dPAC[t] );
-	if ( nreps ) writer.value( "dPAC_Z" , mean_z_dPAC[t] );
-      }
+      writer.value( "CFC" , cfc[t] );
+      writer.value( "XCH" , xch[t] );
+
+      const std::string stat = cfc[t] ? "dPAC" : ( xch[t] ? "wPLI" : "" );
+      if ( stat != "" )
+	{
+	  if ( std::isfinite( pooled_s[t] ) ) writer.value( stat , pooled_s[t] );
+	  if ( nreps > 1 && std::isfinite( pooled_z[t] ) ) writer.value( stat + "_Z" , pooled_z[t] );
+	}
       
     }
   
@@ -1016,18 +929,10 @@ void conncoupl_t::calc()
 	    writer.level( signals.label( s1[t] ) , "CH1" );
 	    writer.level( signals.label( s2[t] ) , "CH2" );
 	    
-	    if ( use_hilbert )
-	      {
-		writer.level( f1[t] , "F1" );
-		writer.level( f2[t] , "F2" );	
-	      }
-	    else
-	      {
 		writer.level( disp_f1[t] , "F1" );
 		writer.level( disp_f2[t] , "F2" );	
-	      }
 	    
-	    if ( xch[t] ) 
+	    if ( xch[t] && ! cfc[t] ) 
 	      {
 		writer.value( "wPLI" , results["wPLI"].stats(e,t) );
 		if ( nreps )

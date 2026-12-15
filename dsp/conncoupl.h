@@ -52,38 +52,6 @@ struct conncoupl_t
 {
 
   //
-  // filter-Hilbert 
-  //
-  
-  conncoupl_t( edf_t & edf ,
-	       signal_list_t & signals ,
-	       const int sr , 		  
-	       const std::vector<freq_range_t> & fint1 , 
-	       const std::vector<freq_range_t> & fint2 ,    		  
-	       const double ripple = 0.01 ,  
-	       const double tw = 0.5 ,
-	       const int nreps = 1000 ,  
-	       const int es = 0 ,
-	       const bool do_pac = true ,
-	       const bool do_xch = false , 
-	       const bool do_xpac = false ,
-	       const bool epoch_level_output = true )
-    : edf(edf) , signals(signals) , sr(sr) , fint1(fint1) , fint2(fint2) , tw(tw) , ripple(ripple) ,
-    nreps(nreps), es(es) , do_pac(do_pac) , do_xch(do_xch), do_xpac(do_xpac) , epoch_level_output( epoch_level_output ) 
-  {
-    
-    use_hilbert = true;
-    
-    setup();
-    
-    pre_calc();
-
-    calc();
-
-  }
-
-  
-  //
   // wavelets
   //
 
@@ -119,7 +87,6 @@ struct conncoupl_t
     dump_wavelets( dump_wavelets )
   {
 
-    use_hilbert = false;
     
     setup();
     
@@ -163,11 +130,6 @@ private:
   
   std::map<std::string,conncoupl_res_t> results;
 
-  //
-  // mode (filter-Hilbert vs wavelets) 
-  //
-  
-  bool use_hilbert;
 
   
 
@@ -182,15 +144,6 @@ private:
   double tlen; 
 
   
-  // hilbert
-
-  std::vector<freq_range_t> fint1; 
-  
-  std::vector<freq_range_t> fint2; 
-  
-  double tw;
-
-  double ripple;
     
   // permutations
   

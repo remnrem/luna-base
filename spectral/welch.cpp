@@ -21,6 +21,7 @@
 
 #include "spectral/welch.h"
 #include "spectral/psd-aperiodic.h"
+#include <optional>
 #include "edf/edf.h"
 #include "param.h"
 #include "annot/annot.h"
@@ -393,6 +394,8 @@ annot_t * spectral_power( edf_t & edf ,
       edf.pack_samples( selected );
     }
 
+  std::optional<psd_aperiodic_t> aperiodic_config;
+  bool logged_band_map = false;
   std::vector<double> slice_scratch;
   for (int s = 0 ; s < ns; s++ )
     {
@@ -428,6 +431,23 @@ annot_t * spectral_power( edf_t & edf ,
 		    }
 		}
 	      const bool bands_defined = bands && ( max_band_upr == 0 || Fs[s] >= 2 * max_band_upr );
+      if ( !aperiodic_config ) aperiodic_config.emplace(param, min_power, max_power);
+      if ( new_sigs && bands_defined && ! logged_band_map )
+        {
+          int index = 0;
+          for (const auto band : bandaid.bands)
+            {
+              const auto name = globals::band(band);
+              if ( new_sigs_skip_bands.count(name) ) continue;
+              const auto range = globals::freq_band[band];
+              logger << (index ? ", " : "  PSD band tracks: ")
+                     << "B" << ++index << " " << name << " (" << range.first << "-" << range.second << " Hz)";
+            }
+          if ( index ) logger << "\n";
+          logged_band_map = true;
+        }
+
+      if ( param.has("aperiodic") || new_sigs ) logger << "  CH " << signals.label(s) << "\n";
 	      if ( bands && ! bands_defined )
 		logger << "  skipping band-level output for " << signals.label(s)
 		       << ": SR=" << Fs[s] << "Hz insufficient for configured bands up to "
@@ -439,7 +459,7 @@ annot_t * spectral_power( edf_t & edf ,
 
       writer.level( signals.label(s) , globals::signal_strat );
 
-      psd_aperiodic_t aperiodic( param, min_power, max_power );
+      psd_aperiodic_t aperiodic = *aperiodic_config;
       
       
       //
@@ -1325,7 +1345,10 @@ annot_t * spectral_power( edf_t & edf ,
 	    }
 	  
 	  
-	  aperiodic.add( edf, signals.label(s), obs, expected, pad1, pad2 );
+	  const int added_aperiodic = aperiodic.add( edf, signals.label(s), obs, expected, pad1, pad2 );
+	  int added_bands = 0;
+	  int added_spectrum = 0;
+	  double first_added_freq = 0, last_added_freq = 0;
 
 	  // but given SR of 1/(epoch-inc), we will typically have fewer (i.e. at the end of the recording,
 	  // we might miss 1 sample with epoch len = 4s, epoch step = 2s
@@ -1386,15 +1409,6 @@ annot_t * spectral_power( edf_t & edf ,
 		      continue;
 		    }
 		  
-		  if ( s == 0 )
-		    {
-		      freq_range_t fr = globals::freq_band[ *bi ];
-		      logger << "   - B" << bidx << " --> " << globals::band( *bi )
-			     << " ( " << fr.first << " - " << fr.second << " Hz )"
-			     << "\n"; 
-		    }
-		  
-		  
 		  // log scale?
 		  // if ( dB )
 		  //   for (int i=0; i<vec.size(); i++)
@@ -1427,11 +1441,8 @@ annot_t * spectral_power( edf_t & edf ,
 		  ++bi;
 		}
 	      
-	      if ( bidx > 1 )
-		logger << "  for " << signals.label(s) << " added " << bidx-1 << " band signals"
-		       << ", padding " << obs << " samples to " << expected << " (adding " << pad1 << " leading and " << pad2 << " trailing 0s)\n";
-												
-	      
+	      added_bands = bidx - 1;
+
 	    }
 
 		  
@@ -1445,18 +1456,11 @@ annot_t * spectral_power( edf_t & edf ,
 	      // add channels
 	      std::map<int,std::vector<double> >::const_iterator ii = track_freq.begin();
 	      
-	      if ( track_freq.size() > 0 ) 
-		logger << "  and adding " << track_freq.size() << " signals (" << freqs[ ii->first ] << "Hz - " << max_power << "Hz)"
-		       << ", padding " << obs << " samples to " << expected << " (adding " << pad1 << " leading and " << pad2 << " trailing 0s)\n";
-	      
 	      while ( ii != track_freq.end() )
 		{
 		  
 		  if ( freqs[ ii->first ] > max_power )  { ++ii; continue; }
 		  
-		  if ( s == 0 )
-		    logger << "   - F" << ii->first << " --> " << freqs[ ii->first ] << "Hz\n";
-
 		  std::vector<double> vec = ii->second;
 		  
 		  if ( dB ) 
@@ -1473,11 +1477,29 @@ annot_t * spectral_power( edf_t & edf ,
 		  // add signal (will always be 1 Hz
 		  edf.add_signal( slab , 1 , vec );
 		  
+                  if ( !added_spectrum ) first_added_freq = freqs[ii->first];
+                  last_added_freq = freqs[ii->first];
+                  ++added_spectrum;
 		  ++ii;
 		  
 		}
 	    }
 	  
+          if ( added_aperiodic || added_bands || added_spectrum )
+            {
+              logger << "    Added at 1 Hz";
+              if ( added_bands ) logger << " | " << added_bands << " band tracks";
+              if ( added_aperiodic )
+                logger << " | " << added_aperiodic - 2 << " aperiodic/excess tracks + 2 quality tracks";
+              if ( added_spectrum )
+                logger << " | " << added_spectrum << " spectral tracks ("
+                       << first_added_freq << "-" << last_added_freq << " Hz)";
+              if ( pad1 || pad2 )
+                logger << " | " << obs << " -> " << expected << " samples ("
+                       << pad1 << " leading, " << pad2 << " trailing zeros)";
+              logger << "\n";
+            }
+
 	}
       
 

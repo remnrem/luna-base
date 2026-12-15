@@ -932,7 +932,6 @@ void  rms_per_epoch( edf_t & edf , param_t & param )
 
 
 
-
 //
 // CHEP-MASK: (1) fixed values only (no iterative/Hjorth procedures)
 //
@@ -1767,11 +1766,6 @@ void  chep_mask( edf_t & edf , param_t & param )
 
 
 
-
-
-
-
-
 void  mse_per_epoch( edf_t & edf , param_t & param )
 {
   
@@ -1954,7 +1948,6 @@ void  mse_per_epoch( edf_t & edf , param_t & param )
 
 
 
-
 void lzw_per_epoch( edf_t & edf , param_t & param )
 {
   
@@ -2120,54 +2113,3 @@ void lzw_per_epoch( edf_t & edf , param_t & param )
 
 
 
-void    spike_signal( edf_t & edf , int s1 , int s2 , double wgt , const std::string & ns )
-{
-
-  if ( s1 == s2 ) return;
-  if ( edf.header.is_annotation_channel(s1) ) Helper::halt( "annotation channel specified for SPIKE" ) ;
-  if ( edf.header.is_annotation_channel(s2) ) Helper::halt( "annotation channel specified for SPIKE" ) ;
-
-  bool append_new_channel = ns != "";
-  
-  interval_t interval = edf.timeline.wholetrace();
-  
-  // Right now, need a similar sampling rate
-  
-  const int Fs1 = edf.header.sampling_freq( s1 );
-  const int Fs2 = edf.header.sampling_freq( s2 );
-  
-  const std::string label1 = edf.header.label[s1];
-  const std::string label2 = edf.header.label[s2];
-
-  if ( Fs1 != Fs2 ) 
-  {
-    logger << "Note: resampling " << label2 << " to " << Fs1 << " to match " << label1 << "\n";
-    dsptools::resample_channel( edf, s2 , Fs1 );
-  }
-
-  slice_t slice1( edf , s1 , interval );
-  const std::vector<double> * d1 = slice1.pdata();
-  const int sz1 = d1->size();
- 
-  slice_t slice2( edf , s2 , interval );
-  const std::vector<double> * d2 = slice2.pdata();
-  const int sz2 = d2->size();
-  
-  if ( sz1 != sz2 ) Helper::halt( "problem in SPIKE, unequal channel lengths: " + edf.header.label[ s1 ] + " (" + Helper::int2str( sz1 ) + " samples) and " + edf.header.label[ s2 ] + " (" + Helper::int2str( sz2 ) + " samples); channels must have the same sample rate" );
-      
-  // apply SPIKE
-  std::vector<double> spiked( sz1 , 0);
-  for (int i=0;i<sz1;i++)
-    spiked[i] = (*d1)[i] + wgt * (*d2)[i];
-  
-  
-  // either UPDATE
-  if ( append_new_channel )
-    {
-      const std::string label = edf.header.label[s1] + "-spike-" + edf.header.label[s1] + "-wgt-" + Helper::dbl2str( wgt );      
-      edf.add_signal( label , Fs1 , spiked ); 
-    }
-  else // ... else UPDATE
-    edf.update_signal( s1 , &spiked );
-
-}

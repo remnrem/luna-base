@@ -778,7 +778,6 @@ canonical_t::canonical_t( edf_t & edf , param_t & param )
   
   dry_run = param.yesno( "check" );
 
-  only_check_labels = param.has( "mapper-util-mode" );
 
   verbose = param.has( "verbose" );
 
@@ -1387,21 +1386,12 @@ void canonical_t::proc( )
       // output
       //
       
-      if ( ! only_check_labels )
-	{
 	  writer.level( rule.canonical_label , "CS" );
 	  writer.value( "DEFINED" , 1 );
 	  writer.value( "SIG" , matched_sig );
 	  if ( matched_ref != "" )
 	    writer.value( "REF" , matched_ref );
-	}
       
-      if ( only_check_labels )
-	{
-	  retval.okay[ rule.canonical_label ] = true;
-	  retval.sig[ rule.canonical_label ] = matched_sig;
-	  retval.ref[ rule.canonical_label ] = matched_ref == "" ? "." : matched_ref;
-	}
       
       
       //
@@ -1455,15 +1445,12 @@ void canonical_t::proc( )
   
   
   // tidy if any output
-  if ( ! only_check_labels )
-    {
-      if ( completed.size() != 0 )
+  if ( completed.size() != 0 )
 	writer.unlevel( "CS" );
 
-      // some additional summaries
-      writer.value( "CS_SET" , (int)completed.size() );
-      writer.value( "CS_NOT" , (int)(attempted.size() - completed.size()) );
-    }
+  // some additional summaries
+  writer.value( "CS_SET" , (int)completed.size() );
+  writer.value( "CS_NOT" , (int)(attempted.size() - completed.size()) );
   
   
 
@@ -1476,13 +1463,11 @@ void canonical_t::proc( )
   // report on any failed canonical signals
   //
   
-  if ( ! only_check_labels ) 
-    {
-      bool any_incomplete = false;
+  bool any_incomplete = false;
 
-      // report on which canonical signals we did not complete
-      std::set<std::string>::const_iterator ii = attempted.begin();
-      while ( ii != attempted.end() )
+  // report on which canonical signals we did not complete
+  std::set<std::string>::const_iterator ii = attempted.begin();
+  while ( ii != attempted.end() )
 	{
 	  if ( completed.find( *ii ) == completed.end() )
 	    {	      
@@ -1493,11 +1478,10 @@ void canonical_t::proc( )
 	  ++ii;
 	}
 
-      if ( any_incomplete )
+  if ( any_incomplete )
 	writer.unlevel( "CS" );
 
-      
-    }
+  
 
 
   
@@ -1506,18 +1490,16 @@ void canonical_t::proc( )
    // Drop original signals?
    //
 
-  if ( ! only_check_labels )
-    {
 
-      if ( drop_originals && ! dry_run )
+  if ( drop_originals && ! dry_run )
  	logger << "  now dropping all (non-canonical) original signals\n";
 
-      const int ns = osignals.size();
-      
-      int sigs_used = 0;
-      int sigs_unused = 0;
-      
-      for (int s=0; s<ns; s++)
+  const int ns = osignals.size();
+  
+  int sigs_used = 0;
+  int sigs_unused = 0;
+  
+  for (int s=0; s<ns; s++)
  	{
  	  const std::string label = osignals.label(s) ;
 	  
@@ -1550,8 +1532,8 @@ void canonical_t::proc( )
 	      bool was_used = used.find( Helper::toupper( label ) ) != used.end() ? 1 : 0 ;
 	      
 	      writer.level( label , globals::signal_strat );
-              writer.value( "DROPPED" , 0 );
-              writer.value( "USED" , was_used );
+          writer.value( "DROPPED" , 0 );
+          writer.value( "USED" , was_used );
 	      
 	      if ( was_used ) ++sigs_used;
 	      else ++sigs_unused;	      
@@ -1560,10 +1542,9 @@ void canonical_t::proc( )
 	  writer.unlevel( globals::signal_strat ); 
  	}      
 
-      writer.value( "USED_CH" , sigs_used );
-      writer.value( "UNUSED_CH" , sigs_unused );
-      
-    }
+  writer.value( "USED_CH" , sigs_used );
+  writer.value( "UNUSED_CH" , sigs_unused );
+  
   
 }
 

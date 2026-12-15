@@ -49,7 +49,6 @@ namespace dsptools
 
   std::string converter( int m );
 
-  void fix_sampling( edf_t & , param_t & );
   
 }
 

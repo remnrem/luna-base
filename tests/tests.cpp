@@ -38,9 +38,11 @@
 #include "miscmath/crandom.h"
 #include "miscmath/miscmath.h"
 #include "dsp/ipc.h"
+#include "dsp/psi.h"
+#include "fftw/cohfft.h"
+#include "dsp/gc.h"
 #include "dsp/fir.h"
 #include "dsp/ssa.h"
-#include "dsp/tsync.h"
 #include "stats/dpp-spec.h"
 #include "stats/dpp-filter.h"
 #include "stats/dpp-fit.h"
@@ -620,7 +622,7 @@ static void test_signal( lunapi_t * eng,
     record(R,"signal/ssa-command-smoke", L == 32 && D >= 2 && std::isfinite(sigma1) && has1 && has2, m.str(), V);
   } catch(std::exception & e) { record(R,"signal/ssa-command-smoke",false,e.what(),V); }
 
-  // A8 — lagged IPC should track the same delayed-coupling use-case as TSYNC HT
+  // A8 — lagged IPC should recover a known delay between two coupled channels
   try {
     const int sr = 128;
     const double dur_sec = 20.0;
@@ -638,35 +640,11 @@ static void test_signal( lunapi_t * eng,
     std::vector<double> phase2 = shift_with_edge_hold( phase1, delay );
     amp2 = shift_with_edge_hold( amp1, delay );
 
-    Eigen::MatrixXd P(n,2), A(n,2);
-    for (int i = 0; i < n; i++)
-      {
-        P(i,0) = phase1[i];
-        P(i,1) = phase2[i];
-        A(i,0) = amp1[i];
-        A(i,1) = amp2[i];
-      }
-
-    tsync_t tsync( P, A, sr, max_lag );
     ipc_phaseamp_t seed, tgt;
     seed.phase = phase1; seed.amp = amp1;
     tgt.phase = phase2;  tgt.amp  = amp2;
     ipc_param_t ipc_param;
     ipc_lag_output_t lagged = ipc_t::compute_ipc_lagged( seed, tgt, sr, ipc_param, max_lag );
-
-    int best_tsync_lag = 0;
-    double best_tsync_val = -1.0;
-    double tsync_zero = std::numeric_limits<double>::quiet_NaN();
-    for (std::map<int,double>::const_iterator it = tsync.phase_lock[0][1].begin();
-         it != tsync.phase_lock[0][1].end(); ++it)
-      {
-        if ( it->second > best_tsync_val )
-          {
-            best_tsync_val = it->second;
-            best_tsync_lag = it->first;
-          }
-        if ( it->first == 0 ) tsync_zero = it->second;
-      }
 
     int best_ipc_lag = 0;
     double best_ipc_val = -1.0;
@@ -682,21 +660,161 @@ static void test_signal( lunapi_t * eng,
         if ( lagged.rows[i].lag == 0 ) ipc_zero = v;
       }
 
-    const bool lag_match = best_tsync_lag == best_ipc_lag;
     const bool delay_recovered = best_ipc_lag == -delay;
-    const bool both_peak_over_zero = best_tsync_val > tsync_zero + 0.05 &&
-                                     best_ipc_val > ipc_zero + 0.05;
-    const bool both_peaks_high = best_tsync_val > 0.95 && best_ipc_val > 0.95;
+    const bool peak_over_zero = best_ipc_val > ipc_zero + 0.05;
+    const bool peak_high = best_ipc_val > 0.95;
 
     std::ostringstream m;
-    m << "TSYNC lag=" << best_tsync_lag << " PHL=" << best_tsync_val
-      << " zero=" << tsync_zero
-      << " | IPC lag=" << best_ipc_lag << " IPC=" << best_ipc_val
+    m << "IPC lag=" << best_ipc_lag << " IPC=" << best_ipc_val
       << " zero=" << ipc_zero;
-    record(R,"signal/ipc-lag-vs-tsync-ht",
-           lag_match && delay_recovered && both_peak_over_zero && both_peaks_high,
+    record(R,"signal/ipc-lag-recovers-delay",
+           delay_recovered && peak_over_zero && peak_high,
            m.str(), V);
-  } catch(std::exception & e) { record(R,"signal/ipc-lag-vs-tsync-ht",false,e.what(),V); }
+  } catch(std::exception & e) { record(R,"signal/ipc-lag-recovers-delay",false,e.what(),V); }
+
+  // A9 — PSI uses the FFT bins it reports (regression: bins were read one
+  // bin low, so bands were shifted down by 1/seglen Hz and could include DC).
+  // Compare psi_t against a direct DFT reference on the requested bins, and
+  // check the sign convention (CH1 leading CH2 gives PSI > 0)
+  try {
+    const int sr = 100, eplen = 200, seglen = 100, nep = 20, ndat = eplen * nep, lag = 3;
+    std::mt19937 rng(17);
+    std::normal_distribution<double> N01(0.0,1.0);
+    std::vector<double> x(ndat+lag), noise(ndat);
+    for (auto & v : x) v = N01(rng);
+    for (auto & v : noise) v = N01(rng);
+    Data::Matrix<double> X( ndat , 2 );
+    for (int i=0;i<ndat;i++) { X(i,0) = x[i+lag]; X(i,1) = x[i] + 0.5 * noise[i]; } // ch0 leads ch1
+
+    const double lwr = 1.0 , upr = 4.0; // 1 Hz bins -> bins 1..4 (must not touch DC)
+    psi_t psi( &X , eplen , seglen , sr );
+    psi.add_freqbin( lwr , upr );
+    psi.calc();
+    const double luna_raw = psi.psi[0](0,1);
+
+    // reference: Hann-windowed segments (50% overlap), averaged cross-spectra
+    const auto win = MiscMath::hanning_window( seglen );
+    const int shift = seglen/2, nseg = (eplen-seglen)/shift + 1;
+    std::vector<int> bins;
+    for (int k=0;k<=seglen/2;k++) { double f = k * sr / double(seglen); if ( f >= lwr && f <= upr ) bins.push_back(k); }
+    std::vector<std::complex<double> > c01(bins.size()), c00(bins.size()), c11(bins.size());
+    const double PI = 3.14159265358979323846;
+    for (int e=0;e<nep;e++)
+      for (int sg=0;sg<nseg;sg++)
+        {
+          const int st = e*eplen + sg*shift;
+          for (size_t b=0;b<bins.size();b++)
+            {
+              std::complex<double> F0(0,0), F1(0,0);
+              for (int t=0;t<seglen;t++)
+                {
+                  const std::complex<double> w = std::polar( win[t] , -2.0*PI*bins[b]*t/double(seglen) );
+                  F0 += X(st+t,0) * w; F1 += X(st+t,1) * w;
+                }
+              c01[b] += F0 * std::conj(F1); c00[b] += std::norm(F0); c11[b] += std::norm(F1);
+            }
+        }
+    double ref_raw = 0;
+    for (size_t b=1;b<bins.size();b++)
+      {
+        const auto p0 = c01[b-1] / std::sqrt( c00[b-1] * c11[b-1] );
+        const auto p1 = c01[b]   / std::sqrt( c00[b]   * c11[b] );
+        ref_raw += std::imag( std::conj(p0) * p1 );
+      }
+
+    const bool match = std::fabs( luna_raw - ref_raw ) < 1e-9 * std::max( 1.0 , std::fabs(ref_raw) );
+    std::ostringstream m;
+    m << "PSI_RAW luna=" << luna_raw << " ref=" << ref_raw << " bins=" << bins.front() << ".." << bins.back();
+    record(R,"signal/psi-bins-and-sign", match && bins.front() == 1 && ref_raw > 0, m.str(), V);
+  } catch(std::exception & e) { record(R,"signal/psi-bins-and-sign",false,e.what(),V); }
+
+  // COH cross-spectral phase: Sxy = X conj(Y), so if ch1 leads ch2 by d samples
+  // (y_t = x_{t-d}), arg(Sxy) = 2 pi f d / sr (COH PHASE > 0 = CH1 ahead)
+  try {
+    const int sr = 100, d = 3, n = 200000;
+    std::mt19937 rng(23);
+    std::normal_distribution<double> N01(0.0,1.0);
+    std::vector<double> x(n+d), noise(n);
+    for (auto & v : x) v = N01(rng);
+    for (auto & v : noise) v = N01(rng);
+    std::vector<double> a(n), b(n);
+    for (int i=0;i<n;i++) { a[i] = x[i+d]; b[i] = x[i] + 0.2 * noise[i]; }  // a leads b by d
+    coherence_t coh( n , sr , 4 , 2 , WINDOW_TUKEY50 );
+    coh.prepare( 0 , a ); coh.prepare( 1 , b );
+    coh.process( 0 , 1 );
+    const auto & f = coh.frq();
+    const double PI = 3.14159265358979323846;
+    double maxerr = 0; int nchk = 0;
+    for (size_t k=1;k<f.size();k++)
+      {
+        if ( f[k] > 10.0 ) break;              // 2 pi f d / sr < pi
+        const double ph = std::atan2( std::imag( coh.res.sxy[k] ) , std::real( coh.res.sxy[k] ) );
+        maxerr = std::max( maxerr , std::fabs( ph - 2.0*PI*f[k]*d/double(sr) ) );
+        ++nchk;
+      }
+    std::ostringstream m;
+    m << "max |phase - 2 pi f d/sr| = " << maxerr << " over " << nchk << " bins";
+    record(R,"signal/coh-phase-sign", nchk > 10 && maxerr < 0.05, m.str(), V);
+  } catch(std::exception & e) { record(R,"signal/coh-phase-sign",false,e.what(),V); }
+
+  // A10 — GP spectral (Geweke) Granger matches the exact curve of a known
+  // VAR(2) in which X drives Y at lags 1 and 2 (no feedback). A VAR(2) is
+  // used because, for a VAR(1), a sign error in the transfer matrix only
+  // mirrors the spectrum and would preserve its integral. Regression: the
+  // transfer matrix was built as I + sum B_m z^m from predictor-sign
+  // coefficients (should be I - sum B_m z^m)
+  try {
+    const int sr = 100, n = 200000, burn = 1000;
+    // x_t = 0.4 x_{t-1} - 0.25 x_{t-2} + e_x
+    // y_t = 0.5 y_{t-1} - 0.3 y_{t-2} + 0.6 x_{t-1} - 0.4 x_{t-2} + e_y
+    Eigen::Matrix2d A1, A2;
+    A1 << 0.4 , 0.0 , 0.6 , 0.5;
+    A2 << -0.25 , 0.0 , -0.4 , -0.3;
+    std::mt19937 rng(23);
+    std::normal_distribution<double> N01(0.0,1.0);
+    Eigen::MatrixXd X( n , 2 );
+    Eigen::Vector2d y1(0,0), y2(0,0);
+    for (int t=0; t<n+burn; t++)
+      {
+        Eigen::Vector2d e( N01(rng) , N01(rng) );
+        Eigen::Vector2d y = A1*y1 + A2*y2 + e;
+        y2 = y1; y1 = y;
+        if ( t >= burn ) X.row(t-burn) = y.transpose();
+      }
+
+    signal_list_t sl; sl.add( 0 , "X" ); sl.add( 1 , "Y" );
+    const std::vector<double> frqs = { 2 , 8 , 15 , 25 , 35 , 45 };
+    gc_t::init();
+    gc_t gc( X , sl , sr , n * 1000.0 / sr , 2 * 1000.0 / sr , &frqs , 0 , false );
+
+    // exact population values (unit, uncorrelated innovations)
+    auto exact = [&]( double f ) {
+      const std::complex<double> z1 = std::polar( 1.0 , -2.0*M_PI*f/sr ), z2 = z1*z1;
+      Eigen::Matrix2cd Af = Eigen::Matrix2cd::Identity() - A1.cast<std::complex<double> >()*z1 - A2.cast<std::complex<double> >()*z2;
+      Eigen::Matrix2cd H = Af.inverse();
+      Eigen::Matrix2cd S = H * H.adjoint();
+      return std::log( std::abs( S(1,1) ) / std::abs( S(1,1) - std::norm( H(1,0) ) ) ); // X -> Y
+    };
+
+    double maxerr = 0 , maxy2x = 0 , mean_x2y = 0;
+    std::ostringstream m;
+    for (double f : frqs)
+      {
+        const double ex = exact(f) , est = gc.tf_x2y[f];
+        maxerr = std::max( maxerr , std::fabs( est - ex ) );
+        maxy2x = std::max( maxy2x , std::fabs( gc.tf_y2x[f] ) );
+        m << " f" << f << ":" << est << "/" << ex;
+      }
+    // Geweke identity: mean spectral X2Y over 0..Nyquist ~ time-domain X2Y
+    std::vector<double> fgrid;
+    for (int k=0;k<200;k++) fgrid.push_back( (k+0.5) * (sr/2.0) / 200.0 );
+    gc_t gc2( X , sl , sr , n * 1000.0 / sr , 2 * 1000.0 / sr , &fgrid , 0 , false );
+    for (double f : fgrid) mean_x2y += gc2.tf_x2y[f] / fgrid.size();
+
+    const bool ok = maxerr < 0.02 && maxy2x < 0.01 && std::fabs( mean_x2y - gc2.x2y ) < 0.01 ;
+    m << " maxerr=" << maxerr << " max|Y2X|=" << maxy2x << " mean-spec=" << mean_x2y << " time-domain=" << gc2.x2y;
+    record(R,"signal/gp-spectral-var2", ok, m.str(), V);
+  } catch(std::exception & e) { record(R,"signal/gp-spectral-var2",false,e.what(),V); }
 }
 
 // ============================================================

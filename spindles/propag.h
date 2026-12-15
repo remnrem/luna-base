@@ -76,9 +76,6 @@ struct sp_props_t {
 		  const bool verbose = false 
 		  );
   
-  void regional( const int reqch = 2 , 
-		 const double w = 0.5 ,
-		 const bool verbose = false );
   
   
   // members

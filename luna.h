@@ -36,7 +36,6 @@
 #include "helper/logger.h"
 #include "helper/xml-parser.h"
 #include "helper/json.h"
-#include "helper/mapper.h"
 #include "helper/validate.h"
 
 #include "tinyxml/tinyxml.h"
@@ -99,7 +98,6 @@
 
 #include "pdc/pdc.h"
 
-#include "staging/staging.h"
 
 #include "suds/suds.h"
 
@@ -124,7 +122,6 @@
 
 #include "db/retval.h"
 
-#include "sstore/sstore.h"
 
 #include "resp/hb.h"
 #include "resp/desat.h"
