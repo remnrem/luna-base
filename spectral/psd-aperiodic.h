@@ -1,4 +1,3 @@
-
 //    --------------------------------------------------------------------
 //
 //    This file is part of Luna.
@@ -39,7 +38,7 @@ public:
               const double * data, int samples, const std::string & channel,
               int epoch, double start, double stop );
   void summary( bool bands );
-  int add( edf_t &, const std::string & label, int observed, int expected, int pad1, int pad2 );
+  int add( edf_t &, const std::string & label, int observed, int expected, int pad1, int pad2, int spr = 1 );
 private:
   bool enabled, db, silent, epoch_output, spectrum_output, epoch_spectrum,
     adding, adding_spectrum, any_variable = false;

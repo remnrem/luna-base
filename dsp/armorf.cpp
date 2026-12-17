@@ -64,12 +64,19 @@ armorf_t::armorf_t( const Eigen::MatrixXd & X ,
 		    const int Nr , 
 		    const int Nl , 
 		    const int p ) 
+  : armorf_t( X, std::vector<int>(Nr, Nl), p ) {}
+
+armorf_t::armorf_t( const Eigen::MatrixXd & X, const std::vector<int> & lengths, int p )
+
 {
 
   // Note: lots of horrible 0-based versus 1-based confusions here in the matlab->C port...
   
   const int L = X.cols();
   const int N = X.rows();
+  const int Nr = lengths.size();
+  std::vector<int> starts(Nr, 0);
+  for (int i=1; i<Nr; ++i) starts[i] = starts[i-1] + lengths[i-1];
 
   Eigen::MatrixXd R0 = Eigen::MatrixXd::Zero( L , L );
   Eigen::MatrixXd R0f = Eigen::MatrixXd::Zero( L , L );
@@ -92,26 +99,28 @@ armorf_t::armorf_t( const Eigen::MatrixXd & X ,
   
   for (int i=0; i<Nr; i++)
     {
-      En += X.block( i*Nl , 0 , Nl , L ).transpose() * X.block( i*Nl , 0 , Nl , L ) ; 
-      ap[0] += X.block( i*Nl+1 , 0 , Nl-1 , L ).transpose() * X.block( i*Nl+1 , 0 , Nl-1 , L ) ; 
-      bp[0] += X.block( i*Nl , 0 , Nl-1 , L ).transpose() * X.block( i*Nl , 0 , Nl-1 , L ) ;             
+      const int Nl = lengths[i];
+      En += X.block( starts[i] , 0 , Nl , L ).transpose() * X.block( starts[i] , 0 , Nl , L ) ;
+      ap[0] += X.block( starts[i]+1 , 0 , Nl-1 , L ).transpose() * X.block( starts[i]+1 , 0 , Nl-1 , L ) ;
+      bp[0] += X.block( starts[i] , 0 , Nl-1 , L ).transpose() * X.block( starts[i] , 0 , Nl-1 , L ) ;
   }
   
   Eigen::MatrixXd I = Eigen::MatrixXd::Identity( L , L );  
   ap[0] /= Nr;
-  ap[0] *= Nl-1;  
+  ap[0] *= (double)N/Nr-1;
   Eigen::MatrixXd ap2 = ap[0].llt().matrixL(); 
   ap[0] = ap2.inverse();
 
   bp[0] /= Nr;
-  bp[0] *= Nl-1;
+  bp[0] *= (double)N/Nr-1;
   Eigen::MatrixXd bp2 = bp[0].llt().matrixL();
   bp[0] = bp2.inverse();
   
   for (int i=0; i<Nr; i++)
     {
-      Eigen::MatrixXd efp = ap[0] * X.block( i*Nl+1 , 0 , Nl-1 , L ).transpose();
-      Eigen::MatrixXd ebp = bp[0] * X.block( i*Nl , 0 , Nl-1 , L ).transpose();
+      const int Nl = lengths[i];
+      Eigen::MatrixXd efp = ap[0] * X.block( starts[i]+1 , 0 , Nl-1 , L ).transpose();
+      Eigen::MatrixXd ebp = bp[0] * X.block( starts[i] , 0 , Nl-1 , L ).transpose();
       pf += efp * efp.transpose();
       pb += ebp * ebp.transpose();
       pfb += efp * ebp.transpose();
@@ -172,15 +181,16 @@ armorf_t::armorf_t( const Eigen::MatrixXd & X ,
         
      for (int k=1; k<=Nr; k++)
        {
-	 Eigen::MatrixXd efp = Eigen::MatrixXd::Zero( L, Nl-m-2);
+	 const int Nl = lengths[k-1];
+         Eigen::MatrixXd efp = Eigen::MatrixXd::Zero( L, Nl-m-2);
 	 Eigen::MatrixXd ebp = Eigen::MatrixXd::Zero( L, Nl-m-2);
 	 
 	 for (int i=0; i<mp1+1; i++)
 	   {
 
 	     // nb. edits for m and i 0-base encoding (not k)
-	     const int k1 = mp1+2-(i+1)+(k-1)*Nl+1;  
-	     const int k2 = Nl-i+(k-1)*Nl; 
+	     const int k1 = mp1+2-(i+1)+starts[k-1]+1;
+	     const int k2 = Nl-i+starts[k-1];
 
 	     efp += a[i] * X.block( k1-1 , 0 , k2-k1+1 , L ).transpose();
 	     ebp += b[m+1-i] * X.block( k1-2 , 0 , k2-k1+1 , L ).transpose(); // nb. m+1-i 

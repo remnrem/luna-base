@@ -784,8 +784,7 @@ static void test_signal( lunapi_t * eng,
 
     signal_list_t sl; sl.add( 0 , "X" ); sl.add( 1 , "Y" );
     const std::vector<double> frqs = { 2 , 8 , 15 , 25 , 35 , 45 };
-    gc_t::init();
-    gc_t gc( X , sl , sr , n * 1000.0 / sr , 2 * 1000.0 / sr , &frqs , 0 , false );
+    gc_t gc( X , sl , sr , n , 2 , &frqs , 0 , false );
 
     // exact population values (unit, uncorrelated innovations)
     auto exact = [&]( double f ) {
@@ -808,7 +807,7 @@ static void test_signal( lunapi_t * eng,
     // Geweke identity: mean spectral X2Y over 0..Nyquist ~ time-domain X2Y
     std::vector<double> fgrid;
     for (int k=0;k<200;k++) fgrid.push_back( (k+0.5) * (sr/2.0) / 200.0 );
-    gc_t gc2( X , sl , sr , n * 1000.0 / sr , 2 * 1000.0 / sr , &fgrid , 0 , false );
+    gc_t gc2( X , sl , sr , n , 2 , &fgrid , 0 , false );
     for (double f : fgrid) mean_x2y += gc2.tf_x2y[f] / fgrid.size();
 
     const bool ok = maxerr < 0.02 && maxy2x < 0.01 && std::fabs( mean_x2y - gc2.x2y ) < 0.01 ;

@@ -20,6 +20,7 @@
 //    --------------------------------------------------------------------
 
 #include "timeline.h"
+#include <cmath>
 
 #include "edf/edf.h"
 #include "edf/slice.h"
@@ -77,6 +78,17 @@ bool timeline_t::discontinuity( const std::vector<uint64_t> & t , int sr , int s
   // test to within resolution of half 1/SR 
   return diff > one_sample_tp / 2 ;
 
+}
+
+bool timeline_t::discontinuity_hz( const std::vector<uint64_t> & t , double sr , int sp1, int sp2  )
+{
+  if ( sp2 < sp1 ) return true;
+  if ( sp1 < 0 || sp2 >= (int)t.size() ) return true;
+  if ( ! ( sr > 0 ) ) return true;
+  const double observed = (double)( t[sp2] - t[sp1] );
+  const double one_sample_tp = globals::tp_1sec / sr;
+  const double expected = one_sample_tp * ( sp2 - sp1 );
+  return std::fabs( observed - expected ) > one_sample_tp / 2.0 ;
 }
 
 

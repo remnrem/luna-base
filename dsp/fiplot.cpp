@@ -247,6 +247,7 @@ struct surrogate_options_t
 {
   int count = 0;
   int seed = 1;
+  bool quiet = false;
   bool restrict_blocks = false;
   std::vector<interval_t> blocks;
 };
@@ -442,7 +443,7 @@ void analyze_fip( const std::vector<double> & x, const std::vector<uint64_t> * t
           std::uniform_real_distribution<double> angle(0, 2 * M_PI);
           std::vector<double> randomized = x;
           std::vector<luna_fft::complex> spectrum;
-          logger << "  ";
+          if ( !surrogates.quiet ) logger << "  ";
           for (int draw = 0; draw < surrogates.count; ++draw)
             {
               for (const auto & block : blocks)
@@ -470,6 +471,7 @@ void analyze_fip( const std::vector<double> & x, const std::vector<uint64_t> * t
                       sum.weights[b] += row.weights[b] / row.samples;
                   }
 
+              if ( surrogates.quiet ) continue;
               const int completed = draw + 1;
               logger << ".";
               if ( completed % 50 == 0 || completed == surrogates.count )
@@ -579,6 +581,7 @@ void fiplot_wrapper( edf_t & edf, const param_t & param,
     }
 
   surrogate_options_t surrogates;
+  surrogates.quiet = param.yesno("surrogate-quiet");
   if ( param.has("surrogates") )
     {
       surrogates.count = param.requires_int("surrogates");

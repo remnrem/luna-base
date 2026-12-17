@@ -74,9 +74,9 @@ void dsptools::xcorr( edf_t & edf , param_t & param )
 
   const int ns = signals.size();
 
-  if ( ns == 0 )
+  if ( ns < 2 )
     {
-      logger << "  *** none of the requested signals found... bailing\n";
+      logger << "  *** XCORR needs at least two channels (found " << ns << ")\n";
       return;
     }
 
@@ -96,7 +96,17 @@ void dsptools::xcorr( edf_t & edf , param_t & param )
   // iterate over epochs
   //
   
-  int ne = edf.timeline.first_epoch();
+  const int ne = edf.timeline.first_epoch();
+  if ( ne == 0 )
+    {
+      logger << "  *** no unmasked epochs for XCORR\n";
+      return;
+    }
+
+  const long long pairs = static_cast<long long>( ns ) * ( ns - 1 ) / 2;
+  logger << "  calculating cross-correlation for " << pairs
+         << ( pairs == 1 ? " channel pair" : " channel pairs" )
+         << " across " << ne << ( ne == 1 ? " epoch\n" : " epochs\n" );
   
   std::map<int,std::map<int,std::map<int,double> > > xcorr;
   std::map<int,std::map<int,int> > delay;

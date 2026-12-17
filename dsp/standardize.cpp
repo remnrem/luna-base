@@ -59,17 +59,13 @@ void dsptools::standardize( edf_t & edf , param_t & param )
   if ( ! ( center || scale || winsor || simple_demean ) )
     {
       if ( ! silent ) 
-	logger << "  nothing to do, leavning standardization\n";
+	logger << "  no standardization operations requested\n";
       return;
     }
 
   if ( simple_demean && ( center || scale || second_norm || winsor || iqr_norm ) )
     Helper::halt( "cannot combine simple-demean with center or scale or second-norm or winsor or IQR" );
   
-  if ( winsor && ! ( center || scale || simple_demean ) )
-    if ( ! silent ) 
-      logger << "  only winsorizing signals, not performing initial standardization\n";
-   
   // get signals
   signal_list_t signals = edf.header.signal_list( param.value( "sig" ) );
   edf.header.drop_annots_from_signal_list( &signals );
@@ -86,20 +82,18 @@ void dsptools::standardize( edf_t & edf , param_t & param )
   // do by epoch?
   if ( by_epoch ) edf.timeline.ensure_epoched();
 
-  if ( ! silent ) {
-    
-    if ( by_epoch ) logger << "  iterating over epochs\n";
-    else logger << "  correcting for entire signal\n";
-    
-    if ( iqr_norm )
-      logger << "  IQR-based standardization of " << ns << " signals\n";	    
-    else
-      {
-	logger << "  robust standardization of " << ns << " signals";
-	if ( winsor > 0 ) logger << ", winsorizing at " << wt;
-	logger << "\n";
-      }
-  }
+  if ( ! silent )
+    {
+      if ( simple_demean ) logger << "  demeaning ";
+      else if ( iqr_norm ) logger << "  IQR-based standardization of ";
+      else if ( center || scale ) logger << "  robust standardization of ";
+      else logger << "  winsorizing ";
+
+      logger << ns << ( ns == 1 ? " channel" : " channels" )
+             << ( by_epoch ? " by epoch" : " over the whole trace" );
+      if ( winsor && ! iqr_norm ) logger << " (winsorization threshold " << wt << ")";
+      logger << "\n";
+    }
   
   //
   // get data (whole signal) 

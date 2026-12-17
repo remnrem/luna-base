@@ -52,7 +52,7 @@ void optdefs_t::init()
   globals::optdefs().add( "inputs", "preload" , OPT_BOOL_T , "Read all EDF(+) records on firat attaching" );
 
   // logging
-  globals::optdefs().add( "logging" , "verbose" , OPT_BOOL_T , "Set verbose logging" );
+  globals::optdefs().add( "logging" , "verbose" , OPT_BOOL_T , "Enable verbose logging, including full command options (default F)" );
   globals::optdefs().add( "logging" , "silent" , OPT_BOOL_T , "Suppress console logging" );
   globals::optdefs().add( "logging" , "log" , OPT_FILE_T , "Write console output to this file" );
   globals::optdefs().add( "logging" , "write-log" , OPT_BOOL_T , "Turn off log-saving (i.e. used via API)" );

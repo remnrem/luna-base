@@ -141,6 +141,10 @@ annot_t * spectral_power( edf_t & edf ,
     new_sigs_skip_bands = param.strset( "skip-bands" );
   
   // some extra requirements if adding a new signal
+  //  new channels are emitted once per epoch step, i.e. at 1/inc Hz, with
+  //  add_spr samples per EDF record: the record duration must be a whole
+  //  multiple of the epoch increment (use RECORD-SIZE beforehand otherwise)
+  int add_spr = 0;
   if ( new_sigs )
     {
 
@@ -156,11 +160,16 @@ annot_t * spectral_power( edf_t & edf ,
       // to save the signal, the EDF record size must be consistent w/ the new SR of the signal
       // i.e. to have same number of samples per EDF record, cannot have SR = 0.5 Hz with 1-second records, etc
 
-      // perhaps for now, enfore that EDF record size is 1 second, and always output at one-second intervals
-      if ( edf.header.record_duration_tp != globals::tp_1sec )
-	Helper::halt( "currently, must have 1-second EDF records (use RECORD-SIZE)" );
-      if ( edf.timeline.epoch_increment_tp() != globals::tp_1sec )
-	Helper::halt( "currently, must have 1-second epoch increment (use EPOCH inc=1 len=4)" );
+      const uint64_t inc_tp = edf.timeline.epoch_increment_tp();
+      const uint64_t rec_tp = edf.header.record_duration_tp;
+      if ( inc_tp == 0 || rec_tp % inc_tp != 0 )
+	Helper::halt( "PSD add emits one sample per epoch step (inc=" + Helper::dbl2str( edf.timeline.epoch_inc() )
+		      + "s), so the EDF record duration (" + Helper::dbl2str( edf.header.record_duration )
+		      + "s) must be a whole multiple of it: use RECORD-SIZE dur=" + Helper::dbl2str( edf.timeline.epoch_inc() )
+		      + " (or a multiple) before PSD, or change the EPOCH inc" );
+      add_spr = rec_tp / inc_tp;
+      logger << "  adding channels at " << 1.0 / edf.timeline.epoch_inc() << " Hz (one sample per "
+	     << edf.timeline.epoch_inc() << "s epoch step, " << add_spr << " per EDF record)\n";
     }
 
   
@@ -1320,10 +1329,8 @@ annot_t * spectral_power( edf_t & edf ,
 	  // so force the vector size to be the expected given the same rate
 	  // i.e. increment step
 
-	  const double psr = 1.0 / edf.timeline.epoch_inc() ; // e.g. 0.5 for 2s steps
-	  
-	  // expected
-	  const int expected = edf.header.nr * edf.header.record_duration * psr;
+	  // one sample per epoch step: add_spr samples per EDF record (rate 1/inc Hz)
+	  const int expected = edf.header.nr * add_spr;
 	  
 	  // we have this many epochs
 	  const int obs = edf.timeline.num_epochs();
@@ -1345,7 +1352,7 @@ annot_t * spectral_power( edf_t & edf ,
 	    }
 	  
 	  
-	  const int added_aperiodic = aperiodic.add( edf, signals.label(s), obs, expected, pad1, pad2 );
+	  const int added_aperiodic = aperiodic.add( edf, signals.label(s), obs, expected, pad1, pad2, add_spr );
 	  int added_bands = 0;
 	  int added_spectrum = 0;
 	  double first_added_freq = 0, last_added_freq = 0;
@@ -1434,8 +1441,8 @@ annot_t * spectral_power( edf_t & edf ,
 		  // label
 		  const std::string slab = new_sig_prefix + signals.label(s) + "_B" + Helper::int2str( bidx );
 		  
-		  // add signal (will always be 1 Hz)
-		  edf.add_signal( slab , 1 , vec );
+		  // add signal at 1/inc Hz (negative = samples per EDF record)
+		  edf.add_signal( slab , -add_spr , vec );
 		  
 		  ++bidx;
 		  ++bi;
@@ -1474,8 +1481,8 @@ annot_t * spectral_power( edf_t & edf ,
 		  // label
 		  const std::string slab = new_sig_prefix + signals.label(s) + "_F" + Helper::int2str( ii->first ) ;
 		  
-		  // add signal (will always be 1 Hz
-		  edf.add_signal( slab , 1 , vec );
+		  // add signal at 1/inc Hz (negative = samples per EDF record)
+		  edf.add_signal( slab , -add_spr , vec );
 		  
                   if ( !added_spectrum ) first_added_freq = freqs[ii->first];
                   last_added_freq = freqs[ii->first];
@@ -1487,7 +1494,7 @@ annot_t * spectral_power( edf_t & edf ,
 	  
           if ( added_aperiodic || added_bands || added_spectrum )
             {
-              logger << "    Added at 1 Hz";
+              logger << "    Added at " << 1.0 / edf.timeline.epoch_inc() << " Hz";
               if ( added_bands ) logger << " | " << added_bands << " band tracks";
               if ( added_aperiodic )
                 logger << " | " << added_aperiodic - 2 << " aperiodic/excess tracks + 2 quality tracks";

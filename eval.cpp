@@ -47,6 +47,15 @@ extern freezer_t freezer;
 
 void proc_ort( edf_t & , param_t & );
 
+static std::string log_command_options( const param_t & param , const std::string & separator )
+{
+  const std::string options = param.dump( "" , separator );
+  constexpr std::size_t max_length = 160;
+  if ( globals::verbose || options.size() <= max_length )
+    return options;
+  return options.substr( 0 , max_length - 3 ) + "...";
+}
+
 //
 // cmd_t
 //
@@ -782,7 +791,7 @@ bool cmd_t::read( const std::string * str , bool silent )
 	  
 	  logger << "c" << i+1 
 		 << "\t" << cmds[i] << "\t"
-		 << params[i].dump("","|") 
+		 << log_command_options( params[i] , "|" )
 		 << "\n";
 	}
     }
@@ -838,7 +847,7 @@ bool cmd_t::eval( edf_t & edf )
 
       logger << " ..................................................................\n"
 	     << " CMD #" << c+1 << ": " << cmd(c) << "\n";
-      logger << "   options: " << param(c).dump( "" , " " ) << "\n";
+      logger << "   options: " << log_command_options( param(c) , " " ) << "\n";
 
       
       //
@@ -4606,7 +4615,8 @@ void proc_copy_signal( edf_t & edf , param_t & param )
   const std::string tag = posttag ? param.value( "tag" ) : ( pretag ? param.value( "pretag" ) : param.value( "new" ) );
 
   if ( newlab && originals.size() > 1 ) Helper::halt( "cannot specify 'new' with more than one 'sig' (found " + Helper::int2str( (int)originals.size() ) + " channels)" );
-  
+
+  int copied = 0;
   for (int s=0;s<originals.size();s++)
     {
 
@@ -4617,14 +4627,15 @@ void proc_copy_signal( edf_t & edf , param_t & param )
 	  
 	  if ( ! edf.header.has_signal( new_label ) )
 	    {
-	      if ( ! silent )
-		logger << "  copying " << originals.label(s) << " to " << new_label << "\n";
 	      edf.copy_signal( originals.label(s) , new_label );
+	      ++copied;
 	    }
 	  else 
 	    logger << "  *** " << new_label << " already exists, skipping copying operation\n";
 	}
     }
+  if ( ! silent )
+    logger << "  copied " << copied << ( copied == 1 ? " channel\n" : " channels\n" );
 }
 
 // ENFORCE-SR : drop/alter signals based on SR requirements (for record size)
@@ -5776,6 +5787,7 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
       globals::verbose = Helper::yesno( tok1 );
       return;
     }
+
 
   
 
@@ -7173,6 +7185,76 @@ void cmd_t::register_specials()
   specials.insert( "total" ) ;
   specials.insert( "exclude" ) ;
   specials.insert( "include" ) ;
+
+  // Additional options handled by parse_special().
+  specials.insert( "add-ellipsis" );
+  specials.insert( "align-annots" );
+  specials.insert( "annot-gap" );
+  specials.insert( "annot-keyval" );
+  specials.insert( "annot-meta-default-num" );
+  specials.insert( "annot-meta-delim1" );
+  specials.insert( "annot-meta-delim2" );
+  specials.insert( "annot-remap" );
+  specials.insert( "annot-segment" );
+  specials.insert( "annot-span-gaps" );
+  specials.insert( "annot-unmapped" );
+  specials.insert( "annot-whitelist" );
+  specials.insert( "anon" );
+  specials.insert( "assume-stage-duration" );
+  specials.insert( "band" );
+  specials.insert( "bool-atype" );
+  specials.insert( "combine-annots-channel" );
+  specials.insert( "combine-annots-delimiter" );
+  specials.insert( "combine-annots-inst" );
+  specials.insert( "date-format" );
+  specials.insert( "default-startdate" );
+  specials.insert( "default-starttime" );
+  specials.insert( "dense-quantize-updates" );
+  specials.insert( "digital" );
+  specials.insert( "edf-annot-class" );
+  specials.insert( "edf-annot-class-all" );
+  specials.insert( "edf-date-format" );
+  specials.insert( "epoch-check" );
+  specials.insert( "fix-edf" );
+  specials.insert( "force-digital-max" );
+  specials.insert( "force-digital-min" );
+  specials.insert( "force-digital-minmax" );
+  specials.insert( "hilbert-exact" );
+  specials.insert( "ignore-annot" );
+  specials.insert( "ignore-raw-annot" );
+  specials.insert( "int-atype" );
+  specials.insert( "legacy-hjorth" );
+  specials.insert( "legacy-resample" );
+  specials.insert( "log" );
+  specials.insert( "mirror" );
+  specials.insert( "no-default-startdate" );
+  specials.insert( "no-default-starttime" );
+  specials.insert( "num-atype" );
+  specials.insert( "order-signals" );
+  specials.insert( "param-equals" );
+  specials.insert( "param-spaces" );
+  specials.insert( "preload" );
+  specials.insert( "raw-annot" );
+  specials.insert( "register-specials" );
+  specials.insert( "retain-case" );
+  specials.insert( "sample-store" );
+  specials.insert( "sanitize" );
+  specials.insert( "show-assignments" );
+  specials.insert( "skip" );
+  specials.insert( "skip-bad-tals" );
+  specials.insert( "skip-sl-annots" );
+  specials.insert( "skip-sl-edfs" );
+  specials.insert( "srand" );
+  specials.insert( "ss-pops" );
+  specials.insert( "ss-soap" );
+  specials.insert( "startdate" );
+  specials.insert( "starttime" );
+  specials.insert( "str-atype" );
+  specials.insert( "txt-atype" );
+  specials.insert( "upper" );
+  specials.insert( "wildcard" );
+  specials.insert( "write-date-format" );
+  specials.insert( "write-log" );
 
 
   // register and define these topographical special variables:

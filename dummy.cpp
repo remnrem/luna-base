@@ -1442,9 +1442,8 @@ void proc_dummy( const std::string & p , const std::string & p2 )
 
       std::vector<double> frqs = MiscMath::logspace( 10 , 40 , 15 );
 
-      gc_t gc( X , signals , sr , 200 , 60 , &frqs );
+      gc_t gc( X , signals , sr , 51 , 15 , &frqs ); // 200 ms window, 60 ms order at 256 Hz
 
-      gc.report( signals , sr );
       std::exit(0);
 
     }

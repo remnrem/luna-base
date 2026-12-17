@@ -577,6 +577,9 @@ struct timeline_t
   interval_t wholetrace( const bool silent = false ) const; 
   
   static bool discontinuity( const std::vector<uint64_t> & t , int sr, int sp1, int sp2 );
+
+  // as above, but for any (including sub-1 Hz) sample rate
+  static bool discontinuity_hz( const std::vector<uint64_t> & t , double sr, int sp1, int sp2 );
   
   std::set<interval_t> segments();
 

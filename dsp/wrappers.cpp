@@ -129,6 +129,7 @@ void dsptools::hilbert( edf_t & edf , param_t & param )
 {
 
   signal_list_t signals = edf.header.signal_list( param.requires( "sig" ) );
+  edf.header.drop_annots_from_signal_list( &signals );
   
   const int ns = signals.size();
   
@@ -173,26 +174,22 @@ void dsptools::hilbert( edf_t & edf , param_t & param )
   
   std::string tag = param.has( "tag" ) ? "_" + param.value( "tag" ) : "" ; 
 
-  // Report the common filter configuration once, rather than repeating it
-  // for every channel below.
-  logger << "  ";
+  logger << "  Hilbert transform for " << ns << ( ns == 1 ? " channel (" : " channels (" );
   if ( use_kaiser )
     logger << "FIR band-pass " << frqs[0] << "-" << frqs[1]
-           << " Hz (ripple=" << ripple << ", transition=" << tw << " Hz)\n";
+           << " Hz, ripple=" << ripple << ", transition=" << tw << " Hz";
   else if ( use_fixed )
     logger << "fixed-order FIR band-pass " << frqs[0] << "-" << frqs[1]
-           << " Hz (order=" << order << ")\n";
+           << " Hz, order=" << order;
   else if ( use_file )
-    logger << "external FIR coefficients (file=" << fir_file << ")\n";
+    logger << "FIR coefficients from " << fir_file;
   else
-    logger << "none; input assumed already band-limited\n";
+    logger << "input assumed already band-limited";
+  logger << ")\n";
 
   for (int s=0;s<ns;s++)
     {
 
-      if ( edf.header.is_annotation_channel( signals(s) ) ) 
-	continue;
-      
       const int Fs = edf.header.sampling_freq( signals(s) );
       
       interval_t interval = edf.timeline.wholetrace();
@@ -238,19 +235,6 @@ void dsptools::hilbert( edf_t & edf , param_t & param )
       std::string new_angle_label = signals.label(s) + tag + "_ht_ang";
       std::string new_ifrq_label = signals.label(s) + tag + "_ht_ifrq";
 
-      logger << " Hilbert transform for " << signals.label(s) << " --> " << new_mag_label ;      
-
-      if ( return_phase )
-	logger << ", " << new_phase_label ;
-      
-      if ( return_angle )
-	logger << ", " << new_angle_label ;
-      
-      if ( return_ifrq ) 
-	logger << ", " << new_ifrq_label ;
-
-      logger << "\n";
-      
       edf.add_signal( new_mag_label , Fs , mag );
       
       if ( return_phase )

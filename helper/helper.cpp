@@ -2541,12 +2541,16 @@ void Helper::swap_in_variables( std::string * t , std::map<std::string,std::stri
 		  std::vector<std::string> tok = Helper::parse( varname , "=" );
 		  
 		  if ( tok.size() != 2 ) Helper::halt( "bad format for ${var+=value} definition: ${" + varname + "}" );
+
+		  const std::string lvalue = tok[0].substr( 0 , tok[0].size() - 1 ); // strip + from +=
+		  if ( cmd_t::is_special( lvalue ) )
+		    Helper::halt( lvalue + " is a reserved variable and cannot be used in a script" );
+
 		  // recursively swap in any existing variables in the defiinition
 		  // ${a+=${b}} 
 		  Helper::swap_in_variables( &tok[1] , vars , allow_missing , silent );
 		  
 		  // allow for expansions too
-		  std::string lvalue = tok[0].substr( 0 , tok[0].size() - 1 ); // skip "+" of "+=" 
 		  std::string evalue = (*vars)[ lvalue ] == "" ? tok[1] : ( "," + tok[1] )  ;
 		  Helper::expand_numerics( &evalue );		  
 		  if ( globals::verbose_var_assignment || ! silent )
@@ -2573,6 +2577,8 @@ void Helper::swap_in_variables( std::string * t , std::map<std::string,std::stri
 
 		  // variable name (may need to strip : from x:=y)
 		  const std::string lvalue = exprvar ? tok[0].substr( 0 , tok[0].size() - 1 ) : tok[0];
+		  if ( cmd_t::is_special( lvalue ) )
+		    Helper::halt( lvalue + " is a reserved variable and cannot be used in a script" );
 		  
 		  // recursively swap in any existing variables in the definition
 		  // ${a=${b}} 

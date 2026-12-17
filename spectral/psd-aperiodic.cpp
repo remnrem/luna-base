@@ -1,4 +1,3 @@
-
 //    --------------------------------------------------------------------
 //
 //    This file is part of Luna.
@@ -234,7 +233,7 @@ void psd_aperiodic_t::epoch( const std::vector<double> & f, const std::vector<do
   if (epoch_output) report(f,p,fit,bands,epoch_spectrum);
   if (adding)
     {
-      // Fit parameters share component validity and the same 1 Hz alignment.
+      // Fit parameters share component validity and the same (1/inc Hz) alignment.
       // These stay in log10 power units regardless of the dB display option.
       // Positive excursions indicate a steeper aperiodic background.
       candidate["_APER_SLOPE"]=fit.exponent;
@@ -277,13 +276,23 @@ void psd_aperiodic_t::summary( bool bands )
 }
 
 int psd_aperiodic_t::add( edf_t & edf, const std::string & label,
-                         int observed, int expected, int pad1, int pad2 )
+                         int observed, int expected, int pad1, int pad2, int spr )
 {
   if (!enabled || !count) return 0;
+  // spr = samples per EDF record (passed as a negative Fs to add_signal), i.e. one per epoch step
+  if (spr < 1) Helper::halt("internal error: PSD aperiodic add needs a positive samples-per-record");
   if (edf.timeline.num_epochs()!=edf.timeline.num_total_epochs())
     Helper::halt("PSD aperiodic add requires all epochs to be unmasked");
   for (const auto & track : tracks)
     {
+      // Use compact EDF channel suffixes while keeping the internal track keys.
+      std::string suffix = track.first;
+      if (suffix.compare(0, 7, "_APER_B") == 0) suffix.replace(0, 7, "_A");
+      else if (suffix.compare(0, 6, "_PEX_B") == 0) suffix.replace(0, 6, "_P");
+      else if (suffix == "_APER_SLOPE") suffix = "_SLP";
+      else if (suffix == "_APER_OFFSET") suffix = "_OFF";
+      else if (suffix == "_APER_RSQ") suffix = "_RSQ";
+      const std::string channel = prefix + label + suffix;
       const bool parameter = track.first=="_APER_SLOPE"
         || track.first=="_APER_OFFSET" || track.first=="_APER_RSQ";
       std::vector<double> data=track.second;
@@ -297,16 +306,16 @@ int psd_aperiodic_t::add( edf_t & edf, const std::string & label,
       data.insert(data.begin(),pad1,0);
       data.insert(data.end(),pad2,0);
       if (quality)
-        edf.add_signal(prefix+label+track.first,1,data,0,
+        edf.add_signal(channel,-spr,data,0,
                        std::max(1.0,*std::max_element(data.begin(),data.end())),0,32767);
       else if (failed_count==count && (parameter || track.first.find("_PEX")==0))
-        edf.add_signal(prefix+label+track.first,1,data,0,1,0,32767);
+        edf.add_signal(channel,-spr,data,0,1,0,32767);
       else if (failed_count==count && !db)
         // Anchor the physical minimum at the floor. Automatic EDF scaling of
         // an almost-constant tiny signal would otherwise round it to ~1e-5.
-        edf.add_signal(prefix+label+track.first,1,data,1e-12,1,0,32767);
+        edf.add_signal(channel,-spr,data,1e-12,1,0,32767);
       else
-        edf.add_signal(prefix+label+track.first,1,data);
+        edf.add_signal(channel,-spr,data);
     }
   // Quality channels use identical time alignment. Padding is invalid and
   // never counted as a failed analyzed window.
@@ -318,7 +327,7 @@ int psd_aperiodic_t::add( edf_t & edf, const std::string & label,
         Helper::halt("PSD aperiodic add: quality track length/padding mismatch");
       data.insert(data.begin(),pad1,0);
       data.insert(data.end(),pad2,0);
-      edf.add_signal(prefix+label+quality.first,1,data,0,1,0,32767);
+      edf.add_signal(prefix+label+quality.first,-spr,data,0,1,0,32767);
     }
   return tracks.size() + 2;
 }

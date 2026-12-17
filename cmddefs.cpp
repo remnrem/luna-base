@@ -5547,6 +5547,7 @@ void cmddefs_t::init()
   add_param( "PSD" , "aperiodic-th" , "3" , "Positive-peak rejection threshold in robust SDs (default 3)" );
   add_param( "PSD" , "aperiodic-min-db" , "1" , "Positive-peak rejection floor in dB (positive, default 1)" );
   add_param( "PSD" , "aperiodic-iter" , "5" , "Maximum peak-rejection passes (1-100)" );
+  add_param( "PSD" , "add" , "l_" , "Add band-power channels with this prefix, one sample per epoch step (1/inc Hz; EDF record duration must be a multiple of inc, see RECORD-SIZE) (_Bn; with aperiodic, also _Pn, _An, _SLP, _OFF and _RSQ)" );
   add_param( "PSD" , "aperiodic-pivot" , "10" , "Frequency (Hz) at which APER_OFFSET is reported (default 1); fitted line unchanged" );
 
   add_param( "PSD" , "no-window" , "" , "No windowing on FFT segments" );
@@ -5948,6 +5949,7 @@ void cmddefs_t::init()
 
   add_param( "FIP" , "surrogates" , "20" , "Generate this many spectrum-matched phase-randomized signals; defaults to off" );
   add_param( "FIP" , "surrogate-seed" , "1" , "Nonnegative random seed for surrogate phases" );
+  add_param( "FIP" , "surrogate-quiet" , "" , "Suppress surrogate progress messages" );
   add_param( "FIP" , "surrogate-blocks" , "N2" , "Annotation classes whose nonoverlapping intervals define randomization blocks. Other samples remain unchanged" );
 
   add_table( "FIP" , "CH,TBIN,F" , "F/I plot" );
@@ -7102,38 +7104,56 @@ void cmddefs_t::init()
   add_verb( "GP" ,
             "Estimate directed predictability between channels using Granger-style "
             "autoregressive modeling.\n\n"
-            "GP fits univariate and bivariate autoregressive models within each "
-            "epoch, compares prediction errors to quantify directed influence in the "
+            "GP pools lagged rows from retained contiguous runs by default. "
+            "OLS with an intercept compares prediction errors in the "
             "time domain, and can optionally decompose that influence over "
-            "frequency. The result is an asymmetric X->Y versus Y->X measure of "
-            "predictive information flow." );
+            "frequency. NET is X2Y minus Y2X. With reverse, GP reports both fits "
+            "under DIR (FWD and REV), and TRGC is forward NET minus reversed NET." );
   add_param( "GP" , "sig" , "C3,C4" , "Signals to analyze, all pairwise" );
-  add_param( "GP" , "w" , "500" , "Analysis window in milliseconds" );
-  add_param( "GP" , "order" , "50" , "Autoregressive model order in milliseconds" );
+  add_param( "GP", "epoch", "", "Fit separately per epoch and summarize scores across epochs; directional tests are epoch-level only" );
+  add_param( "GP", "morf", "", "Use Morf GP estimates with per-run detrending and scaling; directional tests use separate nested OLS fits" );
+  add_param( "GP", "w", "500", "Optional maximum run length in milliseconds; restart lag history at each window and gap" );
+  add_param( "GP" , "order" , "10" , "Autoregressive model order, as a number of lags (samples); give this or order-ms" );
+  add_param( "GP" , "order-ms" , "50" , "Autoregressive model order in milliseconds (must be a whole number of samples); give this or order" );
   add_param( "GP" , "bic" , "20" , "Maximum AR order to search by BIC, in samples" );
   add_param( "GP" , "bic-ms" , "100" , "Maximum AR order to search by BIC, in milliseconds (alternative to bic)" );
   add_param( "GP" , "f" , "1,25,20" , "Linear frequency grid: lower,upper,count" );
   add_param( "GP" , "f-log" , "1,25,20" , "Log-spaced frequency grid: lower,upper,count" );
-  add_param( "GP" , "reverse" , "" , "Fit to time-reversed data (true directed effects flip; mixing/SNR artefacts do not)" );
-  add_table( "GP" , "CH1,CH2" , "Time-domain Granger summaries" );
-  add_var( "GP" , "CH1,CH2" , "Y2X" , "Directed predictability from CH2 to CH1" , VT_REAL );
-  add_var( "GP" , "CH1,CH2" , "X2Y" , "Directed predictability from CH1 to CH2" , VT_REAL );
-  add_var( "GP" , "CH1,CH2" , "BIC_ORDER_MN" , "Mean epoch-level BIC-selected order in samples" , VT_REAL );
-  add_var( "GP" , "CH1,CH2" , "BIC_ORDER_MD" , "Median epoch-level BIC-selected order in samples" , VT_REAL );
-  add_var( "GP" , "CH1,CH2" , "BIC_ORDER_MS_MN" , "Mean epoch-level BIC-selected order in milliseconds" , VT_REAL );
-  add_var( "GP" , "CH1,CH2" , "BIC_ORDER_MS_MD" , "Median epoch-level BIC-selected order in milliseconds" , VT_REAL );
-  add_table( "GP" , "CH1,CH2,F" , "Frequency-resolved Granger summaries" );
-  add_var( "GP" , "CH1,CH2,F" , "Y2X" , "Frequency-domain predictability from CH2 to CH1" , VT_REAL );
-  add_var( "GP" , "CH1,CH2,F" , "X2Y" , "Frequency-domain predictability from CH1 to CH2" , VT_REAL );
-  add_table( "GP" , "CH1,CH2,E" , "Epoch-level Granger summaries" );
-  add_var( "GP" , "CH1,CH2,E" , "Y2X" , "Directed predictability from CH2 to CH1" , VT_REAL );
-  add_var( "GP" , "CH1,CH2,E" , "X2Y" , "Directed predictability from CH1 to CH2" , VT_REAL );
-  add_var( "GP" , "CH1,CH2,E" , "BIC" , "Minimum BIC score [bic or bic-ms]" , VT_REAL );
-  add_var( "GP" , "CH1,CH2,E" , "BIC_ORDER" , "BIC-selected order in samples" , VT_INTEGER );
-  add_var( "GP" , "CH1,CH2,E" , "BIC_ORDER_MS" , "BIC-selected order in milliseconds" , VT_REAL );
-  add_table( "GP" , "CH1,CH2,E,F" , "Epoch-level frequency-resolved Granger summaries" );
-  add_var( "GP" , "CH1,CH2,E,F" , "Y2X" , "Frequency-domain predictability from CH2 to CH1" , VT_REAL );
-  add_var( "GP" , "CH1,CH2,E,F" , "X2Y" , "Frequency-domain predictability from CH1 to CH2" , VT_REAL );
+  add_param( "GP" , "double-entry" , "T" , "Report both CH1,CH2 and CH2,CH1 using the same fitted pair" );
+  add_param( "GP" , "reverse" , "" , "Fit forward and reversed time within each epoch, and report the time-reversal contrast" );
+  for ( const std::string & strata : { "CH1,CH2", "CH1,CH2,F", "CH1,CH2,E", "CH1,CH2,E,F" } )
+    {
+      add_table( "GP", strata, "Granger prediction without a direction factor" );
+      add_var( "GP", strata, "NET", "X2Y minus Y2X from forward time [without reverse]", VT_REAL );
+      const std::string by_direction = strata + ",DIR";
+      add_table( "GP", by_direction, "Granger prediction by time direction (FWD or REV) [reverse]" );
+      add_var( "GP", by_direction, "X2Y", "Directed predictability from CH1 to CH2", VT_REAL );
+      add_var( "GP", by_direction, "Y2X", "Directed predictability from CH2 to CH1", VT_REAL );
+      add_var( "GP", by_direction, "NET", "X2Y minus Y2X", VT_REAL );
+    }
+  add_var( "GP", "CH1,CH2", "TRGC", "Forward NET minus reversed NET [reverse]", VT_REAL );
+  add_var( "GP", "CH1,CH2,F", "TRGC", "Forward NET minus reversed NET at this frequency [reverse]", VT_REAL );
+  for ( const std::string & strata : { "CH1,CH2", "CH1,CH2,DIR" } )
+    {
+      add_var( "GP", strata, "BIC_ORDER_MN", "Mean epoch-level BIC-selected order in samples", VT_REAL );
+      add_var( "GP", strata, "BIC_ORDER_MD", "Median epoch-level BIC-selected order in samples", VT_REAL );
+      add_var( "GP", strata, "BIC_ORDER_MS_MN", "Mean epoch-level BIC-selected order in milliseconds", VT_REAL );
+      add_var( "GP", strata, "BIC_ORDER_MS_MD", "Median epoch-level BIC-selected order in milliseconds", VT_REAL );
+    }
+  for ( const std::string & strata : { "CH1,CH2", "CH1,CH2,DIR", "CH1,CH2,E", "CH1,CH2,E,DIR" } )
+    {
+      for (const std::string direction : {"X2Y","Y2X"})
+        {
+          add_var("GP",strata,"OLS_"+direction,"Directional nested OLS log residual variance ratio",VT_REAL);
+          add_var("GP",strata,"F_"+direction,"Directional OLS lag-block F statistic",VT_REAL);
+          add_var("GP",strata,"P_"+direction,"Upper-tail F-test p-value",VT_REAL);
+        }
+      add_var("GP",strata,"DF1","Numerator degrees of freedom",VT_INTEGER);
+      add_var("GP",strata,"DF2","Residual degrees of freedom",VT_INTEGER);
+      add_var( "GP", strata, "BIC", "Minimum BIC score [bic or bic-ms]", VT_REAL );
+      add_var( "GP", strata, "BIC_ORDER", "BIC-selected order in samples", VT_INTEGER );
+      add_var( "GP", strata, "BIC_ORDER_MS", "BIC-selected order in milliseconds", VT_REAL );
+    }
 
   //
   // CORREL

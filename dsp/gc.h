@@ -36,12 +36,12 @@ struct gc_t {
   
   gc_t( const Eigen::MatrixXd & X ,
 	const signal_list_t & signals ,
-	int sr , 
-	double timewin_ms , 	
-	double order_ms ,
+	double sr ,             // sample rate (Hz; may be below 1)
+	int timewin ,           // window in samples (0 = use runs)
+	int order ,             // model order in lags
 	const std::vector<double> * frqs = NULL , 
 	int compute_bic = 0 ,
-	const bool outputs = true
+	const bool outputs = true, const std::vector<int> * runs = nullptr, bool ols = false
 	);
   
   // time-domain
@@ -54,32 +54,30 @@ struct gc_t {
   // frequency-stratified  
   std::map<double,double> tf_y2x, tf_x2y;
 
-  // track averages over epochs (i.e. over different gc_t instances, so static)
-  // channel-specific [ch1][ch2]->value
-  static std::map<int,std::map<int,double> > y2x_sum;
-  static std::map<int,std::map<int,double> > x2y_sum;
-  static std::map<int,std::map<int,std::vector<double> > > bic_orders;
-  static std::map<int,std::map<int,std::map<double,double> > > tf_x2y_sum;
-  static std::map<int,std::map<int,std::map<double,double> > > tf_y2x_sum;
-  static int ne;
+  struct scores_t {
+    double x2y;
+    double y2x;
+    double net() const { return x2y - y2x; }
+  };
 
-  static void init() 
-  {
-    y2x_sum.clear();
-    x2y_sum.clear();
-    bic_orders.clear();
-    tf_x2y_sum.clear();
-    tf_y2x_sum.clear();
-    ne = 0;
-  }
+  struct pair_t {
+    scores_t scores;
+    scores_t ols_scores{};
+    int df1 = 0, df2 = 0;
+    std::map<double, scores_t> spectrum;
+    double bic;
+    int bic_order;
+  };
 
-  static void report( const signal_list_t & signals , int sr );
-  
+  std::map<std::pair<int, int>, pair_t> pairs;
+
 };
 
 
 
 struct armorf_t {
+  armorf_t() = default;
+  armorf_t(const Eigen::MatrixXd &, const std::vector<int> &, int);
 
   armorf_t( const Eigen::MatrixXd & X , 
 	    const int Nr , 
