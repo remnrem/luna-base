@@ -1,5 +1,6 @@
 import createLuna from './luna.js';
-import { mountRecording } from './files.js';
+import { mountFolder, mountRecording } from './files.js';
+import { edfSuffix } from './inputs.js';
 
 let luna;
 let recordingFiles;
@@ -22,7 +23,7 @@ self.addEventListener('message', ({ data: { requestId, ...request } }) => {
     try {
       const started = performance.now();
       let initMs;
-      if (request.op === 'open') {
+      if (request.op === 'open' || request.op === 'build') {
         if (luna) throw new Error('Close the current recording before opening another.');
         luna = await createLuna({
           noInitialRun: true,
@@ -30,8 +31,16 @@ self.addEventListener('message', ({ data: { requestId, ...request } }) => {
           printErr: text => self.postMessage({ log: text })
         });
         initMs = performance.now() - started;
+      }
+      if (request.op === 'build') {
+        const mounted = mountFolder(luna, request.files);
+        request = { op: 'build', root: mounted.root, meta: mounted.meta };
+      } else if (request.op === 'open') {
         const mounted = recordingFiles = mountRecording(luna, request);
-        request = { op: 'open', id: mounted.name.slice(0, -4), path: mounted.path, annotations: mounted.annotations, variables: request.variables };
+        const variables = { ...request.variables };
+        if (mounted.meta) variables.vars = [variables.vars, mounted.meta].filter(Boolean).join(',');
+        request = { op: 'open', id: request.id || mounted.name.replace(edfSuffix, ''), path: mounted.path,
+          annotations: mounted.annotations, variables };
       }
       if (!luna) throw new Error('Open a recording first.');
       if (request.op === 'run')

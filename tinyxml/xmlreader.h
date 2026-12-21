@@ -40,7 +40,7 @@ class XML
  public:
   
  XML( const std::string & f )
-   : doc( f ) 
+   : root( NULL ), doc( f ) 
   {
     filename = f;          
     is_valid = doc.LoadFile();      

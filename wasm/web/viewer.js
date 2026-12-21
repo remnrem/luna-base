@@ -2,6 +2,7 @@ import { RecordingSession } from './session-client.js';
 import { resultDatabase } from './sql.js';
 import { annotationSuffix, edfSuffix } from './inputs.js';
 import { bundledModels } from './models.js';
+import { metaFile } from './files.js';
 import { channelColor, clock, clockOffset, drawHypnodensity, drawOverview, drawSpectrum, drawSpectrogram, drawTimeScale, drawTraces, makeSpectrogram,
   isPosterior, overviewFraction, posteriorChannels, setPlotTheme } from './plot.js';
 
@@ -26,6 +27,8 @@ const history = [];
 let currentRun, currentTable, offset = 0, previewRows = [], spectrum = [];
 let density = [];
 let tableVersion = 0;
+// Sample list: rows from Luna's build(), plus meta.tsv columns read through vars=.
+let samples = { rows: [], columns: [], values: {} }, activeSample, samplesOpen = false, sampleNotice;
 
 function writeLog(message) {
   if (message) log.textContent = (log.textContent + message.trimEnd() + '\n').slice(-180000);
@@ -71,11 +74,12 @@ function controls() {
   $('spectrogram').disabled ||= !$('spectrogram-channel').value;
   for (const input of $('staging-channel').querySelectorAll('input')) input.disabled = !loaded || !!busy;
   const hasModel = models.includes('s2a.mod');
-  $('model-status').textContent = hasModel
-    ? 's2a POPS model available' + (models.includes('s2a.coda30.mod') ? ' · CODA available' : '')
-    : 'Select s2a model files to run POPS.';
+  $('model-status').textContent = hasModel ? '' : 'Select s2a model files to run POPS.';
   for (const id of ['previous', 'next', 'position', 'epoch', 'window', 'zoom-in', 'zoom-out'])
     $(id).disabled = !loaded;
+  $('build-folder').disabled = !!busy;
+  $('clear-samples').disabled = !!busy;
+  $('sample-filter').disabled = !samples.rows.length;
 }
 
 function setBusy(value) {
@@ -163,6 +167,11 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
     if (session !== next) return;
     performance.measure('luna-open', { start: performance.now() - response.ms, end: performance.now() });
     applyInfo(response.value);
+    if (!reset) {
+      if (files.sampleIndex !== undefined) activeSample = files.sampleIndex;
+      else setSamples({ rows: [{ id: info.id, edf: files.recording.name,
+        annotations: files.annotations.map(file => file.name), files }], columns: [], values: {}, single: true }, 0, false);
+    }
     status(reset ? 'Original recording restored' : 'Ready');
   } catch (error) {
     if (session !== next) return;
@@ -171,6 +180,11 @@ async function openRecording(files, reset = false, openingStatus = 'Opening reco
     source = undefined;
     updateMemory();
     $('recording-info').textContent = error.message;
+    if (files.sampleIndex !== undefined) {
+      activeSample = undefined;
+      renderSamples();
+      sampleStatus('Could not open ' + files.id + ': ' + error.message);
+    }
     $('trace-status').textContent = 'Open an EDF to display signals.';
     status('Could not open recording');
     rebuildSidebar();
@@ -195,7 +209,9 @@ for (const eventName of ['dragover', 'drop']) {
     if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
   });
 }
-const drop = $('open-form');
+// The whole Recording panel takes drops: a folder builds a sample list,
+// files open as a single recording (one EDF plus annotations).
+const drop = document.querySelector('.recording');
 drop.addEventListener('dragover', event => {
   if (!event.dataTransfer?.types.includes('Files')) return;
   event.preventDefault();
@@ -208,6 +224,8 @@ drop.addEventListener('drop', event => {
   event.preventDefault();
   drop.classList.remove('dragging');
   if (busy) return;
+  const entries = droppedEntries(event);
+  if (entries.some(entry => entry.isDirectory)) return void buildFromEntries(entries);
   const files = [...(event.dataTransfer?.files || [])];
   const edfs = files.filter(file => edfSuffix.test(file.name));
   const annotations = files.filter(file => annotationSuffix.test(file.name));
@@ -218,7 +236,7 @@ drop.addEventListener('drop', event => {
   assignInput($('annotations'), annotations);
   if (edfs.length) {
     assignInput($('edf-file'), edfs);
-    drop.requestSubmit();
+    $('open-form').requestSubmit();
   } else {
     controls();
     status('Annotations selected. Open the recording to attach them.');
@@ -244,6 +262,199 @@ $('example').addEventListener('click', async () => {
     setBusy(undefined);
   }
 });
+// ---------------------------------------------------------------------------
+// Sample list
+
+const relative = path => path.replace(/^\/input\//, '');
+const baseName = path => path.split('/').at(-1);
+const empties = rows => rows.filter(sample => sample.files?.recording?.size === 0).length;
+// 0-byte annotations (cloud placeholders) are left out when a sample opens: Luna would reject them.
+const emptyAnnotations = sample => (sample?.files?.annotations ?? []).filter(file => file.size === 0);
+
+// Before a list exists its line is hidden: report under Recording (or in the
+// console status, so an open recording's summary is kept) instead.
+function sampleStatus(text) {
+  if ($('samples').hidden) {
+    if (text) info ? status(text) : $('recording-info').textContent = text;
+    sampleNotice = text;
+    return;
+  }
+  const output = $('sample-status');
+  output.textContent = output.title = text;
+}
+
+function showSampleTable(open) {
+  samplesOpen = open;
+  $('samples').hidden = !samples.rows.length;
+  $('samples').classList.toggle('single', samples.rows.length === 1);
+  $('samples-toggle').setAttribute('aria-expanded', String(open && !!samples.rows.length));
+  $('sample-table').hidden = !open || !samples.rows.length;
+}
+
+// open: expand after a build, collapse for a single recording; otherwise keep the user's choice.
+function setSamples(next, active, open = samplesOpen) {
+  samples = next;
+  activeSample = active;
+  $('sample-filter').value = '';
+  showSampleTable(open);
+  renderSamples();
+  controls();
+}
+
+function renderSamples() {
+  const { rows, columns, values } = samples;
+  if (!rows.length) {
+    $('sample-table').replaceChildren();
+    sampleStatus('');
+    return;
+  }
+  const terms = $('sample-filter').value.split(',').map(term => term.trim().toLowerCase()).filter(Boolean);
+  const table = document.createElement('table');
+  const head = table.createTHead().insertRow();
+  for (const name of ['ID', 'EDF', 'Annotations', ...columns]) {
+    const cell = document.createElement('th');
+    cell.textContent = name; cell.scope = 'col'; head.append(cell);
+  }
+  const body = table.createTBody();
+  let shown = 0;
+  for (const [index, sample] of rows.entries()) {
+    const meta = values[sample.id] ?? columns.map(() => null);
+    const skipped = new Set(emptyAnnotations(sample).map(file => file.name));
+    const cells = [sample.id, sample.edf,
+      sample.annotations.map(path => baseName(path) + (skipped.has(baseName(path)) ? ' (0 bytes)' : '')).join(', ') || '.',
+      ...meta.map(value => value ?? 'NA')];
+    if (terms.length && !terms.some(term => cells.some(value => String(value).toLowerCase().includes(term)))) continue;
+    shown++;
+    const row = body.insertRow();
+    row.tabIndex = 0;
+    row.dataset.index = index;
+    row.setAttribute('aria-selected', String(index === activeSample));
+    // Cloud-only placeholders (e.g. Dropbox files not available offline) appear as empty files.
+    const empty = sample.files?.recording?.size === 0;
+    if (empty) row.classList.add('unavailable');
+    for (const [column, value] of cells.entries()) {
+      const cell = row.insertCell();
+      cell.textContent = column === 1 && empty ? value + ' (0 bytes, not downloaded)' : value;
+      if (column === 1 || column === 2) {
+        cell.className = 'path';
+        cell.title = column === 1 ? sample.edf : sample.annotations.join('\n');
+      }
+    }
+  }
+  $('sample-table').replaceChildren(table);
+  const matched = Object.keys(values).length;
+  sampleStatus([
+    rows.length === 1 ? '1 individual' : rows.length + ' individuals',
+    samples.label,
+    empties(rows) ? empties(rows) + ' with 0-byte EDFs' : '',
+    columns.length ? 'meta.tsv: ' + columns.length + ' variables, ' + matched + ' of ' + rows.length + ' IDs matched' : '',
+    terms.length ? shown + ' shown' : '',
+    rows[activeSample] && !samples.single ? 'current: ' + rows[activeSample].id + ' (' + (activeSample + 1) + ' of ' + rows.length + ')' : '',
+    emptyAnnotations(rows[activeSample]).length ? 'skipped 0-byte annotation ' +
+      emptyAnnotations(rows[activeSample]).map(file => file.name).join(', ') : '',
+    samples.single || rows[activeSample] ? '' : 'Select a row to open it.'
+  ].filter(Boolean).join(' · '));
+  $('sample-table').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+}
+
+function openSample(index) {
+  const sample = samples.rows[index];
+  if (busy || !sample?.files) return;
+  const { recording } = sample.files;
+  const annotations = sample.files.annotations.filter(file => file.size > 0);
+  if (!recording) return sampleStatus('The EDF for ' + sample.id + ' is not in the chosen folder.');
+  if (!recording.size) return sampleStatus(sample.id + ': ' + sample.edf + ' is 0 bytes, probably a cloud placeholder' +
+    ' that is not stored on this computer. Make it available offline, then build the list again.');
+  assignInput($('edf-file'), [recording]);
+  assignInput($('annotations'), annotations);
+  activeSample = index;
+  renderSamples();
+  void openRecording({ recording, annotations, models: [...$('models').files], meta: samples.meta,
+    id: sample.id, sampleIndex: index });
+}
+
+// Luna's own build() scans the mounted folder; this only maps its paths back to Files.
+async function buildSamples(entries, label) {
+  if (busy) return;
+  // Skip hidden files and folders, such as .DS_Store and macOS ._name.edf copies.
+  entries = entries.filter(({ path }) => !path.split('/').some(part => part.startsWith('.')));
+  if (!entries.length) return sampleStatus('The chosen folder has no files.');
+  setBusy('build');
+  sampleStatus('Scanning ' + entries.length + ' files…');
+  const builder = new RecordingSession(writeLog);
+  try {
+    const { value } = await builder.request('build', { files: entries });
+    const byPath = new Map(entries.map(({ path, file }) => ['/input/' + path, file]));
+    const rows = value.rows.map(row => ({
+      id: row.id, edf: relative(row.edf), annotations: row.annotations.map(relative),
+      files: { recording: byPath.get(row.edf),
+        annotations: row.annotations.map(path => byPath.get(path)).filter(Boolean) }
+    }));
+    setSamples({ rows, columns: value.columns, values: value.values, label,
+      meta: entries.find(({ path }) => metaFile.test(path))?.file }, undefined, true);
+    // Clear the progress note shown while the list line was still hidden.
+    if (info) { if (commandStatus.textContent === sampleNotice) status('Ready'); }
+    else if ($('recording-info').textContent === sampleNotice) $('recording-info').textContent = 'Open a recording or load the scored EEG example.';
+  } catch (error) {
+    sampleStatus('Could not build a sample list: ' + error.message);
+  } finally {
+    builder.close();
+    setBusy(undefined);
+  }
+}
+
+// Folder drops arrive as FileSystemEntry trees; read them recursively.
+function droppedEntries(event) {
+  return [...(event.dataTransfer?.items || [])]
+    .filter(item => item.kind === 'file').map(item => item.webkitGetAsEntry?.()).filter(Boolean);
+}
+
+async function entryFiles(entry, prefix = '') {
+  const path = prefix + entry.name;
+  if (entry.isFile) return [{ path, file: await new Promise((resolve, reject) => entry.file(resolve, reject)) }];
+  const reader = entry.createReader(), files = [];
+  for (;;) {
+    const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch.length) return files;
+    for (const child of batch) files.push(...await entryFiles(child, path + '/'));
+  }
+}
+
+async function buildFromEntries(entries) {
+  if (busy || !entries.length) return;
+  try {
+    const files = (await Promise.all(entries.map(entry => entryFiles(entry)))).flat();
+    await buildSamples(files, entries.length === 1 && entries[0].isDirectory ? entries[0].name : 'dropped files');
+  } catch (error) {
+    sampleStatus('Could not read the dropped folder: ' + error.message);
+  }
+}
+
+$('build-folder').addEventListener('click', () => $('sample-folder').click());
+$('sample-folder').addEventListener('change', () => {
+  const files = [...$('sample-folder').files];
+  $('sample-folder').value = '';
+  if (files.length) void buildSamples(files.map(file => ({ path: file.webkitRelativePath || file.name, file })),
+    files[0].webkitRelativePath?.split('/')[0]);
+});
+$('clear-samples').addEventListener('click', () => { if (!busy) setSamples({ rows: [], columns: [], values: {} }, undefined, false); });
+$('samples-toggle').addEventListener('click', () => showSampleTable(!samplesOpen));
+$('sample-filter').addEventListener('input', () => { renderSamples(); controls(); });
+$('sample-table').addEventListener('click', event => {
+  const row = event.target.closest('tbody tr');
+  if (row) openSample(+row.dataset.index);
+});
+$('sample-table').addEventListener('keydown', event => {
+  const row = event.target.closest('tbody tr');
+  if (!row) return;
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    openSample(+row.dataset.index);
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    (event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling)?.focus();
+  }
+});
 $('reset').addEventListener('click', () => { if (source && !busy) void openRecording(source, true); });
 $('close').addEventListener('click', () => {
   session?.close();
@@ -264,6 +475,8 @@ $('close').addEventListener('click', () => {
   $('epoch-readout').textContent = '';
   delete $('epoch-total').dataset.widthLabel;
   $('example-credit').hidden = true;
+  if (samples.single) setSamples({ rows: [], columns: [], values: {} }, undefined, false);
+  else { activeSample = undefined; renderSamples(); }
   paint();
   setBusy(undefined);
   status('Closed');
@@ -507,7 +720,7 @@ for (const canvas of [overview, densityPlot, spectrogramPlot])
 
 document.addEventListener('keydown', event => {
   if (!info || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
-      event.target.closest?.('input, textarea, select, button, summary, a, [contenteditable], #result-preview')) return;
+      event.target.closest?.('input, textarea, select, button, summary, a, [contenteditable], #result-preview, #sample-table')) return;
   const directions = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 };
   const direction = directions[event.key];
   if (direction === undefined) return;

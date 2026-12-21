@@ -53,3 +53,4 @@ button:disabled { opacity: .55; cursor: default; }
 table { border-collapse: collapse; width: 100%; margin-top: .75rem; font-size: .9rem; }
 th, td { padding: .25rem .5rem; border-bottom: 1px solid #dbe3e9; text-align: left; white-space: pre; }
 th { background: #eef3f6; }
+table.transposed tbody th { position: sticky; left: 0; }

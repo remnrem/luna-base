@@ -35,6 +35,8 @@
 #include "helper/helper.h"
 #include "helper/logger.h"
 
+#include <algorithm>
+#include <cmath>
 
 extern logger_t logger;
 
@@ -90,6 +92,9 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
   const int    m      = param.has( "m" ) ? param.requires_int( "m" ) : 4 ;
   const int    order  = param.has( "order" ) ? param.requires_int( "order" ) : 10;
   const double lambda = param.has( "lambda" ) ? param.requires_dbl( "lambda" ) : 1e-5;
+  const double rms_ratio_limit = param.has( "check-rms-ratio" ) ? param.requires_dbl( "check-rms-ratio" ) : 10;
+  if ( ! std::isfinite( rms_ratio_limit ) || ( rms_ratio_limit != 0 && rms_ratio_limit <= 1 ) )
+    Helper::halt( "check-rms-ratio must be 0 (disabled) or greater than 1" );
 
   //
   // require this proportion of channels to be present (globally)
@@ -149,25 +154,18 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
            
       Eigen::MatrixXd & D = mslice.nonconst_data_ref();
 
-      //
-      // Get good/bad channel lists from chep
-      //
-      
-      signal_list_t good_signals = edf.timeline.unmasked_channels_sl( epoch , signals );
-
-      signal_list_t bad_signals = edf.timeline.masked_channels_sl( epoch , signals );
-
-      // index good signals, within context of 'signals' i.e. of 0..ns-1  where ns = signals.size()
-      // (i.e. which might be smaller than total number of EDF signals)
-      
-      std::vector<int> good_signals_idx;
-      for (int s=0;s<signals.size();s++) 
-	if ( ! edf.timeline.masked( epoch , signals.label(s) ) ) 
-	  good_signals_idx.push_back( s ); // i.e. different encoding, relative to signals()
+      // D and Dst both use positions in the selected signal list.
+      std::vector<int> good_rows;
+      std::vector<int> bad_rows;
+      for ( int s = 0; s < ns; ++s )
+        {
+          if ( edf.timeline.masked( epoch , signals.label(s) ) ) bad_rows.push_back( s );
+          else good_rows.push_back( s );
+        }
       
       
       // nothing to do
-      if ( bad_signals.size() == 0 ) 
+      if ( bad_rows.empty() )
 	{
 	  ++cnt_noaction;
 	  continue;
@@ -175,12 +173,12 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
 
       // hopeless case: set epoch mask
       
-      bool hopeless = good_signals.size() == 0 ;
+      bool hopeless = good_rows.empty();
 
-      if ( good_signals.size() < req_ch_cnt )
+      if ( good_rows.size() < req_ch_cnt )
 	hopeless = true;
       
-      if ( good_signals.size() / (double)( good_signals.size() + bad_signals.size() ) < req_ch_prop )
+      if ( good_rows.size() / (double)ns < req_ch_prop )
 	hopeless = true;
 	  
       if ( hopeless )
@@ -198,7 +196,7 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
       Eigen::MatrixXd invG;
       Eigen::MatrixXd Gi;
       
-      edf.clocs.make_interpolation_matrices( good_signals , bad_signals ,
+      edf.clocs.make_interpolation_matrices( good_rows , bad_rows ,
 					     Dst, 
        					     &invG , &Gi , 
        					     m , order, lambda );
@@ -208,8 +206,21 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
       // interpolate
       //
       
-      Eigen::MatrixXd I = edf.clocs.interpolate( D , good_signals_idx , invG, Gi );
-      
+      Eigen::MatrixXd I = edf.clocs.interpolate( D , good_rows , invG, Gi );
+
+      double donor_rms = 0;
+      if ( rms_ratio_limit > 0 )
+        {
+          std::vector<double> donor_scales;
+          for ( int ch : good_rows )
+            {
+              const auto samples = D.col( ch );
+              const double rms = ( samples.array() - samples.mean() ).matrix().stableNorm()
+                / std::sqrt( samples.size() );
+              if ( std::isfinite( rms ) ) donor_scales.push_back( rms );
+            }
+          if ( ! donor_scales.empty() ) donor_rms = MiscMath::median( donor_scales );
+        }
 
       //
       // Update original signal
@@ -222,23 +233,64 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
       
       //std::cerr << " epoch UPDTE = " << epoch << " --> " << a << " " << b << "\n";
 
-      for (int s=0;s<bad_signals.size();s++)	
-	{
-	  std::vector<double> p = eigen_ops::copy_vector( I.col(s) );
-	  edf.update_records( a , b , bad_signals(s) , &p );
-	  cnt_interpolated_chs[ bad_signals.label(s) ]++;
-	}
-      
-      cnt_interpolated_epochs++;
+      int repaired = 0;
+      for ( int s = 0; s < I.cols(); ++s )
+        {
+          const int slot = signals( bad_rows[s] );
+          const std::string label = signals.label( bad_rows[s] );
+          const auto samples = I.col(s);
+          const bool nonfinite = ! samples.allFinite();
+          double rms = 0;
+          bool scale_outlier = false;
+          const bool compare_scale = rms_ratio_limit > 0 && donor_rms > 0;
+          if ( ! nonfinite && compare_scale )
+            {
+              rms = ( samples.array() - samples.mean() ).matrix().stableNorm() / std::sqrt( samples.size() );
+              scale_outlier = rms / rms_ratio_limit >= donor_rms || rms <= donor_rms / rms_ratio_limit;
+            }
 
-      cnt_interpolated_cheps += bad_signals.size();
+          if ( nonfinite || scale_outlier )
+            {
+              logger << "\n  warning: INTERPOLATE epoch " << edf.timeline.display_epoch( epoch )
+                     << ", channel " << label;
+              if ( nonfinite ) logger << ": non-finite reconstruction";
+              if ( scale_outlier ) logger << ": centered RMS " << rms << ", median donor RMS " << donor_rms;
+              logger << "; reconstruction skipped\n";
 
-      //
-      // And reset CHEP mask for this channel/epoch
-      //
+              writer.level( label , globals::signal_strat );
+              writer.value( "NONFINITE" , int( nonfinite ) );
+              writer.value( "SCALE_OUTLIER" , int( scale_outlier ) );
+              if ( scale_outlier && std::isfinite( rms ) )
+                {
+                  writer.value( "RECON_RMS" , rms );
+                  writer.value( "DONOR_RMS" , donor_rms );
+                }
+              writer.unlevel( globals::signal_strat );
+              continue;
+            }
 
-      for (int s=0;s<bad_signals.size();s++)
-        edf.timeline.unset_chep_mask( epoch , bad_signals.label(s) );
+          // update_records() clips to the current EDF limits. Re-encode the
+          // entire channel if needed so existing samples keep their scale.
+          double pmin = std::min( edf.header.physical_min[slot] , samples.minCoeff() );
+          double pmax = std::max( edf.header.physical_max[slot] , samples.maxCoeff() );
+          if ( pmin < edf.header.physical_min[slot] || pmax > edf.header.physical_max[slot] )
+            {
+              const interval_t trace = edf.timeline.wholetrace( true );
+              const std::vector<double> values = edf.fixedrate_signal( trace.start , trace.stop ,
+                                                                      slot , 1 , nullptr , nullptr , nullptr , nullptr );
+              int16_t dmin = edf.header.digital_min[slot];
+              int16_t dmax = edf.header.digital_max[slot];
+              edf.update_signal( slot , &values , &dmin , &dmax , &pmin , &pmax );
+            }
+          std::vector<double> p = eigen_ops::copy_vector( samples );
+          edf.update_records( a , b , slot , &p );
+          ++cnt_interpolated_chs[label];
+          ++repaired;
+          edf.timeline.unset_chep_mask( epoch , label );
+        }
+
+      if ( repaired > 0 ) ++cnt_interpolated_epochs;
+      cnt_interpolated_cheps += repaired;
 
       //
       // Next epoch...
@@ -322,23 +374,9 @@ void dsptools::leave_one_out( edf_t & edf , param_t & param )
   for (int s=0;s<ns;s++)
     {
 
-      signal_list_t good_signals;
-      signal_list_t bad_signals;
-      
-      // generate 'good channel' list (i.e. all other than 's'
       std::vector<int> gc;
-      for (int s2=0;s2<ns;s2++) 
-	{
-	  if ( s != s2 ) 
-	    {
-	      gc.push_back( s2 );
-	      good_signals.add( signals(s2) , signals.label(s2) );
-	    }
-	  else
-	    {
-	      bad_signals.add( signals(s2) , signals.label(s2) );
-	    }
-	}
+      for ( int s2 = 0; s2 < ns; ++s2 )
+        if ( s != s2 ) gc.push_back( s2 );
       
       //
       // make matrices (edf.clocs.make_interpolation_matrices() allocates space to both G and invG)
@@ -347,7 +385,7 @@ void dsptools::leave_one_out( edf_t & edf , param_t & param )
       Eigen::MatrixXd _invG;
       Eigen::MatrixXd _Gi;
       
-      edf.clocs.make_interpolation_matrices( good_signals , bad_signals , Dst, &_invG , &_Gi );
+      edf.clocs.make_interpolation_matrices( gc , { s } , Dst , &_invG , &_Gi );
       
       //
       // save all

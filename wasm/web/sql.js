@@ -7,6 +7,7 @@ const query = byId('query');
 const status = byId('sql-status');
 const tableList = byId('sql-tables');
 const preview = byId('sql-preview');
+const transpose = byId('sql-transpose');
 const previewLimit = 200;
 let session;
 
@@ -18,31 +19,52 @@ async function tableBytes(file) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function renderTable(result) {
+// Arrow result -> { names, rows } of display strings (null kept as null), capped at the preview limit.
+function readResult(result) {
+  const names = result.schema.fields.map(field => field.name);
+  const columns = names.map((_, index) => result.getChildAt(index));
+  const rows = [];
+  for (let index = 0; index < Math.min(result.numRows, previewLimit); index++) {
+    rows.push(columns.map(column => { const value = column.get(index); return value === null ? null : String(value); }));
+  }
+  return { names, rows };
+}
+
+const headerCell = (text, scope) => {
+  const cell = document.createElement('th');
+  cell.scope = scope;
+  cell.textContent = text;
+  return cell;
+};
+
+// Transposed is a view only: one row per column, one column per result row.
+function renderTable({ names, rows }) {
   const table = document.createElement('table');
   const header = table.createTHead().insertRow();
-  const csv = [result.schema.fields.map(field => field.name)];
-  const columns = result.schema.fields.map((field, index) => {
-    const cell = document.createElement('th');
-    cell.scope = 'col';
-    cell.textContent = field.name;
-    header.append(cell);
-    return result.getChildAt(index);
-  });
   const body = table.createTBody();
-  for (let index = 0; index < Math.min(result.numRows, previewLimit); index++) {
-    const row = body.insertRow();
-    const csvRow = [];
-    for (const column of columns) {
-      const value = column.get(index);
-      row.insertCell().textContent = value === null ? 'NULL' : String(value);
-      csvRow.push(value === null ? '' : String(value));
+  const text = value => value === null ? 'NULL' : value;
+  if (transpose?.checked) {
+    table.className = 'transposed';
+    header.append(headerCell('column', 'col'), ...rows.map((_, index) => headerCell(String(index + 1), 'col')));
+    for (const [column, name] of names.entries()) {
+      const row = body.insertRow();
+      row.append(headerCell(name, 'row'));
+      for (const values of rows) row.insertCell().textContent = text(values[column]);
     }
-    csv.push(csvRow);
+  } else {
+    header.append(...names.map(name => headerCell(name, 'col')));
+    for (const values of rows) {
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = text(value);
+    }
   }
   preview.replaceChildren(table);
+}
+
+function toCsv({ names, rows }) {
   const escaped = value => /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
-  return csv.map(row => row.map(escaped).join(',')).join('\r\n') + '\r\n';
+  return [names, ...rows.map(row => row.map(value => value ?? ''))]
+    .map(row => row.map(escaped).join(',')).join('\r\n') + '\r\n';
 }
 
 function setSource(files, read) {
@@ -55,6 +77,8 @@ function setSource(files, read) {
   run.disabled = false;
   tableList.textContent = preview.textContent = status.textContent = '';
 }
+
+transpose?.addEventListener('change', () => { if (session?.result) renderTable(session.result); });
 
 export const resultDatabase = {
   setFiles(files) {
@@ -118,6 +142,7 @@ form.addEventListener('submit', async event => {
   run.disabled = true;
   download.disabled = true;
   preview.replaceChildren();
+  active.result = undefined;
   status.textContent = 'Running query…';
   try {
     const sql = query.value.trim().replace(/;$/, '');
@@ -125,7 +150,9 @@ form.addEventListener('submit', async event => {
     try {
       const result = await statement.query();
       if (session !== active) return;
-      active.csv = renderTable(result);
+      active.result = readResult(result);
+      active.csv = toCsv(active.result);
+      renderTable(active.result);
       download.disabled = false;
       status.textContent = result.numRows > previewLimit ? 'Showing first ' + previewLimit + ' rows'
         : result.numRows + (result.numRows === 1 ? ' row' : ' rows');

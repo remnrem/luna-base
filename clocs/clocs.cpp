@@ -405,8 +405,8 @@ Eigen::MatrixXd clocs_t::interelectrode_distance_matrix( const signal_list_t & s
 }
 
 
-bool clocs_t::make_interpolation_matrices( const signal_list_t & good_signals , 
-					   const signal_list_t & bad_signals , 
+bool clocs_t::make_interpolation_matrices( const std::vector<int> & good_rows ,
+					   const std::vector<int> & bad_rows ,
 					   const Eigen::MatrixXd & Dst ,
 					   Eigen::MatrixXd * G , 
 					   Eigen::MatrixXd * Gi , 
@@ -433,17 +433,11 @@ bool clocs_t::make_interpolation_matrices( const signal_list_t & good_signals ,
   
   convert_to_unit_sphere();
   
-  int ns  = good_signals.size();
-  int nsi = bad_signals.size();
-  
-  // get interelectrode distance matrix
-  // Eigen::MatrixXd D = interelectrode_distance_matrix( good_signals , good_signals );
-  // ---> Dst( good_signals , good_signals );
-
+  int ns  = good_rows.size();
+  int nsi = bad_rows.size();
   
   // Evaluate Legendre polynomials
-  //std::vector<Eigen::MatrixXd> L = legendre( N , D );
-  std::vector<Eigen::MatrixXd> L = legendre( N , Dst( good_signals.signals, good_signals.signals ) );
+  std::vector<Eigen::MatrixXd> L = legendre( N , Dst( good_rows , good_rows ) );
   
   
   // given signals in the signal-list, make a matching G matrix  
@@ -489,11 +483,9 @@ bool clocs_t::make_interpolation_matrices( const signal_list_t & good_signals ,
 
   *Gi = Eigen::MatrixXd::Zero( nsi, ns );
   
-  //Eigen::MatrixXd Di = interelectrode_distance_matrix( bad_signals , good_signals );
   
   // Evaluate Legendre polynomials
-  //std::vector<Eigen::MatrixXd> Li = legendre( N , Di );
-  std::vector<Eigen::MatrixXd> Li = legendre( N , Dst( bad_signals.signals, good_signals.signals ) );
+  std::vector<Eigen::MatrixXd> Li = legendre( N , Dst( bad_rows , good_rows ) );
 
   // for each bad x good pair, compute element of Gi
 

@@ -5547,7 +5547,7 @@ void cmddefs_t::init()
   add_param( "PSD" , "aperiodic-th" , "3" , "Positive-peak rejection threshold in robust SDs (default 3)" );
   add_param( "PSD" , "aperiodic-min-db" , "1" , "Positive-peak rejection floor in dB (positive, default 1)" );
   add_param( "PSD" , "aperiodic-iter" , "5" , "Maximum peak-rejection passes (1-100)" );
-  add_param( "PSD" , "add" , "l_" , "Add band-power channels with this prefix, one sample per epoch step (1/inc Hz; EDF record duration must be a multiple of inc, see RECORD-SIZE) (_Bn; with aperiodic, also _Pn, _An, _SLP, _OFF and _RSQ)" );
+  add_param( "PSD" , "add" , "l_" , "Add band-power channels with this prefix, one sample per epoch step (1/inc Hz; EDF record duration must be a multiple of inc, see RECORD-SIZE; samples are centred on epochs, so if dur/inc is odd use EPOCH offset=inc/2) (_Bn; with aperiodic, also _Pn, _An, _SLP, _OFF and _RSQ)" );
   add_param( "PSD" , "aperiodic-pivot" , "10" , "Frequency (Hz) at which APER_OFFSET is reported (default 1); fitted line unchanged" );
 
   add_param( "PSD" , "no-window" , "" , "No windowing on FFT segments" );
@@ -7110,8 +7110,11 @@ void cmddefs_t::init()
             "frequency. NET is X2Y minus Y2X. With reverse, GP reports both fits "
             "under DIR (FWD and REV), and TRGC is forward NET minus reversed NET." );
   add_param( "GP" , "sig" , "C3,C4" , "Signals to analyze, all pairwise" );
+  add_param( "GP" , "sig1" , "C3,C4" , "First signal list for between-list pairs (with sig2; takes precedence over sig)" );
+  add_param( "GP" , "sig2" , "F3,F4" , "Second signal list: fit only pairs with one signal from sig/sig1 and one from sig2" );
   add_param( "GP", "epoch", "", "Fit separately per epoch and summarize scores across epochs; directional tests are epoch-level only" );
   add_param( "GP", "morf", "", "Use Morf GP estimates with per-run detrending and scaling; directional tests use separate nested OLS fits" );
+  add_param( "GP", "spectral-only", "", "Require f or f-log, skip reduced regressions and directional tests, and omit time-domain GC and TRGC" );
   add_param( "GP", "w", "500", "Optional maximum run length in milliseconds; restart lag history at each window and gap" );
   add_param( "GP" , "order" , "10" , "Autoregressive model order, as a number of lags (samples); give this or order-ms" );
   add_param( "GP" , "order-ms" , "50" , "Autoregressive model order in milliseconds (must be a whole number of samples); give this or order" );
@@ -7124,11 +7127,17 @@ void cmddefs_t::init()
   for ( const std::string & strata : { "CH1,CH2", "CH1,CH2,F", "CH1,CH2,E", "CH1,CH2,E,F" } )
     {
       add_table( "GP", strata, "Granger prediction without a direction factor" );
+      add_var( "GP", strata, "X2Y", "Directed predictability from CH1 to CH2, forward time [without reverse]", VT_REAL );
+      add_var( "GP", strata, "Y2X", "Directed predictability from CH2 to CH1, forward time [without reverse]", VT_REAL );
+      add_var( "GP", strata, "X2Y_PV", "Proportion of CH2 variance (spectral: power at F) explained by CH1's past, 1-exp(-X2Y) [without reverse]", VT_REAL );
+      add_var( "GP", strata, "Y2X_PV", "Proportion of CH1 variance (spectral: power at F) explained by CH2's past, 1-exp(-Y2X) [without reverse]", VT_REAL );
       add_var( "GP", strata, "NET", "X2Y minus Y2X from forward time [without reverse]", VT_REAL );
       const std::string by_direction = strata + ",DIR";
       add_table( "GP", by_direction, "Granger prediction by time direction (FWD or REV) [reverse]" );
       add_var( "GP", by_direction, "X2Y", "Directed predictability from CH1 to CH2", VT_REAL );
       add_var( "GP", by_direction, "Y2X", "Directed predictability from CH2 to CH1", VT_REAL );
+      add_var( "GP", by_direction, "X2Y_PV", "Proportion of CH2 variance (spectral: power at F) explained by CH1's past, 1-exp(-X2Y)", VT_REAL );
+      add_var( "GP", by_direction, "Y2X_PV", "Proportion of CH1 variance (spectral: power at F) explained by CH2's past, 1-exp(-Y2X)", VT_REAL );
       add_var( "GP", by_direction, "NET", "X2Y minus Y2X", VT_REAL );
     }
   add_var( "GP", "CH1,CH2", "TRGC", "Forward NET minus reversed NET [reverse]", VT_REAL );
@@ -8222,15 +8231,17 @@ void cmddefs_t::init()
             "\n"
             "This command requires epoched data and an active CHEP mask. If too\n"
             "few good channels remain in an epoch, Luna marks the entire epoch\n"
-            "instead of attempting interpolation. Successful interpolations are\n"
-            "written back into the EDF and the corresponding CHEP flags are\n"
-            "cleared." );
+            "instead of attempting interpolation. Non-finite reconstructions and centered\n"
+            "RMS outliers relative to the median good-channel RMS are skipped with their\n"
+            "CHEP flags intact. The scale check requires a nonzero donor median. Accepted\n"
+            "reconstructions expand the EDF physical range as needed and clear their CHEP flags." );
   add_param( "INTERPOLATE" , "sig" , "C3,C4,F3,F4" , "Signals eligible for interpolation" );
   add_param( "INTERPOLATE" , "m" , "4" , "Spline flexibility parameter" );
   add_param( "INTERPOLATE" , "order" , "10" , "Maximum Legendre polynomial order" );
   add_param( "INTERPOLATE" , "lambda" , "1e-5" , "Regularization term added to the interpolation system" );
   add_param( "INTERPOLATE" , "req-chs" , "8" , "Require at least this many good channels to attempt interpolation" );
   add_param( "INTERPOLATE" , "req-chs-prop" , "0.5" , "Require at least this proportion of channels to be good" );
+  add_param( "INTERPOLATE" , "check-rms-ratio" , "10" , "Warn and skip if either centered RMS is at least this factor larger than the other (reconstruction versus median good-channel RMS); 0 disables the scale check" );
 
   add_table( "INTERPOLATE" , "" , "Whole-run interpolation summary" );
   add_var( "INTERPOLATE" , "" , "NE_MASKED" , "Number of epochs masked because too few good channels were available" , VT_INTEGER );
@@ -8241,6 +8252,12 @@ void cmddefs_t::init()
   add_table( "INTERPOLATE" , "CH" , "Channel-level interpolation counts" );
   add_var( "INTERPOLATE" , "CH" , "NE_INTERPOLATED" , "Number of epochs in which that channel was interpolated" , VT_INTEGER );
   add_var( "INTERPOLATE" , "CH" , "PCT_INTERPOLATED" , "Proportion of analyzed epochs in which that channel was interpolated" , VT_REAL );
+
+  add_table( "INTERPOLATE" , "CH,E" , "Reconstruction problems only" );
+  add_var( "INTERPOLATE" , "CH,E" , "NONFINITE" , "Reconstruction skipped because it contains non-finite samples" , VT_INTEGER );
+  add_var( "INTERPOLATE" , "CH,E" , "SCALE_OUTLIER" , "Reconstruction skipped because the centered RMS ratio reached the configured limit in either direction" , VT_INTEGER );
+  add_var( "INTERPOLATE" , "CH,E" , "RECON_RMS" , "Centered RMS of the reconstruction" , VT_REAL );
+  add_var( "INTERPOLATE" , "CH,E" , "DONOR_RMS" , "Median centered RMS of the good channels in the epoch" , VT_REAL );
 
   /////////////////////////////////////////////////////////////////////////////////
   //
@@ -9118,7 +9135,15 @@ void cmddefs_t::init()
             "and then reports RR, heart-rate, SDNN, RMSSD, pNN50, and optional "
             "LF/HF spectral metrics. It can also emit R-peak and RR annotations, "
             "stratify by annotation class or instance, and tune the underlying "
-            "R-peak detector and Welch spectrum settings." );
+            "R-peak detector and Welch spectrum settings.\n\n"
+            "With add, HRV also adds a continuous heart-rate channel (default 4 Hz): "
+            "sample j sits at recording start + j*add-inc, the same placement as PSD "
+            "add band tracks with that EPOCH inc. It is 60/RR, averaged over short "
+            "bins and low-passed (zero-phase), by default at half the median heart "
+            "rate, which keeps respiratory sinus arrhythmia. "
+            "Extra detections are merged away, implausible RR intervals are "
+            "bridged, and long gaps or low-coverage samples are annotated (HR_BAD) "
+            "for later masking. The HRV metrics themselves are unchanged." );
   add_param( "HRV" , "sig" , "ECG" , "ECG channel or channels to analyze" );
   add_param( "HRV" , "epoch" , "" , "Emit epoch-level HRV output when epochs are defined" );
   add_param( "HRV" , "annot" , "REM" , "Also summarize HRV within these annotation classes" );
@@ -9144,6 +9169,26 @@ void cmddefs_t::init()
   add_param( "HRV" , "rp-flwr" , "5" , "Lower ECG band-pass edge for R-peak detection" );
   add_param( "HRV" , "rp-fupr" , "25" , "Upper ECG band-pass edge for R-peak detection" );
   add_param( "HRV" , "rp-w" , "0.02" , "Median-filter window for the R-peak detector" );
+  add_param( "HRV" , "rp-twave" , "0.5" , "Drop T-wave detections: a peak splitting one local RR, soon after the previous beat, with slope < this x its neighbours' (off by default)" );
+  add_param( "HRV" , "rp-twave-rr" , "0.6" , "With rp-twave: the peak must follow the previous beat by at most this x the local median RR" );
+  add_param( "HRV" , "rp-narrow" , "0.01" , "Drop narrow spikes: a peak splitting one local RR whose half-amplitude width is below this (s) and below half its neighbours' (off by default)" );
+  add_param( "HRV" , "sqi" , "" , "ECG signal-quality index: SQI_* per channel (whole trace) and per epoch (with epoch); works on masked data" );
+  add_param( "HRV" , "sqi-snr" , "5" , "SQI: beats with SNR below this are counted noisy" );
+  add_param( "HRV" , "sqi-annot" , "ECG_BAD" , "SQI: annotate noisy and clipped stretches (implies sqi)" );
+  add_param( "HRV" , "best-lead" , "" , "With several ECG channels, analyse only the one with the most clean RR time (SQI_CLEAN); implies sqi" );
+  add_param( "HRV" , "add" , "h_" , "Add a heart-rate track <prefix><sig>_HR on the PSD add grid (needs a continuous EDF; record duration a multiple of add-inc)" );
+  add_param( "HRV" , "add-inc" , "0.25" , "HR track: sample step (s); default 0.25 (4 Hz). Use the EPOCH inc of PSD add (e.g. 1) to share its grid" );
+  add_param( "HRV" , "add-lp" , "0.5" , "HR track: low-pass cutoff (Hz, -6 dB); default half the median heart rate, capped at the track's Nyquist" );
+  add_param( "HRV" , "add-tw" , "0.25" , "HR track: low-pass transition width (Hz), with add-lp; default add-lp / 2" );
+  add_param( "HRV" , "add-interp" , "spline" , "HR track: spline (cubic through 60/RR at interval midpoints; default) or step (60/RR held over each interval)" );
+  add_param( "HRV" , "add-rel" , "0.55,1.75" , "HR track: RR / local-median limits for extra/missed beats; 0,0 disables" );
+  add_param( "HRV" , "add-rel-n" , "5" , "HR track: neighbouring RR intervals on each side for the local median" );
+  add_param( "HRV" , "add-max-gap" , "5" , "HR track: longer stretches without valid RR are flagged bad (s)" );
+  add_param( "HRV" , "add-guard" , "2" , "HR track: RR intervals within this margin (s) of a long gap are treated as invalid" );
+  add_param( "HRV" , "add-cov-win" , "10" , "HR track: window (s) for coverage, the fraction of it with valid RR (quality flag only)" );
+  add_param( "HRV" , "add-min-cov" , "0.5" , "HR track: samples with less valid-RR coverage (over add-cov-win) are flagged bad" );
+  add_param( "HRV" , "add-cov" , "" , "HR track: also add <prefix><sig>_COV, the fraction of each add-cov-win window covered by valid RR" );
+  add_param( "HRV" , "add-bad" , "HR_BAD" , "HR track: annotation for flagged regions (F for none)" );
 
   add_table( "HRV" , "CH" , "Whole-trace or epoch-summarized HRV metrics" );
   add_var( "HRV" , "CH" , "IMPUTED" , "Proportion of imputed RR intervals" , VT_REAL );
@@ -9151,7 +9196,7 @@ void cmddefs_t::init()
   add_var( "HRV" , "CH" , "ORDER_INV" , "Proportion of beats whose trough precedes the peak (inversion evidence)" , VT_REAL );
   add_var( "HRV" , "CH" , "POLARITY_CONF" , "Confidence in the ECG polarity call (0-1)" , VT_REAL );
   add_var( "HRV" , "CH" , "INV" , "0/1 flag indicating ECG inversion" , VT_BOOLEAN );
-  add_var( "HRV" , "CH" , "NP" , "Number of retained R-peaks" , VT_INTEGER );
+  add_var( "HRV" , "CH" , "NP" , "Number of retained R-peaks (mean per epoch when epoch-summarized)" , VT_REAL );
   add_var( "HRV" , "CH" , "NP_TOT" , "Total number of R-peaks before exclusions or summarization" , VT_INTEGER );
   add_var( "HRV" , "CH" , "RR" , "Mean RR interval" , VT_REAL );
   add_var( "HRV" , "CH" , "HR" , "Mean heart rate" , VT_REAL );
@@ -9167,6 +9212,16 @@ void cmddefs_t::init()
   add_var( "HRV" , "CH" , "LF_PK" , "Peak low-frequency HRV frequency" , VT_REAL );
   add_var( "HRV" , "CH" , "HF_PK" , "Peak high-frequency HRV frequency" , VT_REAL );
   add_var( "HRV" , "CH" , "LF2HF" , "Low-to-high frequency power ratio" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_DUR" , "SQI: retained duration (s) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_NB" , "SQI: number of detected beats [sqi]" , VT_INTEGER );
+  add_var( "HRV" , "CH" , "SQI_SNR" , "SQI: median beat SNR (QRS size / 25-45 Hz noise between beats) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_SNR10" , "SQI: 10th percentile of beat SNR [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_NOISY" , "SQI: proportion of beats with SNR below sqi-snr [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_WANDER" , "SQI: median baseline wander relative to QRS size [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_CLIP" , "SQI: proportion of samples clipped at a rail [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_CLEAN" , "SQI: proportion of time in clean RR intervals [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_LEAD_CLEAN" , "SQI_CLEAN of each lead considered [best-lead]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_LEAD_SEL" , "1 for the lead selected [best-lead]" , VT_BOOLEAN );
 
   add_table( "HRV" , "CH,E" , "Epoch-level HRV metrics [epoch]" );
   add_var( "HRV" , "CH,E" , "IMPUTED" , "Proportion of imputed RR intervals" , VT_REAL );
@@ -9189,6 +9244,14 @@ void cmddefs_t::init()
   add_var( "HRV" , "CH,E" , "LF_PK" , "Peak low-frequency HRV frequency" , VT_REAL );
   add_var( "HRV" , "CH,E" , "HF_PK" , "Peak high-frequency HRV frequency" , VT_REAL );
   add_var( "HRV" , "CH,E" , "LF2HF" , "Low-to-high frequency power ratio" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_DUR" , "SQI: retained duration (s) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_NB" , "SQI: number of detected beats [sqi]" , VT_INTEGER );
+  add_var( "HRV" , "CH,E" , "SQI_SNR" , "SQI: median beat SNR (QRS size / 25-45 Hz noise between beats) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_SNR10" , "SQI: 10th percentile of beat SNR [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_NOISY" , "SQI: proportion of beats with SNR below sqi-snr [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_WANDER" , "SQI: median baseline wander relative to QRS size [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_CLIP" , "SQI: proportion of samples clipped at a rail [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_CLEAN" , "SQI: proportion of time in clean RR intervals [sqi]" , VT_REAL );
 
   add_table( "HRV" , "CH,ANNOT" , "Annotation-stratified HRV metrics [annot]" );
   add_var( "HRV" , "CH,ANNOT" , "NP" , "Number of retained R-peaks" , VT_INTEGER );
@@ -9873,6 +9936,13 @@ void cmddefs_t::init()
             "     and secondary channels boost confidence or rescue timing where the primary fails." );
 
   // --- Required ---
+  add_param( "RESPBREATH" , "add" , "r_" , "Add per-sensor RR, AMP and OK on the shared HRV/PSD grid (continuous EDF, bidirectional filter, fusion off by default)" );
+  add_param( "RESPBREATH" , "add-inc" , "1" , "Sample spacing in seconds (0.01 to 1, must divide record duration)" );
+  add_param( "RESPBREATH" , "add-flow" , "FLOW" , "Flow-like inputs for breath VENT and centered 8-second ENV with ENV_OK" );
+  add_param( "RESPBREATH" , "add-pressure" , "NASAL" , "Zero-referenced raw nasal pressure: signed square root before flow processing" );
+  add_param( "RESPBREATH" , "add-belts" , "THOR,ABD" , "One or two effort belts for DUTY and XRATE; two also give SYNC and SYNC_OK. Expansion must be positive" );
+  add_param( "RESPBREATH" , "add-invert" , "ABD" , "Invert listed inputs before processing in add mode" );
+  add_param( "RESPBREATH" , "add-norm" , "T" , "Divide AMP, XRATE, VENT and ENV by each track's supported recording median" );
   add_param( "RESPBREATH" , "sig" , "NASAL,THOR" , "Comma-separated list of respiratory channel labels" );
 
   // --- Preprocessing ---
@@ -9900,7 +9970,7 @@ void cmddefs_t::init()
 
   // --- Multi-channel fusion ---
   add_param( "RESPBREATH" , "primary"     , "first" , "Primary channel: 'first', 'auto' (best quality), or a channel label" );
-  add_param( "RESPBREATH" , "fuse"        , "yes"   , "Perform multi-channel fusion when multiple sig= channels are given (yes/no)" );
+  add_param( "RESPBREATH" , "fuse"        , "yes"   , "Fuse event output across channels (yes/no, default no with add, yes otherwise)" );
   add_param( "RESPBREATH" , "fuse-window" , "0.75"  , "Time window (s) for matching breath peaks across channels during fusion" );
 
   // --- Optional features ---

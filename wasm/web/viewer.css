@@ -75,7 +75,8 @@ button:hover:not(:disabled) { background: var(--hover); }
 .file-drop label { display: grid; gap: .15rem; font-size: .85rem; font-weight: 650; }
 .file-drop input { max-width: 14rem; font-size: .82rem; }
 .file-drop span { color: var(--muted); font-size: .83rem; }
-.file-drop.dragging { background: var(--drag); border-color: var(--accent); }
+.recording.dragging { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.recording.dragging .file-drop { background: var(--drag); border-color: var(--accent); }
 .viewer-grid { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr); border: 1px solid var(--line); }
 .viewer-grid + .tools { padding-top: .3rem; }
 .viewer-grid aside { background: var(--subtle); padding: .55rem .65rem; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: .4rem; }
@@ -122,6 +123,10 @@ textarea { width: 100%; resize: vertical; padding: .5rem; background: var(--inpu
 table { border-collapse: collapse; font-variant-numeric: tabular-nums; width: 100%; }
 th, td { padding: .23rem .45rem; border-bottom: 1px solid var(--line); text-align: left; white-space: pre; }
 th { background: var(--table); position: sticky; top: 0; }
+#sql-preview { max-height: 23rem; overflow: auto; }
+/* Transposed SQL preview: column names run down the left and stay in view when scrolling sideways. */
+table.transposed tbody th { position: sticky; left: 0; top: auto; }
+table.transposed thead th:first-child { left: 0; z-index: 1; }
 #spectrum { height: 225px; margin: .4rem 0; border: 1px solid var(--line); }
 pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; background: var(--subtle); padding: .5rem; margin-bottom: 0; }
 footer { padding: 0 1rem .8rem; text-align: center; font-size: .83rem; }
@@ -139,3 +144,31 @@ footer { padding: 0 1rem .8rem; text-align: center; font-size: .83rem; }
 #staging-channel { max-height: 9rem; max-width: 13rem; overflow: auto; }
 #spectrogram-panel { margin-top: .35rem; }
 #spectrogram-plot { height: 142px; cursor: crosshair; }
+#sample-table { max-height: 15rem; overflow: auto; }
+#sample-table:empty { display: none; }
+#sample-table tbody tr { cursor: pointer; }
+#sample-table tbody tr:hover { background: var(--hover); }
+#sample-table tbody tr[aria-selected=true] { background: var(--drag); font-weight: 600; }
+#sample-table td.path { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; }
+#sample-table tbody tr.unavailable { color: var(--muted); }
+#samples { margin-top: .5rem; }
+.sample-head { display: flex; align-items: center; gap: .5rem; }
+.sample-head .actions { flex: none; }
+.disclosure { border: 0; background: none; padding: 0; font-weight: 600; white-space: nowrap; text-align: left; }
+.disclosure:hover:not(:disabled) { background: none; }
+/* The sample list toggle and <summary> rows share one marker so they line up. */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+.disclosure::before, summary::before { content: '▶'; display: inline-block; width: 1.15rem; font-size: .7em; vertical-align: .12em; }
+.disclosure[aria-expanded=true]::before, details[open] > summary::before { content: '▼'; }
+.sample-head { min-height: 2rem; }
+#sample-status { flex: 1 1 0; min-width: 0; font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sample-filter { width: 9rem; }
+#sample-table { margin-top: .4rem; }
+#samples.single .multi { display: none; }
+.slist-build { display: grid; gap: .15rem; font-size: .85rem; font-weight: 650; padding-left: .85rem; border-left: 1px solid var(--drop-line); }
+.slist-build button { font-size: .82rem; font-weight: 560; justify-self: start; }
+@media (max-width: 760px) {
+  .sample-head { flex-wrap: wrap; }
+  #sample-status { flex-basis: 100%; order: 3; white-space: normal; }
+}

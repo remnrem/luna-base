@@ -54,6 +54,8 @@
 #include "defs/defs.h"
 #include "dsp/iir.h"
 #include "dsp/resample.h"
+#include "dsp/track-grid.h"
+#include <optional>
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +84,7 @@ struct extremum_t {
 struct ch_seg_result_t {
   std::vector<breath_event_t>   breaths;
   std::vector<breath_artifact_t> artifacts;
+  std::vector<double> waveform;
   double quality_score;   // [0,1] used for fusion channel selection
 };
 
@@ -364,6 +367,7 @@ static ch_seg_result_t process_channel_segment(
     bool   auto_flip ,
     double conf_thresh ,
     double flatline_thresh_z ,  // MAD-relative threshold for flatline
+    bool add_tracks,
     double min_seg_sec          // minimum segment length to attempt analysis
     )
 {
@@ -395,6 +399,15 @@ static ch_seg_result_t process_channel_segment(
     iir_t iir;
     iir.init( BUTTERWORTH_BANDPASS , 2 , (double)fs , hp_hz , lp_hz );
     filt = iir.apply( raw );
+    if ( add_tracks )
+      {
+        // Remove the causal filter delay for inter-signal timing analyses.
+        std::reverse(filt.begin(),filt.end());
+        iir_t backward;
+        backward.init(BUTTERWORTH_BANDPASS,2,(double)fs,hp_hz,lp_hz);
+        filt = backward.apply(filt);
+        std::reverse(filt.begin(),filt.end());
+      }
   } catch (...) {
     // filter init failed (e.g. frequency too low for sample rate)
     // mark entire segment as artifact
@@ -467,6 +480,9 @@ static ch_seg_result_t process_channel_segment(
   if ( use_hilbert ) Helper::halt( "use-hilbert not implemented" );
   
   // -----------------------------------------------------------------------
+  // Keep continuous flow even across rejected breath candidates.
+  if ( add_tracks ) result.waveform = sig;
+
   // Step 7: Find candidate extrema
   // -----------------------------------------------------------------------
 
@@ -862,6 +878,197 @@ static breath_summary_t compute_summary( const std::vector<breath_event_t> & bre
 
 
 // ===========================================================================
+namespace {
+
+// Values are only defined between consecutive accepted breath midpoints.
+// Keep a separate support mask: a zero in an EDF channel cannot encode missingness.
+struct resp_tracks_t {
+  track_grid_t grid;
+  std::string prefix;
+  bool normalize;
+  std::set<std::string> flow, pressure, belts, invert;
+  std::map<std::string,std::vector<double>> data;
+  std::vector<std::vector<double>> phases;
+
+  resp_tracks_t( edf_t & edf, param_t & param, const std::vector<std::string> & labels )
+  {
+    normalize = param.has("add-norm") && param.yesno("add-norm");
+    prefix = param.empty("add") ? "" : param.value("add");
+    const double inc = param.has("add-inc") ? param.requires_dbl("add-inc") : 1;
+    if ( !std::isfinite(inc) || inc < 0.01 || inc > 1 )
+      Helper::halt("RESPBREATH add-inc must be 0.01 to 1 seconds");
+    grid = track_grid_t::make(edf, std::llround(inc * globals::tp_1sec), "RESPBREATH", "add-inc");
+    auto select = [&]( const std::string & key ) {
+      std::set<std::string> selected;
+      if ( param.has(key) )
+        for ( const auto & name : param.strvector(key) )
+          {
+            const int index = edf.header.signal(name);
+            if ( index < 0 || std::find(labels.begin(),labels.end(),edf.header.label[index]) == labels.end() )
+              Helper::halt("RESPBREATH " + key + " requires a channel in sig: " + name);
+            selected.insert(edf.header.label[index]);
+          }
+      return selected;
+    };
+    flow = select("add-flow");
+    pressure = select("add-pressure");
+    belts = select("add-belts");
+    invert = select("add-invert");
+    if ( belts.size() > 2 ) Helper::halt("RESPBREATH add-belts takes one or two belts");
+    std::set<std::string> names;
+    auto reserve = [&]( const std::string & name ) {
+      if ( edf.header.has_signal(name) || !names.insert(Helper::toupper(name)).second )
+        Helper::halt("RESPBREATH duplicate channel: " + name);
+      data[name].resize(grid.n,0);
+    };
+    for ( const auto & label : labels )
+      {
+        if ( flow.count(label)+pressure.count(label)+belts.count(label) > 1 )
+          Helper::halt("RESPBREATH conflicting sensor types for " + label);
+        const std::string base = prefix + label;
+        for ( const auto & suffix : {"_RR","_AMP","_OK"} ) reserve(base+suffix);
+        if ( belts.count(label) )
+          {
+            reserve(base+"_DUTY");
+            reserve(base+"_XRATE");
+          }
+        if ( flow.count(label) || pressure.count(label) )
+          {
+            reserve(base+"_VENT");
+            reserve(base+"_ENV");
+            reserve(base+"_ENV_OK");
+          }
+      }
+    if ( belts.size()==2 )
+      {
+        reserve(prefix+"SYNC");
+        reserve(prefix+"SYNC_OK");
+      }
+  }
+
+  void channel( const std::string & label, const ch_seg_result_t & result, int fs, double origin )
+  {
+    const std::string base = prefix + label;
+    const bool airflow = flow.count(label) || pressure.count(label);
+    const bool belt = belts.count(label);
+    const double rate = grid.rate_hz();
+    auto & ok = data.at(base+"_OK");
+    auto & rr = data.at(base+"_RR");
+    auto & amp = data.at(base+"_AMP");
+    // Integral of absolute flow. Half the area estimates one direction's
+    // volume when inspired and expired volumes balance.
+    std::vector<double> area;
+    if ( airflow )
+      {
+        area.push_back(0);
+        for ( double x : result.waveform ) area.push_back(area.back()+std::abs(x)/fs);
+        auto & env = data.at(base+"_ENV");
+        auto & valid = data.at(base+"_ENV_OK");
+        for ( int j=0; j<grid.n; ++j )
+          {
+            const int mid = std::lround(j*(double)fs/rate);
+            if ( mid < 4*fs || mid+4*fs >= (int)area.size() ) continue;
+            env[j] = (area[mid+4*fs]-area[mid-4*fs])/16;
+            valid[j] = 1;
+          }
+      }
+    const bool sync = belt && belts.size()==2;
+    if ( sync ) phases.emplace_back(grid.n, std::numeric_limits<double>::quiet_NaN());
+    const breath_event_t * prev = nullptr;
+    double last_mid = 0, last_vent = 0;
+    for ( const auto & b : result.breaths )
+      {
+        if ( b.low_conf || b.near_artifact ) { prev = nullptr; continue; }
+        const double start = b.start_sec-origin;
+        const double end = b.end_sec-origin;
+        const double mid = (start+end)/2;
+        if ( sync )
+          for ( int j=std::max(0,(int)std::ceil(start*rate)); j<grid.n && j/rate<end; ++j )
+            phases.back()[j] = 2*M_PI*(j/rate-start)/b.t_tot;
+        double vent = 0;
+        if ( airflow )
+          vent = (area.at(std::lround(end*fs))-area.at(std::lround(start*fs)))/(2*b.t_tot);
+        if ( prev && prev->tp_end==b.tp_start )
+          for ( int j=std::max(0,(int)std::ceil(last_mid*rate)); j<grid.n && j/rate<=mid; ++j )
+            {
+              const double w = (j/rate-last_mid)/(mid-last_mid);
+              auto interpolate = [w](double a,double b) { return a+w*(b-a); };
+              rr[j] = interpolate(60/prev->t_tot,60/b.t_tot);
+              amp[j] = interpolate(prev->amp_sym,b.amp_sym);
+              if ( belt )
+                {
+                  data.at(base+"_DUTY")[j] = interpolate(prev->t_insp/prev->t_tot,b.t_insp/b.t_tot);
+                  data.at(base+"_XRATE")[j] = interpolate(60*prev->amp_sym/prev->t_tot,60*b.amp_sym/b.t_tot);
+                }
+              if ( airflow ) data.at(base+"_VENT")[j] = interpolate(last_vent,vent);
+              ok[j] = 1;
+            }
+        prev = &b;
+        last_mid = mid;
+        last_vent = vent;
+      }
+    if ( normalize )
+      {
+        relative(base+"_AMP",ok);
+        if ( belt ) relative(base+"_XRATE",ok);
+        if ( airflow )
+          {
+            relative(base+"_VENT",ok);
+            relative(base+"_ENV",data.at(base+"_ENV_OK"));
+          }
+      }
+  }
+
+  void relative( const std::string & name, const std::vector<double> & ok )
+  {
+    auto & track = data.at(name);
+    std::vector<double> valid;
+    for ( int j=0; j<grid.n; ++j )
+      if ( ok[j] ) valid.push_back(track[j]);
+    if ( valid.empty() ) return;
+    const double reference = vec_median(valid);
+    if ( !(reference>0) ) Helper::halt("RESPBREATH cannot normalize " + name + " with nonpositive median");
+    for ( double & value : track ) value /= reference;
+  }
+
+  void emit( edf_t & edf )
+  {
+    if ( phases.size()==2 )
+      {
+        auto & sync = data.at(prefix+"SYNC");
+        auto & ok = data.at(prefix+"SYNC_OK");
+        const int half = std::lround(4*grid.rate_hz());
+        std::vector<double> sum(grid.n+1);
+        int run = 0;
+        for ( int j=0; j<grid.n; ++j )
+          {
+            const double diff = phases[0][j]-phases[1][j];
+            sum[j+1] = sum[j];
+            if ( !std::isfinite(diff) ) { run=0; continue; }
+            sum[j+1] += std::cos(diff);
+            if ( ++run < 2*half+1 ) continue;
+            sync[j-half] = (sum[j+1]-sum[j-2*half])/(2*half+1);
+            ok[j-half] = 1;
+          }
+      }
+    for ( const auto & track : data )
+      {
+        const auto & name = track.first;
+        const auto & values = track.second;
+        if ( name.size()>=3 && name.substr(name.size()-3)=="_OK" )
+          {
+            edf.add_signal(name,-grid.spr,values,0,1,0,32767);
+            logger << "  " << name << ": " << std::count(values.begin(),values.end(),1.0)
+                   << "/" << grid.n << " supported samples\n";
+          }
+        else edf.add_signal(name,-grid.spr,values);
+      }
+    logger << "  RESPBREATH added " << data.size() << " channels at " << grid.rate_hz() << " Hz\n";
+  }
+};
+
+} // namespace
+
 // Main constructor
 // ===========================================================================
 
@@ -888,11 +1095,15 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
     }
 
 
-  // enforce <= 50 Hz signals
+  const bool adding = param.has("add");
+  if ( !adding )
+    for ( const auto & key : {"add-flow","add-pressure","add-belts","add-invert","add-inc","add-norm"} )
+      if ( param.has(key) ) Helper::halt(std::string("RESPBREATH requires add with ") + key);
+  // Track mode resamples a local copy to preserve the EDF inputs.
 
   for (int s=0; s<ns; s++)
     {
-      if ( edf.header.sampling_freq( signals(s) ) > 50 )
+      if ( !adding && edf.header.sampling_freq( signals(s) ) > 50 )
 	dsptools::resample_channel( edf, signals(s) , 50 );
     }
   
@@ -933,7 +1144,7 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
   const double flatline_z    = 0.01;  // internal only
 
   // Multi-channel options
-  const bool   do_fuse     = param.has( "fuse" ) ? ( param.value( "fuse" ) == "yes" || param.value( "fuse" ) == "1" ) : true;
+  const bool   do_fuse     = param.has( "fuse" ) ? ( param.value( "fuse" ) == "yes" || param.value( "fuse" ) == "1" ) : !adding;
   const double fuse_window = param.has( "fuse-window" ) ? param.requires_dbl( "fuse-window" ) : 0.75;
 
   // Hilbert
@@ -1011,6 +1222,8 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
       return;
     }
 
+  std::optional<resp_tracks_t> tracks;
+  if ( adding ) tracks.emplace(edf,param,valid_labels);
   // Determine primary channel index
   int primary_ch = 0;
   if ( primary_label != "first" && primary_label != "auto" )
@@ -1038,6 +1251,8 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
   //
 
   std::set<interval_t> segs = edf.timeline.segments();
+  if ( adding && (segs.size()!=1 || segs.begin()->start!=tracks->grid.origin) )
+    Helper::halt("RESPBREATH add requires one continuous segment on the recording clock");
   if ( segs.empty() )
     {
       logger << "  ** RESPBREATH: no segments found\n";
@@ -1100,6 +1315,24 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
               continue;
             }
 
+          std::vector<double> local;
+          const auto & label = valid_labels[ci];
+          if ( adding )
+            {
+              const double native = edf.header.sampling_freq(sig_n);
+              fs = std::min(50,(int)std::ceil(native));
+              if ( !(hp_hz>0 && lp_hz>hp_hz && lp_hz<std::min(native,(double)fs)/2) )
+                Helper::halt("RESPBREATH check hp/lp and sample rate of " + label);
+              if ( native != fs ) local = dsptools::resample(pdata,native,fs);
+              else local = *pdata;
+              for ( double & x : local )
+                {
+                  if ( !std::isfinite(x) ) Helper::halt("RESPBREATH nonfinite input: " + label);
+                  if ( tracks->pressure.count(label) ) x = std::copysign(std::sqrt(std::abs(x)),x);
+                  if ( tracks->invert.count(label) ) x = -x;
+                }
+              pdata = &local;
+            }
           ch_seg_result_t res = process_channel_segment(
               *pdata , fs ,
               seg.start , seg_start_sec ,
@@ -1111,12 +1344,13 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
               prom_z , amp_rel ,
               recover_sec , merge_art_sec , min_art_sec ,
               use_hilbert ,
-              flip_polarity , auto_flip ,
+              flip_polarity , auto_flip && !(adding && tracks->belts.count(label)) ,
               conf_thresh ,
               flatline_z ,
-              min_seg_sec );
+              adding, min_seg_sec );
 
-          ch_results.push_back( res );
+          if ( adding ) tracks->channel(label,res,fs,seg_start_sec);
+          ch_results.push_back( std::move(res) );
         }
 
       // -----------------------------------------------------------------------
@@ -1218,6 +1452,8 @@ respbreath_t::respbreath_t( edf_t & edf , param_t & param )
 
   //
   // -------------------------------------------------------------------------
+  if ( adding ) tracks->emit(edf);
+
   // Global (individual-level) summary output
   // -------------------------------------------------------------------------
   //

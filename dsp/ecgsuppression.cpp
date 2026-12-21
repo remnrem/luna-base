@@ -28,6 +28,12 @@
 #include "fir.h"
 #include "dsp/spline.h"
 #include "spectral/welch.h"
+#include "dsp/hr-track.h"
+#include "dsp/hrv-diag.h"
+#include "dsp/rpeak-refine.h"
+#include "dsp/ecg-sqi.h"
+#include <memory>
+#include <climits>
 #include "fftw/fftwrap.h"
 
 #include "eval.h"
@@ -793,6 +799,18 @@ rpeaks_t dsptools::mpeakdetect2( const std::vector<double> * d ,
                                                                               : neg_is_better );
   peaks = choose_inverted ? neg_peaks : pos_peaks;
 
+  //
+  // Optional post-detection checks (off by default; see dsp/rpeak-refine.h)
+  //
+
+  if ( opt.narrow_max > 0 || opt.twave_slope > 0 )
+    {
+      const rpeak_refine_stats_t rs = rpeak_refine( peaks , *d , bpf , Fs , opt );
+      logger << "  R-peak checks: dropped " << rs.n_narrow << " narrow spikes"
+	     << ( opt.narrow_max > 0 ? "" : " (rp-narrow off)" )
+	     << ", " << rs.n_twave << " T-waves"
+	     << ( opt.twave_slope > 0 ? "" : " (rp-twave off)" ) << "\n";
+    }
   
   //
   // Output
@@ -1255,6 +1273,10 @@ void dsptools::hrv( edf_t & edf , param_t & param )
   if ( param.has( "rp-rr-lwr" ) ) ropt.rr_eval_lwr = param.requires_dbl( "rp-rr-lwr" );
   if ( param.has( "rp-rr-upr" ) ) ropt.rr_eval_upr = param.requires_dbl( "rp-rr-upr" );
   if ( param.has( "rp-invert" ) ) { ropt.force_polarity = true; ropt.force_inverted = param.yesno( "rp-invert" ); }
+  // optional post-detection checks (dsp/rpeak-refine.h); a bare option takes the default value
+  if ( param.has( "rp-narrow" ) ) ropt.narrow_max = param.empty( "rp-narrow" ) ? 0.01 : param.requires_dbl( "rp-narrow" );
+  if ( param.has( "rp-twave" ) ) ropt.twave_slope = param.empty( "rp-twave" ) ? 0.5 : param.requires_dbl( "rp-twave" );
+  if ( param.has( "rp-twave-rr" ) ) ropt.twave_rr = param.requires_dbl( "rp-twave-rr" );
         
   
   //
@@ -1271,6 +1293,110 @@ void dsptools::hrv( edf_t & edf , param_t & param )
   opt.rr_lwr = param.has( "lwr" ) ? param.requires_dbl( "lwr" ) : 0.3;
   opt.rr_upr = param.has( "upr" ) ? param.requires_dbl( "upr" ) : 2;
   opt.welch_nsamples = param.has( "ns" ) ? param.requires_int( "ns" ) : 512 ;
+
+  //
+  // Optional: add a heart-rate track (and bad-region annotation) on the
+  // shared derived-track grid (see dsp/hr-track.h). This only reads the
+  // detected R-peaks; signals/annotations are added after all channels are
+  // processed, so the HRV analyses above and below are unaffected.
+  //
+
+  // development only (dsp/hrv-diag): annotate probable R-peak errors for
+  // visual review; changes no HRV output. Remove before release.
+  const bool emit_diag = param.has( "emit-diag" );
+  hrv_diag_opt_t dopt;
+  if ( emit_diag )
+    {
+      if ( ! param.empty( "emit-diag" ) ) dopt.prefix = param.value( "emit-diag" );
+      dopt.rr_lwr = opt.rr_lwr;
+      dopt.rr_upr = opt.rr_upr;
+    }
+
+  // ECG signal-quality index (dsp/ecg-sqi.h): whole-trace and per-epoch summaries
+  const bool best_lead = param.has( "best-lead" ) ? ( param.empty( "best-lead" ) || param.yesno( "best-lead" ) ) : false;
+  const bool sqi_annot = param.has( "sqi-annot" );
+  const bool do_sqi = best_lead || sqi_annot || ( param.has( "sqi" ) ? ( param.empty( "sqi" ) || param.yesno( "sqi" ) ) : false );
+  const std::string sqi_label = sqi_annot && ! param.empty( "sqi-annot" ) ? param.value( "sqi-annot" ) : "ECG_BAD";
+  ecg_sqi_opt_t qopt;
+  if ( param.has( "sqi-snr" ) ) qopt.snr_min = param.requires_dbl( "sqi-snr" );
+  qopt.rr_lwr = opt.rr_lwr;
+  qopt.rr_upr = opt.rr_upr;
+  annot_t * sqi_bad_annot = sqi_annot ? edf.annotations->add( sqi_label ) : NULL;
+
+  auto write_sqi = []( const ecg_sqi_sum_t & q ) {
+    writer.value( "SQI_DUR" , q.dur );
+    writer.value( "SQI_NB" , q.nbeats );
+    if ( q.snr >= 0 )
+      {
+	writer.value( "SQI_SNR" , q.snr );
+	writer.value( "SQI_SNR10" , q.snr10 );
+	writer.value( "SQI_NOISY" , q.noisy );
+      }
+    if ( q.wander >= 0 ) writer.value( "SQI_WANDER" , q.wander );
+    writer.value( "SQI_CLIP" , q.clip );
+    writer.value( "SQI_CLEAN" , q.clean );
+  };
+
+  auto make_sqi = [&]( int slot , const std::vector<double> & ecg , const std::vector<uint64_t> & tp ,
+		       int sr , const rpeaks_t & pk ) {
+    const double pmin = edf.header.physical_min[ slot ] , pmax = edf.header.physical_max[ slot ];
+    const double drange = edf.header.digital_max[ slot ] - edf.header.digital_min[ slot ];
+    const double unit = drange > 0 ? ( pmax - pmin ) / drange : 0;
+    return std::unique_ptr<ecg_sqi_t>( new ecg_sqi_t( ecg , tp , sr , pk , ropt , pmin , pmax , unit , qopt ) );
+  };
+
+  const bool add_track = param.has( "add" );
+  const std::string add_prefix = add_track && ! param.empty( "add" ) ? param.value( "add" ) : "";
+  const bool add_cov = param.has( "add-cov" ) ? ( param.empty( "add-cov" ) || param.yesno( "add-cov" ) ) : false;
+  const std::string add_bad = param.has( "add-bad" ) ? param.value( "add-bad" ) : "HR_BAD";
+  hr_track_opt_t topt;
+  track_grid_t tgrid;
+  if ( add_track )
+    {
+      const double add_inc = param.has( "add-inc" ) ? param.requires_dbl( "add-inc" ) : 0.25;
+      if ( add_inc <= 0 ) Helper::halt( "HRV add-inc must be positive" );
+      // low-pass: by default set per channel from the median heart rate (see
+      // hr_track_t::lp_used), capped at the track's Nyquist; add-lp/add-tw override
+      topt.lp = param.has( "add-lp" ) ? param.requires_dbl( "add-lp" ) : 0;
+      topt.tw = param.has( "add-tw" ) ? param.requires_dbl( "add-tw" ) : 0;
+      topt.ripple = 0.01;
+      topt.fs_fine = hr_track_t::fine_rate( add_inc );
+      if ( topt.fs_fine == 0 ) Helper::halt( "HRV add-inc: no internal sampling rate fits " + Helper::dbl2str( add_inc ) + "s" );
+      if ( param.has( "add-tw" ) && ! param.has( "add-lp" ) ) Helper::halt( "HRV add-tw requires add-lp" );
+      if ( topt.lp > 0 )
+	{
+	  const double tw = topt.tw > 0 ? topt.tw : 0.5 * topt.lp;
+	  if ( tw >= 2 * topt.lp ) Helper::halt( "HRV add-lp/add-tw: need add-tw < 2 x add-lp" );
+	  if ( topt.lp + tw / 2.0 > topt.fs_fine / 2.0 )
+	    Helper::halt( "HRV add-lp + add-tw/2 must be below " + Helper::dbl2str( topt.fs_fine / 2.0 ) + " Hz" );
+	  if ( topt.lp + tw / 2.0 > 0.5 / add_inc + 1e-9 )
+	    logger << "  warning: HRV add-lp + add-tw/2 (" << topt.lp + tw / 2.0
+		   << " Hz) is above the track's Nyquist (" << 0.5 / add_inc << " Hz): faster HR changes will alias\n";
+	}
+      else if ( param.has( "add-lp" ) ) Helper::halt( "HRV add-lp must be positive" );
+      topt.rr_lwr = opt.rr_lwr;
+      topt.rr_upr = opt.rr_upr;
+      // add-rel=lwr,upr : RR / local-median limits (0,0 disables)
+      topt.rel_lwr = 0.55; topt.rel_upr = 1.75;
+      if ( param.has( "add-rel" ) )
+	{
+	  std::vector<double> r = param.dblvector( "add-rel" );
+	  if ( r.size() != 2 ) Helper::halt( "HRV add-rel expects two values: lwr,upr (e.g. add-rel=0.55,1.75)" );
+	  topt.rel_lwr = r[0]; topt.rel_upr = r[1];
+	}
+      topt.rel_n = param.has( "add-rel-n" ) ? param.requires_int( "add-rel-n" ) : 5;
+      topt.max_gap = param.has( "add-max-gap" ) ? param.requires_dbl( "add-max-gap" ) : 5.0;
+      topt.guard = param.has( "add-guard" ) ? param.requires_dbl( "add-guard" ) : 2.0;
+      topt.cov_win = param.has( "add-cov-win" ) ? param.requires_dbl( "add-cov-win" ) : 10.0;
+      if ( topt.cov_win <= 0 ) Helper::halt( "HRV add-cov-win must be positive" );
+      topt.min_cov = param.has( "add-min-cov" ) ? param.requires_dbl( "add-min-cov" ) : 0.5;
+      const std::string interp = param.has( "add-interp" ) ? param.value( "add-interp" ) : "spline";
+      if ( interp != "step" && interp != "spline" ) Helper::halt( "HRV add-interp must be spline or step" );
+      topt.interp = interp == "spline" ? INTERP_SPLINE : INTERP_STEP;
+      tgrid = track_grid_t::make( edf , (uint64_t)std::llround( add_inc * globals::tp_1sec ) , "HRV" , "add-inc" );
+    }
+  std::vector<std::string> track_labels;
+  std::vector<hr_track_t> tracks;
   
   //
   // Get time-domain HRV values stratified by annot
@@ -1354,11 +1480,45 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 
   
   //
+  // Optional: pick the lead with the most clean RR time (SQI_CLEAN); only it is analysed
+  //
+
+  int chosen = -1;
+  std::vector<rpeaks_t> pre_peaks;
+  if ( best_lead && ns > 1 )
+    {
+      pre_peaks.resize( ns );
+      double best = -1;
+      std::vector<double> lead_clean( ns );
+      for (int s=0; s<ns; s++)
+	{
+	  slice_t sl( edf , signals(s) , edf.timeline.wholetrace() );
+	  const int sr = edf.header.sampling_freq( signals(s) );
+	  pre_peaks[s] = mpeakdetect2( sl.pdata() , sl.ptimepoints() , sr , ropt );
+	  const ecg_sqi_sum_t q = make_sqi( signals(s) , *sl.pdata() , *sl.ptimepoints() , sr , pre_peaks[s] )->summarize( 0 , UINT64_MAX );
+	  lead_clean[s] = q.clean;
+	  if ( q.clean > best ) { best = q.clean; chosen = s; }
+	}
+      logger << "  best-lead: " << signals.label( chosen ) << " (clean RR time:";
+      for (int s=0; s<ns; s++)
+	{
+	  logger << " " << signals.label(s) << "=" << lead_clean[s];
+	  writer.level( signals.label(s) , globals::signal_strat );
+	  writer.value( "SQI_LEAD_CLEAN" , lead_clean[s] );
+	  writer.value( "SQI_LEAD_SEL" , s == chosen ? 1 : 0 );
+	}
+      logger << ")\n";
+      writer.unlevel( globals::signal_strat );
+    }
+
+  //
   // Get each ECG signal
   //
 
   for (int s=0; s<ns; s++)
     {
+
+      if ( chosen >= 0 && s != chosen ) continue;
       
       writer.level( signals.label(s) , globals::signal_strat );
       
@@ -1371,7 +1531,35 @@ void dsptools::hrv( edf_t & edf , param_t & param )
       slice_t whole_slice( edf , signals(s) , whole_interval );
       const std::vector<double> * whole_ecg = whole_slice.pdata();
       const std::vector<uint64_t> * whole_tp = whole_slice.ptimepoints();
-      rpeaks_t whole_peaks = mpeakdetect2( whole_ecg , whole_tp , sr , ropt );
+      rpeaks_t whole_peaks = chosen >= 0 ? pre_peaks[s] : mpeakdetect2( whole_ecg , whole_tp , sr , ropt );
+
+      std::unique_ptr<ecg_sqi_t> sqi;
+      if ( do_sqi )
+	{
+	  sqi = make_sqi( signals(s) , *whole_ecg , *whole_tp , sr , whole_peaks );
+	  const ecg_sqi_sum_t q = sqi->summarize( 0 , UINT64_MAX );
+	  logger << "  ECG quality (" << signals.label(s) << "): median SNR "
+		 << ( q.snr >= 0 ? Helper::dbl2str( q.snr , 1 ) : std::string( "NA (sample rate too low)" ) )
+		 << ", noisy beats " << ( q.noisy >= 0 ? Helper::dbl2str( 100 * q.noisy , 1 ) + "%" : std::string( "NA" ) )
+		 << ", clipped " << Helper::dbl2str( 100 * q.clip , 2 ) << "%"
+		 << ", clean RR time " << Helper::dbl2str( 100 * q.clean , 1 ) << "%\n";
+	  if ( sqi_bad_annot != NULL )
+	    {
+	      const std::vector<interval_t> bad = sqi->bad();
+	      double sec = 0;
+	      for (const auto & b : bad) { sqi_bad_annot->add( "." , b , signals.label(s) ); sec += b.duration_sec(); }
+	      logger << "   " << bad.size() << " " << sqi_label << " intervals (" << Helper::dbl2str( sec , 1 ) << " s)\n";
+	    }
+	}
+
+      if ( add_track )
+	{
+	  track_labels.push_back( signals.label(s) );
+	  tracks.push_back( hr_track_t( whole_peaks.R_t , tgrid , topt ) );
+	}
+
+      if ( emit_diag )
+	hrv_diag_t( edf , signals.label(s) , *whole_ecg , *whole_tp , sr , whole_peaks , ropt , dopt ).report();
 
       //
       // Add annotations?
@@ -1475,11 +1663,15 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 		  if ( epoch_output )
 		    rr.res.write( opt );
 		}
+	      if ( sqi && epoch_output )
+		write_sqi( sqi->summarize( interval.start , interval.stop ) );
 	    }
 	  else
 	    {
 	      // write whole-trace results
 	      rr.res.write( opt );
+	      if ( sqi )
+		write_sqi( sqi->summarize( 0 , UINT64_MAX ) );
 	    }
 	  
 	  
@@ -1509,6 +1701,9 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 	      hrv_res_t means = hrv_res_t::summarize( results );
 	      means.write( opt );
 	    }
+	  // SQI: over all retained data (not a mean of epochs)
+	  if ( sqi )
+	    write_sqi( sqi->summarize( 0 , UINT64_MAX ) );
 	}
 
 
@@ -1596,7 +1791,44 @@ void dsptools::hrv( edf_t & edf , param_t & param )
     }
 
   writer.unlevel( globals::signal_strat );
-  
+
+  //
+  // Add heart-rate tracks and bad-region annotations
+  //
+
+  if ( add_track )
+    {
+      annot_t * bad_annot = add_bad == "" || add_bad == "F" ? NULL : edf.annotations->add( add_bad );
+      for (size_t k=0; k<tracks.size(); k++)
+	{
+	  const hr_track_t & t = tracks[k];
+	  const std::string lab = add_prefix + track_labels[k] + "_HR";
+	  edf.add_signal( lab , -tgrid.spr , t.hr );
+	  if ( add_cov )
+	    edf.add_signal( add_prefix + track_labels[k] + "_COV" , -tgrid.spr , t.cov , 0 , 1 , 0 , 32767 );
+	  if ( bad_annot != NULL )
+	    for (const auto & b : t.bad)
+	      bad_annot->add( "." , b , track_labels[k] );
+
+	  const int ninv = t.n_rr_range + t.n_rr_rel + t.n_rr_guard;
+	  const std::string interp_label = topt.interp == INTERP_SPLINE ? "spline" : "step";
+	  logger << "  added " << lab << ( add_cov ? " (and _COV)" : "" ) << " at " << tgrid.rate_hz() << " Hz ("
+		 << tgrid.n << " samples, " << interp_label << ")\n"
+		 << "   zero-phase low-pass: -6 dB at " << t.lp_used << " Hz, flat to " << t.lp_used - t.tw_used / 2.0
+		 << " Hz, stop-band (40 dB) from " << t.lp_used + t.tw_used / 2.0 << " Hz ("
+		 << ( topt.lp > 0 ? std::string( "add-lp" )
+		      : t.capped ? "capped at the track's Nyquist: breathing-rate (RSA) swings attenuated"
+		      : "from median HR " + Helper::dbl2str( t.median_hr , 1 ) + " bpm" )
+		 << "); " << t.n_taps << " taps at " << topt.fs_fine << " Hz (" << ( t.n_taps - 1 ) / (double)topt.fs_fine << " s span)\n"
+		 << "   " << t.n_beats << " R-peaks (" << t.n_extra << " dropped as extra beats), " << ninv << " of " << t.n_rr << " RR intervals invalid ("
+		 << t.n_rr_range << " out of range, " << t.n_rr_rel << " vs local median, " << t.n_rr_guard << " next to long gaps)\n"
+		 << "   longest uncovered stretch " << t.longest_gap_sec << "s; "
+		 << t.bad_sec << "s flagged" << ( bad_annot != NULL ? " as " + add_bad : "" )
+		 << " (" << t.bad.size() << " intervals, " << t.n_bad_samples << " samples with coverage < "
+		 << topt.min_cov << " over " << topt.cov_win << " s)\n";
+	}
+    }
+
 }
 
 

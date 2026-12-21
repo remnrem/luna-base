@@ -33,8 +33,30 @@ function bufferRecording(fs, path) {
   };
 }
 
-export function mountRecording(luna, { recording, annotations = [], models = [] }) {
-  if (!recording || !edfSuffix.test(recording.name)) throw new Error('Select an .edf recording.');
+// The sidecar for a built sample list: meta.tsv at the top of the chosen folder.
+export const metaFile = /^(?:[^/]+\/)?meta\.tsv$/i;
+
+// Mount a chosen folder read-only under /input, keeping its relative paths so
+// Luna's sample-list builder can scan it. Paths were normalized by the page.
+export function mountFolder(luna, files) {
+  const { FS, WORKERFS } = luna;
+  const names = new Set();
+  const blobs = [];
+  for (const { path, file } of files) {
+    const parts = path.split('/');
+    if (names.has(path) || parts.some(part => !part || part === '.' || part === '..' || /[\\\x00-\x1f]/.test(part)))
+      throw new Error('Invalid or duplicate path in folder: ' + path);
+    names.add(path);
+    blobs.push({ name: path, data: file });
+  }
+  FS.mkdir('/input');
+  FS.mount(WORKERFS, { blobs }, '/input');
+  const meta = blobs.find(blob => metaFile.test(blob.name));
+  return { root: '/input', meta: meta && '/input/' + meta.name };
+}
+
+export function mountRecording(luna, { recording, annotations = [], models = [], meta }) {
+  if (!recording || !edfSuffix.test(recording.name)) throw new Error('Select an .edf, .edf.gz or .edfz recording.');
   const { FS, WORKERFS } = luna;
   FS.mkdir('/input');
   FS.mkdir('/models');
@@ -49,8 +71,10 @@ export function mountRecording(luna, { recording, annotations = [], models = [] 
     name: annotationName(file, index),
     data: file
   }));
+  // A sample list's meta.tsv is attached with Luna's vars= option.
+  const metaBlobs = meta ? [{ name: 'meta.tsv', data: meta }] : [];
   FS.mount(WORKERFS, {
-    blobs: [{ name, data: recording }, ...annotationBlobs]
+    blobs: [{ name, data: recording }, ...annotationBlobs, ...metaBlobs]
   }, '/input');
   const modelNames = new Set();
   const modelBlobs = models.map(file => {
@@ -85,5 +109,5 @@ export function mountRecording(luna, { recording, annotations = [], models = [] 
     for (const { name } of blobs) modelNames.add(name);
   }
   return { name, path: '/input/' + name, annotations: annotationBlobs.map(blob => '/input/' + blob.name),
-    prepareModels };
+    meta: meta ? '/input/meta.tsv' : undefined, prepareModels };
 }

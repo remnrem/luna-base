@@ -22,12 +22,14 @@
 #include "lunapi/lunapi.h"
 #include "edf/slice.h"
 #include "wasm/quick_filter.h"
+#include "eval.h"
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
 #include <malloc.h>
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <utility>
 
@@ -286,8 +288,46 @@ struct luna_web_session_t {
     return rows;
   }
 
+  // Sample list: Luna's own folder scan (as lunapi/lunascope build()), plus an
+  // optional meta.tsv attached through Luna's vars= reader (cmd_t::attach_ivars).
+  static json build(const json &request) {
+    auto *api = lunapi_t::inaugurate();
+    if (!api->build_sample_list({request.at("root").get<std::string>()}))
+      throw std::runtime_error("No EDFs were found in this folder.");
+    json rows = json::array();
+    for (const auto &[id, edf, annots] : api->sample_list())
+      rows.push_back({{"id", id}, {"edf", edf}, {"annotations", annots}});
+    json columns = json::array(), values = json::object();
+    if (request.contains("meta") && request.at("meta").is_string()) {
+      const std::string path = request.at("meta");
+      // attach_ivars needs a header with an ID column; check it first and keep
+      // the header's column order (cmd_t::ivars is keyed alphabetically).
+      std::ifstream in(path);
+      std::string line;
+      Helper::safe_getline(in, line);
+      const auto header = Helper::parse(line, "\t");
+      if (std::count(header.begin(), header.end(), "ID") != 1)
+        throw std::runtime_error("meta.tsv needs a tab-delimited header with one ID column.");
+      api->var("vars", path);
+      for (const auto &name : header) if (name != "ID") columns.push_back(name);
+      for (const auto &row : rows) {
+        const auto found = cmd_t::ivars.find(row.at("id").get<std::string>());
+        if (found == cmd_t::ivars.end()) continue;
+        json cells = json::array();
+        for (const auto &name : columns) {
+          const auto cell = found->second.find(name.get<std::string>());
+          cells.push_back(cell == found->second.end() ? json(nullptr) : json(cell->second));
+        }
+        values[row.at("id").get<std::string>()] = std::move(cells);
+      }
+    }
+    logger.flush_cache();
+    return {{"rows", rows}, {"columns", columns}, {"values", values}};
+  }
+
   json dispatch(const json &request) {
     const std::string op = request.at("op");
+    if (op == "build") return build(request);
     if (op == "open") {
       auto *api = lunapi_t::inaugurate();
       const auto variables = request.value("variables", json::object());

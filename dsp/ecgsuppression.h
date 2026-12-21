@@ -143,6 +143,11 @@ struct rpeak_opt_t {
 
     mindur_sec = 0.04; // 40 msec
     mindur2_sec = 0.04; // same
+
+    // optional post-detection checks (dsp/rpeak-refine.h); 0 = off
+    narrow_max = 0;
+    twave_slope = 0;
+    twave_rr = 0.6;
   }
 
   double ripple;
@@ -170,6 +175,11 @@ struct rpeak_opt_t {
   // flanking region
   double th2;
   double mindur2_sec; // 40 ms
+
+  // post-detection checks (rp-narrow, rp-twave, rp-twave-rr)
+  double narrow_max;   // seconds
+  double twave_slope;
+  double twave_rr;
 
 };
 

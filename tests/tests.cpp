@@ -813,6 +813,26 @@ static void test_signal( lunapi_t * eng,
     const bool ok = maxerr < 0.02 && maxy2x < 0.01 && std::fabs( mean_x2y - gc2.x2y ) < 0.01 ;
     m << " maxerr=" << maxerr << " max|Y2X|=" << maxy2x << " mean-spec=" << mean_x2y << " time-domain=" << gc2.x2y;
     record(R,"signal/gp-spectral-var2", ok, m.str(), V);
+
+    const Eigen::MatrixXd sample = X.topRows(4096);
+    const std::vector<int> runs = {1024, 3072};
+    for (bool ols : {true, false})
+      {
+        const gc_t full(sample, sl, sr, 0, 2, &frqs, 4, false, &runs, ols);
+        const gc_t spectral(sample, sl, sr, 0, 2, &frqs, 4, false, &runs, ols, nullptr, true);
+        const auto & ref = full.pairs.at({0,1});
+        const auto & actual = spectral.pairs.at({0,1});
+        bool same = ref.df2 > 0 && actual.df1 == 0 && actual.df2 == 0
+          && ref.bic_order == actual.bic_order && ref.bic == actual.bic
+          && ref.spectrum.size() == actual.spectrum.size();
+        for (const auto & [f, score] : ref.spectrum)
+          {
+            const auto & other = actual.spectrum.at(f);
+            same = same && score.x2y == other.x2y && score.y2x == other.y2x;
+          }
+        record(R, ols ? "signal/gp-spectral-only-ols" : "signal/gp-spectral-only-morf",
+               same, "spectra and BIC agree, no reduced-model diagnostics", V);
+      }
   } catch(std::exception & e) { record(R,"signal/gp-spectral-var2",false,e.what(),V); }
 }
 

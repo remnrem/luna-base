@@ -56,7 +56,7 @@ inline const std::vector<preset_t> &presets() {
     {"none", "None", false, 0, 0},
     {"eeg", "EEG / EOG 0.3–35 Hz", false, 0.3, 35},
     {"delta", "Slow / delta 0.5–4 Hz", false, 0.5, 4},
-    {"sigma", "Sigma 12–15 Hz", false, 12, 15},
+    {"sigma", "Sigma 11–15 Hz", false, 11, 15},
     {"notch50", "50 Hz notch", true, 50, 50},
     {"notch60", "60 Hz notch", true, 60, 60},
     {"emg", "EMG 10–100 Hz", false, 10, 100},

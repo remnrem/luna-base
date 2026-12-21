@@ -711,7 +711,12 @@ void edf_t::epoch_matrix_dumper( param_t & param )
 // 	  double tp_sec2 = (double)tp[t] / (double)globals::tp_1sec; 
  	  double tp_sec = tp[t] * globals::tp_duration;
 
-	  double tp_sec_past_estart = ( tp[t] - interval.start) / (double)globals::tp_1sec; 
+	  // signed: a slice can return a sample just before the epoch start (e.g. sub-1 Hz
+	  // channels with records longer than the sample spacing), which must not wrap around
+	  const double tp_sec_past_estart = (double)(int64_t)( tp[t] - interval.start ) / (double)globals::tp_1sec;
+
+	  // SP = sample index within the current second (always 0 below 1 Hz: at most one sample per second)
+	  const double sp_in_sec = fs < 1 ? 0 : t - fs * floor( tp_sec_past_estart );
 	  
 	  // output rows
 	  if ( ! minimal )
@@ -719,7 +724,7 @@ void edf_t::epoch_matrix_dumper( param_t & param )
 	      OUT << id << "\t"
 		  << timeline.display_epoch( epoch ) << "\t"	    
 		  << floor( tp_sec ) << "\t"
-		  << t - fs * floor( tp_sec_past_estart )  << "\t"	  
+		  << sp_in_sec << "\t"
 		  << tp_sec;
 	      
 	      //std::cout << "tp = " << tp_sec << "\t" << tp_sec2 << "\n";
@@ -876,7 +881,7 @@ void edf_t::head_matrix_dumper( param_t & param )
 
       //std::cout << "S2\n";
 
-      double tp_sec_past_estart = ( (*tp)[t] - interval.start) / (double)globals::tp_1sec; 
+      const double tp_sec_past_estart = (double)(int64_t)( (*tp)[t] - interval.start ) / (double)globals::tp_1sec; 
 
 
       // all done?

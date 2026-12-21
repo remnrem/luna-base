@@ -95,8 +95,9 @@ struct clocs_t {
 
   double distance( const std::string & ch1 , const std::string & ch2 , const int mode = 1 ) const ; 
   
-  bool make_interpolation_matrices( const signal_list_t & good_signals , 
-				    const signal_list_t & bad_signals , 
+  // Row indices are relative to the channel selection used to build Dst.
+  bool make_interpolation_matrices( const std::vector<int> & good_rows ,
+				    const std::vector<int> & bad_rows ,
 				    const Eigen::MatrixXd & Dst , 
 				    Eigen::MatrixXd * G , 
 				    Eigen::MatrixXd * Gi , 

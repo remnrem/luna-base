@@ -27,6 +27,7 @@
 #include <iostream>
 #include <numeric>
 #include <vector>
+#include <set>
 
 #include "stats/eigen_ops.h"
 #include "db/db.h"
@@ -44,19 +45,25 @@ void write_scores( gc_t::scores_t scores, const bool directional, const bool swa
     {
       writer.value( "X2Y", scores.x2y );
       writer.value( "Y2X", scores.y2x );
+      // GC is a log variance ratio, so 1 - exp(-GC) is the proportion of the
+      // target's (time-domain: one-step prediction error; spectral: power at F)
+      // variance attributable to the other signal's past
+      writer.value( "X2Y_PV", -std::expm1( -scores.x2y ) );
+      writer.value( "Y2X_PV", -std::expm1( -scores.y2x ) );
     }
   writer.value( "NET", scores.net() );
 }
 
 void write_pairs( const gc_t & fit, const signal_list_t & signals, const double sr,
-                  const bool directional, const bool compute_bic, const bool double_entry = false )
+                  const bool directional, const bool compute_bic, const bool double_entry,
+                  const bool spectral_only )
 {
   for ( const auto & [channels, pair] : fit.pairs )
     for ( int swapped = 0; swapped <= double_entry; ++swapped )
       {
         writer.level( signals.label( swapped ? channels.second : channels.first ), globals::signal1_strat );
         writer.level( signals.label( swapped ? channels.first : channels.second ), globals::signal2_strat );
-        write_scores( pair.scores, directional, swapped );
+        if ( ! spectral_only ) write_scores( pair.scores, directional, swapped );
         if ( pair.df2 > 0 )
           {
             writer.value("DF1", pair.df1);
@@ -108,9 +115,11 @@ struct gp_average_t {
     if ( compute_bic && pair.bic_order ) orders.push_back( pair.bic_order );
   }
 
-  void write( const int ne, const double sr, const bool directional, const bool swapped ) const
+  void write( const int ne, const double sr, const bool directional, const bool swapped,
+              const bool spectral_only ) const
   {
-    write_scores( { sum.x2y / ne, sum.y2x / ne }, directional, swapped );
+    if ( ! spectral_only )
+      write_scores( { sum.x2y / ne, sum.y2x / ne }, directional, swapped );
     if ( ! orders.empty() )
       {
         const double mean = std::accumulate( orders.begin(), orders.end(), 0.0 ) / orders.size();
@@ -140,15 +149,58 @@ void gc_wrapper( edf_t & edf , param_t & param )
 
   const bool no_annotations = true;
 
-  signal_list_t signals = edf.header.signal_list( param.requires( "sig" ) , no_annotations );
-  
-  if ( signals.size() < 2 )
+  // sig : all pairs within one list
+  // sig1 (or sig) + sig2 : only pairs with one signal from each list
+  const bool bipartite = param.has( "sig2" );
+  // (sig defaults to * when not given, so sig1, if present, takes precedence)
+  if ( param.has( "sig1" ) && ! bipartite )
+    Helper::halt( "GP: sig1 requires sig2; use sig for all pairwise combinations" );
+
+  signal_list_t signals = edf.header.signal_list( param.has( "sig1" ) ? param.value( "sig1" ) : param.requires( "sig" ) , no_annotations );
+
+  // allowed[i][j] (i<j) : which pairs to fit; empty means all pairs
+  std::vector<std::vector<bool>> allowed;
+  int n_pairs = signals.size() * ( signals.size() - 1 ) / 2;
+
+  if ( bipartite )
     {
-      logger << "  GP requires at least two signals; found " << signals.size() << ", skipping\n";
+      const signal_list_t set2 = edf.header.signal_list( param.requires( "sig2" ) , no_annotations );
+      std::set<std::string> in1, in2;
+      std::vector<std::string> labels;
+      for (int i=0; i<signals.size(); i++) { in1.insert( signals.label(i) ); labels.push_back( signals.label(i) ); }
+      for (int i=0; i<set2.size(); i++)
+	{
+	  in2.insert( set2.label(i) );
+	  if ( ! in1.count( set2.label(i) ) ) labels.push_back( set2.label(i) );
+	}
+      if ( in1.empty() || in2.empty() )
+	{
+	  logger << "  GP found " << in1.size() << " sig1 and " << in2.size() << " sig2 signals, skipping\n";
+	  return;
+	}
+      // union of both lists: sig1 signals first, so CH1 is from sig1 where possible
+      signals = edf.header.signal_list( Helper::stringize( labels , "," ) , no_annotations );
+      const int nu = signals.size();
+      allowed.assign( nu , std::vector<bool>( nu , false ) );
+      n_pairs = 0;
+      for (int i=0; i<nu; i++)
+	for (int j=i+1; j<nu; j++)
+	  {
+	    const std::string & a = signals.label(i), & b = signals.label(j);
+	    if ( ( in1.count(a) && in2.count(b) ) || ( in2.count(a) && in1.count(b) ) )
+	      { allowed[i][j] = true; ++n_pairs; }
+	  }
+      logger << "  " << in1.size() << " sig1 x " << in2.size() << " sig2 signals: fitting " << n_pairs << " between-list pairs\n";
+    }
+
+  if ( signals.size() < 2 || n_pairs == 0 )
+    {
+      logger << "  GP requires at least one pair of signals; found " << signals.size() << " signal(s), " << n_pairs << " pair(s), skipping\n";
       return;
     }
   
   const int ns = signals.size();
+  const auto * pair_mask = bipartite ? &allowed : nullptr;
   
 
   //
@@ -218,6 +270,9 @@ void gc_wrapper( edf_t & edf , param_t & param )
   
   bool has_frqs = param.has( "f-log" ) || param.has( "f" );
   bool take_logs = param.has( "f-log" );
+  const bool spectral_only = param.yesno( "spectral-only", false );
+  if ( spectral_only && ! has_frqs ) Helper::halt( "GP spectral-only requires f or f-log" );
+  if ( spectral_only ) logger << "  skipping time-domain GP and directional OLS tests\n";
 
   std::vector<double> frqs;
   if ( has_frqs ) 
@@ -280,11 +335,11 @@ void gc_wrapper( edf_t & edf , param_t & param )
       if (epoch_mode) writer.epoch(edf.timeline.display_epoch(groups[g].first));
 
       const auto * frequencies = has_frqs ? &frqs : nullptr;
-      const gc_t fwd( X, signals, sr, window, order, frequencies, compute_bic, false, &lengths, ols );
-      if (fwd.pairs.size() < static_cast<size_t>(ns)*(ns-1)/2)
+      const gc_t fwd( X, signals, sr, window, order, frequencies, compute_bic, false, &lengths, ols, pair_mask, spectral_only );
+      if (fwd.pairs.size() < static_cast<size_t>(n_pairs))
         logger << "  GP skipped pairs with insufficient samples, singular fits or nonfinite data\n";
       if ( reverse ) writer.level( "FWD", "DIR" );
-      write_pairs( fwd, signals, sr, reverse, compute_bic, double_entry );
+      write_pairs( fwd, signals, sr, true, compute_bic, double_entry, spectral_only );
 
       if ( reverse )
         {
@@ -296,8 +351,8 @@ void gc_wrapper( edf_t & edf , param_t & param )
               Xr.middleRows(pos,n) = X.middleRows(pos,n).colwise().reverse();
               pos += n;
             }
-          const gc_t rev( Xr, signals, sr, window, order, frequencies, compute_bic, false, &lengths, ols );
-          write_pairs( rev, signals, sr, true, compute_bic, double_entry );
+          const gc_t rev( Xr, signals, sr, window, order, frequencies, compute_bic, false, &lengths, ols, pair_mask, spectral_only );
+          write_pairs( rev, signals, sr, true, compute_bic, double_entry, spectral_only );
           // Compare directions on the same valid epochs for each channel pair.
           for (const auto & [channels, pair] : fwd.pairs)
             {
@@ -320,15 +375,16 @@ void gc_wrapper( edf_t & edf , param_t & param )
         writer.level( signals.label( swapped ? channels.second : channels.first ), globals::signal1_strat );
         writer.level( signals.label( swapped ? channels.first : channels.second ), globals::signal2_strat );
         if ( reverse ) writer.level( "FWD", "DIR" );
-        if (epoch_mode) fwd.write( fwd.count, sr, reverse, swapped );
+        if (epoch_mode) fwd.write( fwd.count, sr, true, swapped, spectral_only );
         if ( reverse )
           {
             const auto & rev = reversed.at( channels );
             writer.level( "REV", "DIR" );
-            if (epoch_mode) rev.write( rev.count, sr, true, swapped );
+            if (epoch_mode) rev.write( rev.count, sr, true, swapped, spectral_only );
             writer.unlevel( "DIR" );
             const double scale = swapped ? -1.0 : 1.0;
-            writer.value( "TRGC", ( fwd.sum.net()/fwd.count - rev.sum.net()/rev.count ) * scale );
+            if ( ! spectral_only )
+              writer.value( "TRGC", ( fwd.sum.net()/fwd.count - rev.sum.net()/rev.count ) * scale );
             for ( const auto & [frequency, scores] : fwd.spectrum )
               {
                 writer.level( frequency, globals::freq_strat );
@@ -350,12 +406,15 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
 	    int order ,
 	    const std::vector<double> * frqs ,
 	    int compute_bic ,
-	    const bool outputs, const std::vector<int> * runs, bool ols
+	    const bool outputs, const std::vector<int> * runs, bool ols,
+	    const std::vector<std::vector<bool>> * allowed, bool spectral_only
 	    ) 
 {
   
 
   const int ns = signals.size(), np = X.rows();
+  if ( ! runs && timewin < 1 )
+    Helper::halt( "internal error: gc_t needs either run lengths or a positive window (in samples)" );
   const std::vector<int> lengths = runs ? *runs : std::vector<int>(np / timewin, timewin);
   Eigen::MatrixXd Z = X;
   if (!ols)
@@ -369,7 +428,7 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
         }
     }
   std::vector<double> uniE(ns);
-  if (!ols)
+  if (!ols && !spectral_only)
     for (int s=0; s<ns; ++s) uniE[s] = armorf_t(Z.col(s), lengths, order).E(0,0);
 
   //
@@ -386,6 +445,8 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
       for (int s2=s1+1; s2<ns; s2++)
 	{
 
+	  if ( allowed && ! (*allowed)[s1][s2] ) continue;
+
 	  ZZ.col(1) = Z.col(s2);
 	  
 	  // fit AR models : two univariate autoregressive models, one bivariate autoregressive model
@@ -398,15 +459,21 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
           if (!ols)
             {
               arm12 = armorf_t(ZZ, lengths, order);
-              y2x = log(uniE[s1] / arm12.E(0,0));
-              x2y = log(uniE[s2] / arm12.E(1,1));
+              if (!spectral_only)
+                {
+                  y2x = log(uniE[s1] / arm12.E(0,0));
+                  x2y = log(uniE[s2] / arm12.E(1,1));
+                }
             }
           bic_order=0;
           gc_t::pair_t pair{};
           bool usable = true;
           // Use identical response rows for nested regressions and a common
           // intercept. For BIC compare candidate orders on common support.
-          for (int pass=0; pass <= compute_bic; ++pass)
+          // Spectral-only Morf already has its bivariate fit. OLS here is
+          // needed only for any explicitly requested BIC candidates.
+          const int first_pass = !ols && spectral_only ? 1 : 0;
+          for (int pass=first_pass; pass <= compute_bic; ++pass)
             {
               const int lag = pass ? pass : order;
               const int history = pass ? compute_bic : order;
@@ -442,23 +509,28 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
                   if (!bic_order || criterion<bic) { bic=criterion; bic_order=lag; }
                   continue;
                 }
-              gc_t::scores_t scores{};
-              for (int target=0;target<2;++target)
+              if (!spectral_only)
                 {
-                  Eigen::MatrixXd reduced(nobs,1+lag);
-                  reduced.col(0).setOnes();
-                  reduced.rightCols(lag)=design.middleCols(1+target*lag,lag);
-                  const Eigen::VectorXd br=reduced.colPivHouseholderQr().solve(response.col(target));
-                  const double restricted=(response.col(target)-reduced*br).squaredNorm();
-                  const double score=std::max(0.0,std::log(restricted/(nobs*cov(target,target))));
-                  (target ? scores.x2y : scores.y2x)=score;
+                  for (int target=0;target<2;++target)
+                    {
+                      Eigen::MatrixXd reduced(nobs,1+lag);
+                      reduced.col(0).setOnes();
+                      reduced.rightCols(lag)=design.middleCols(1+target*lag,lag);
+                      const Eigen::VectorXd br=reduced.colPivHouseholderQr().solve(response.col(target));
+                      const double restricted=(response.col(target)-reduced*br).squaredNorm();
+                      const double score=std::max(0.0,std::log(restricted/(nobs*cov(target,target))));
+                      (target ? pair.ols_scores.x2y : pair.ols_scores.y2x)=score;
+                    }
+                  pair.df1=lag;
+                  pair.df2=nobs-k;
+                  if (ols)
+                    {
+                      x2y=pair.ols_scores.x2y;
+                      y2x=pair.ols_scores.y2x;
+                    }
                 }
-              pair.ols_scores=scores;
-              pair.df1=lag;
-              pair.df2=nobs-k;
               if (ols)
                 {
-                  x2y=scores.x2y; y2x=scores.y2x;
                   arm12.E=cov;
                   arm12.coeff.resize(2,2*lag);
                   for (int j=0;j<lag;++j)
@@ -468,7 +540,7 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
                     }
                 }
             }
-          if (!usable || !std::isfinite(x2y) || !std::isfinite(y2x)) continue;
+          if (!usable || (!spectral_only && (!std::isfinite(x2y) || !std::isfinite(y2x)))) continue;
           // Frequency-dependent GC
 	  //
 	  
@@ -517,7 +589,7 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
 	    }
 	  
 
-          pair.scores = { x2y, y2x };
+          if (!spectral_only) pair.scores = { x2y, y2x };
           pair.bic = bic;
           pair.bic_order = bic_order;
           for ( const auto & [frequency, value] : tf_x2y )
@@ -526,5 +598,5 @@ gc_t::gc_t( const Eigen::MatrixXd & X ,
         }
     }
 
-  if ( outputs ) write_pairs( *this, signals, sr, true, compute_bic );
+  if ( outputs ) write_pairs( *this, signals, sr, true, compute_bic, false, spectral_only );
 }

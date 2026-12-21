@@ -19,6 +19,7 @@
 //
 //    --------------------------------------------------------------------
 
+#include "dsp/track-grid.h"
 #include "spectral/welch.h"
 #include "spectral/psd-aperiodic.h"
 #include <optional>
@@ -145,31 +146,69 @@ annot_t * spectral_power( edf_t & edf ,
   //  add_spr samples per EDF record: the record duration must be a whole
   //  multiple of the epoch increment (use RECORD-SIZE beforehand otherwise)
   int add_spr = 0;
+  int add_expected = 0, add_obs = 0, add_pad1 = 0, add_pad2 = 0;
   if ( new_sigs )
     {
 
-      if ( ! edf.header.continuous )
-	Helper::halt( "currently, can only specify 'add' with continuous recordings" );
-      
       if ( edf.timeline.generic_epochs() )
 	Helper::halt( "can not have generic epochs with 'add'" );
       
-      if ( edf.timeline.epoch_any_offset() )
-	Helper::halt( "cannot use 'add' with any EPOCH offset (e.g. from align)" );
+      // note: a (uniform) EPOCH offset is allowed: on a continuous recording it simply
+      // shifts all epochs, and the padding below is derived from the actual epoch centres
 
-      // to save the signal, the EDF record size must be consistent w/ the new SR of the signal
-      // i.e. to have same number of samples per EDF record, cannot have SR = 0.5 Hz with 1-second records, etc
+      // shared derived-track grid (dsp/track-grid.h): continuous recording, and the EDF
+      // record duration a whole multiple of the epoch step; sample j at origin + j * inc
 
       const uint64_t inc_tp = edf.timeline.epoch_increment_tp();
-      const uint64_t rec_tp = edf.header.record_duration_tp;
-      if ( inc_tp == 0 || rec_tp % inc_tp != 0 )
-	Helper::halt( "PSD add emits one sample per epoch step (inc=" + Helper::dbl2str( edf.timeline.epoch_inc() )
-		      + "s), so the EDF record duration (" + Helper::dbl2str( edf.header.record_duration )
-		      + "s) must be a whole multiple of it: use RECORD-SIZE dur=" + Helper::dbl2str( edf.timeline.epoch_inc() )
-		      + " (or a multiple) before PSD, or change the EPOCH inc" );
-      add_spr = rec_tp / inc_tp;
+      const track_grid_t grid = track_grid_t::make( edf , inc_tp , "PSD" , "EPOCH inc" );
+      add_spr = grid.spr;
+
+      //
+      // Alignment: sample j of a new track sits at origin + j * inc. Place each epoch's
+      // value at its centre, so epoch k (centre c_k = c_0 + k * inc) becomes sample
+      // pad1 + k, where pad1 = ( c_0 - origin ) / inc must be a whole number. Checked in
+      // integer timepoints (doubled, so that half-length centres are exact), and up front,
+      // before any signal is processed.
+      //
+
+      const int ne_total = edf.timeline.num_total_epochs();
+      if ( ne_total < 1 )
+	Helper::halt( "PSD add requires at least one epoch" );
+      if ( edf.timeline.num_epochs() != ne_total )
+	Helper::halt( "PSD add requires all epochs to be unmasked (tracks are aligned by epoch position)" );
+
+      const uint64_t origin = grid.origin;
+      const uint64_t len_tp = (uint64_t)std::llround( edf.timeline.epoch_len_tp() ); // standard epochs: exact
+      const uint64_t start0 = edf.timeline.epoch( 0 ).start;
+      if ( start0 < origin )
+	Helper::halt( "internal error: PSD add, first epoch starts before the recording" );
+      const uint64_t c0x2 = 2 * ( start0 - origin ) + len_tp;   // twice the first centre
+      const uint64_t incx2 = 2 * inc_tp;
+
+      if ( c0x2 % incx2 != 0 )
+	{
+	  // smallest offset >= 0 such that ( offset + len/2 ) is a multiple of inc
+	  const uint64_t need_x2 = ( incx2 - ( len_tp % incx2 ) ) % incx2;
+	  const std::string suggestion = need_x2 % 2 == 0
+	    ? "use EPOCH dur=" + Helper::dbl2str( edf.timeline.epoch_length() ) + " inc=" + Helper::dbl2str( edf.timeline.epoch_inc() )
+	      + " offset=" + Helper::dbl2str( ( need_x2 / 2 ) / (double)globals::tp_1sec )
+	    : "change the EPOCH dur or inc";
+	  Helper::halt( "PSD add: epoch centres (first at " + Helper::dbl2str( ( c0x2 / 2.0 ) / globals::tp_1sec )
+			+ "s) do not fall on the 1/inc sample grid (every " + Helper::dbl2str( edf.timeline.epoch_inc() )
+			+ "s), so tracks would be misaligned: " + suggestion );
+	}
+
+      add_expected = grid.n;
+      add_obs = ne_total;
+      add_pad1 = c0x2 / incx2;
+      add_pad2 = add_expected - add_obs - add_pad1;
+      if ( add_pad2 < 0 )
+	Helper::halt( "PSD add: " + Helper::int2str( add_obs ) + " epochs starting at sample " + Helper::int2str( add_pad1 )
+		      + " do not fit in the " + Helper::int2str( add_expected ) + " samples of the new tracks" );
+
       logger << "  adding channels at " << 1.0 / edf.timeline.epoch_inc() << " Hz (one sample per "
-	     << edf.timeline.epoch_inc() << "s epoch step, " << add_spr << " per EDF record)\n";
+	     << edf.timeline.epoch_inc() << "s epoch step, " << add_spr << " per EDF record),"
+	     << " centred on epochs (" << add_pad1 << " leading, " << add_pad2 << " trailing padded samples)\n";
     }
 
   
@@ -1323,35 +1362,11 @@ annot_t * spectral_power( edf_t & edf ,
 	{
 	 
 	  
-	  // note cannot have gaps in recording if adding a new channel
-	  // (can be EDF+ but all epochs must be included)
-	  // with 4/2 overlap, we'll need to pad w/ a zero at the end,
-	  // so force the vector size to be the expected given the same rate
-	  // i.e. increment step
+	  // alignment and padding were fixed up front (see 'add' checks)
+	  const int expected = add_expected , obs = add_obs , pad1 = add_pad1 , pad2 = add_pad2 ;
+	  if ( edf.timeline.num_epochs() != obs )
+	    Helper::halt( "internal error: PSD add, epoch count changed during processing" );
 
-	  // one sample per epoch step: add_spr samples per EDF record (rate 1/inc Hz)
-	  const int expected = edf.header.nr * add_spr;
-	  
-	  // we have this many epochs
-	  const int obs = edf.timeline.num_epochs();
-
-	  const int diff = expected - obs;
-	  
-	  // if diff is even, pad at beginning and end
-	  // if odd, pad (N-1)/2+1 at start, (N-1)/2 at end
-	  int pad1 = 0 , pad2 = 0;
-	  if ( diff > 0 )
-	    {
-	      if ( diff % 2 == 0 )
-		pad1 = pad2 = diff / 2;
-	      else
-		{
-		  pad1 = ( diff-1 ) / 2 + 1 ;
-		  pad2 = pad1 - 1 ;
-		}	      
-	    }
-	  
-	  
 	  const int added_aperiodic = aperiodic.add( edf, signals.label(s), obs, expected, pad1, pad2, add_spr );
 	  int added_bands = 0;
 	  int added_spectrum = 0;

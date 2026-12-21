@@ -37,11 +37,13 @@ struct gc_t {
   gc_t( const Eigen::MatrixXd & X ,
 	const signal_list_t & signals ,
 	double sr ,             // sample rate (Hz; may be below 1)
-	int timewin ,           // window in samples (0 = use runs)
+	int timewin ,           // window in samples; ignored if runs given, else must be > 0
 	int order ,             // model order in lags
 	const std::vector<double> * frqs = NULL , 
 	int compute_bic = 0 ,
-	const bool outputs = true, const std::vector<int> * runs = nullptr, bool ols = false
+	const bool outputs = true, const std::vector<int> * runs = nullptr, bool ols = false,
+	const std::vector<std::vector<bool>> * allowed = nullptr,  // [i][j], i<j: fit only these pairs (default all)
+	bool spectral_only = false
 	);
   
   // time-domain
@@ -61,7 +63,7 @@ struct gc_t {
   };
 
   struct pair_t {
-    scores_t scores;
+    scores_t scores{};
     scores_t ols_scores{};
     int df1 = 0, df2 = 0;
     std::map<double, scores_t> spectrum;

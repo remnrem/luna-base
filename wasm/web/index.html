@@ -31,12 +31,28 @@
         </div>
       </div>
       <form id="open-form" class="file-drop" aria-label="Open a local recording">
-        <label>EDF recording <input id="edf-file" type="file" accept=".edf" required></label>
+        <label>EDF recording <input id="edf-file" type="file" accept=".edf,.edfz,.gz" required></label>
         <label>Annotations <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple></label>
         <label>Model files <input id="models" type="file" multiple title="Selected files are mounted under /models when the recording opens"></label>
         <button type="submit">Open recording</button>
+        <div class="slist-build">
+          <span>Sample list</span>
+          <button id="build-folder" type="button" title="Scan a folder and its subfolders for EDFs and matching annotations, as Luna's build command does. You can also drop a folder on this panel. A meta.tsv at the top of the folder (tab-delimited, with an ID column) adds its columns as Luna variables.">Build from folder…</button>
+        </div>
         <span id="model-status" class="metadata"></span>
       </form>
+      <div id="samples" hidden>
+        <div class="sample-head">
+          <button id="samples-toggle" class="disclosure" type="button" aria-expanded="false" aria-controls="sample-table">Sample list</button>
+          <span id="sample-status" class="metadata" role="status"></span>
+          <div class="actions">
+            <label class="multi">Filter <input id="sample-filter" type="search"></label>
+            <button id="clear-samples" class="multi" type="button">Clear list</button>
+          </div>
+        </div>
+        <input id="sample-folder" type="file" webkitdirectory multiple hidden>
+        <div id="sample-table" tabindex="-1" hidden aria-label="Sample list. Select an individual to open it."></div>
+      </div>
       <details id="special-variables">
         <summary>Special variables</summary>
         <label for="variables">Luna parameters, one <code>key=value</code> per line. Applied when opening or resetting a recording.</label>
@@ -180,6 +196,7 @@
           <label for="query">SQL query</label>
           <textarea id="query" rows="2" spellcheck="false" required></textarea>
           <button id="run-sql" type="submit">Run SQL</button>
+          <label><input id="sql-transpose" type="checkbox"> Transpose</label>
         </form>
         <div id="sql-preview" tabindex="0" aria-label="SQL results"></div>
       </details>

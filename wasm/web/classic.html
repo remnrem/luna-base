@@ -20,7 +20,7 @@
       <div id="file-drop">
         <p>Drop one EDF and any annotation files here, or use the file pickers.</p>
         <label for="recording">EDF recording</label>
-        <input id="recording" type="file" accept=".edf" required>
+        <input id="recording" type="file" accept=".edf,.edfz,.gz" required>
         <p id="metadata" aria-live="polite"></p>
         <label for="annotations">Annotation files (optional)</label>
         <input id="annotations" type="file" accept=".annot,.eannot,.xml,.tsv,.txt,.ameta,.stages" multiple>
@@ -60,6 +60,7 @@ PSD</textarea>
         <label for="query">SQL query</label>
         <textarea id="query" rows="3" spellcheck="false" required></textarea>
         <button id="run-sql" type="submit">Run SQL</button>
+          <label><input id="sql-transpose" type="checkbox"> Transpose</label>
       </form>
       <div id="sql-preview" tabindex="0" aria-label="SQL results"></div>
     </section>
