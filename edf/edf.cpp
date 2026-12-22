@@ -1797,23 +1797,6 @@ bool edf_t::read_from_ascii( const std::string & f , // filename
       for (int l=0;l<labels.size();l++) labels[l] = "S" + Helper::int2str(l+1) ;
     }
 
-  // and rewind file to start from the beginning, if needed
-  
-  if ( ! has_header_labels ) 
-    {
-      if ( compressed )
-	{
-	  ZIN1.clear();
-	  ZIN1.seekg(0, std::ios::beg);
-	}
-      else
-	{
-	  IN1.clear();
-	  IN1.seekg(0, std::ios::beg);
-	}
-    }
-
-
   const int ns = labels.size();
 
   struct ascii_tail_info_t {
@@ -1916,10 +1899,11 @@ bool edf_t::read_from_ascii( const std::string & f , // filename
     };
 
   //
-  // Scan file to get number of records
+  // Scan file to get number of records; the first line has already been
+  // read above, so count it here if it was data rather than a header
   //
   
-  int np = 0;
+  int np = has_header_labels ? 0 : 1;
   while ( !IN1.eof() ) 
     {
       std::string line;
