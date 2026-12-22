@@ -2190,6 +2190,23 @@ std::vector<int> MiscMath::smoothedZ( const std::vector<double> & x ,
 	for (int i=0; i<n; i++) save->push_back( 0 );
       return s;
     }
+
+  // note any appreciable flat signal: runs of at least 'lag' samples w/out any change
+  // (relative to the largest value, i.e. to ignore numerical noise from filtering)
+  double xmax = 0;
+  for (int i=0; i<n; i++) xmax = std::max( xmax , std::abs( x[i] ) );
+  const double flat_eps = xmax * 1e-12;
+  int n_flat = 0;
+  for (int i=0, start=0; i<n; i++)
+    if ( i == n-1 || ! ( std::abs( x[i+1] - x[i] ) <= flat_eps ) )
+      {
+	const int len = i - start + 1;
+	if ( len >= std::max( lag , 2 ) ) n_flat += len;
+	start = i + 1;
+      }
+  if ( n_flat >= 0.01 * n )
+    logger << "  warning: " << 100.0 * n_flat / (double)n << "% of the signal is flat in peak detection ("
+	   << n_flat << " of " << n << " samples)\n";
   
 
   std::vector<double> y = x;
@@ -2219,9 +2236,6 @@ std::vector<int> MiscMath::smoothedZ( const std::vector<double> & x ,
       const double signed_value = ( x[i] - avg ) / sd; 
       const double value = std::abs( signed_value );
       
-      if ( sd == 0 || value > 1e12 )
-	std::cerr << "  warning: large " << i << "  " << x[i] << " " << avg << " " << sd << " " << sd_eps << " " << global_robust_sd << "\n";
-
       // save scaled value? (for any second round of max/expanded thresholding)
       if ( rec_values ) scaled[i] = value;
       

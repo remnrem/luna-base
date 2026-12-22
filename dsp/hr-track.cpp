@@ -99,46 +99,48 @@ hr_track_t::hr_track_t( const std::vector<uint64_t> & R_t ,
 
   const bool use_rel = opt.rel_lwr > 0 || opt.rel_upr > 0;
 
-  // median of in-range intervals within rel_n of interval i (excluding i); -1 if < 3
-  auto local_median = [&]( const std::vector<double> & r , int i ) -> double {
+  // Median of in-range neighbours outside the interval or pair being tested.
+  auto local_median = [&]( const std::vector<double> & r , int i , int count ) -> double {
     std::vector<double> nb;
-    for ( int k = std::max( 0 , i - opt.rel_n ) ; k <= std::min( (int)r.size() - 1 , i + opt.rel_n ) ; k++ )
-      if ( k != i && r[k] >= opt.rr_lwr && r[k] <= opt.rr_upr ) nb.push_back( r[k] );
+    for ( int k = std::max( 0 , i - opt.rel_n ) ; k < std::min( (int)r.size() , i + count + opt.rel_n ) ; k++ )
+      if ( ( k < i || k >= i + count ) && r[k] >= opt.rr_lwr && r[k] <= opt.rr_upr ) nb.push_back( r[k] );
     return nb.size() < 3 ? -1 : median( nb );
   };
 
   //
-  // Extra-beat removal: an interval much shorter than its local median is usually
-  // a spurious detection (T wave, artifact) splitting one real interval. Drop the
-  // beat whose removal gives a merged interval closest to the local median, if
-  // that merged interval passes the ratio limits; otherwise leave it (and it is
-  // then marked invalid below).
+  // Only merge a pair of short intervals that plausibly splits one local RR.
+  // Require both intervals to be short so a premature beat next to a normal
+  // interval or a compensatory pause is less likely to trigger a deletion.
   //
 
-  if ( use_rel && opt.rel_lwr > 0 && rs.size() > 2 )
+  if ( opt.rel_lwr > 0 && rs.size() > 2 )
     {
       const int n0 = rs.size() - 1;
       std::vector<double> r0( n0 );
       for ( int i = 0 ; i < n0 ; i++ ) r0[i] = rs[i+1] - rs[i];
-      std::vector<bool> drop( rs.size() , false );
-      for ( int i = 0 ; i < n0 ; i++ )
+      std::vector<std::pair<double,int> > candidates; // distance from one local RR, middle beat index
+      for ( int i = 0 ; i + 1 < n0 ; i++ )
 	{
-	  const double m = local_median( r0 , i );
-	  if ( m <= 0 || r0[i] / m >= opt.rel_lwr ) continue;
-	  int which = -1; double best = 0;
-	  // drop beat i: merge with the previous interval
-	  if ( i > 0 && ! drop[i] && ! drop[i-1] )
-	    {
-	      const double q = ( r0[i-1] + r0[i] ) / m;
-	      if ( q >= opt.rel_lwr && q <= opt.rel_upr ) { which = i; best = fabs( q - 1 ); }
-	    }
-	  // drop beat i+1: merge with the next interval
-	  if ( i + 1 < n0 && ! drop[i+1] )
-	    {
-	      const double q = ( r0[i] + r0[i+1] ) / m;
-	      if ( q >= opt.rel_lwr && q <= opt.rel_upr && ( which == -1 || fabs( q - 1 ) < best ) ) which = i + 1;
-	    }
-	  if ( which != -1 ) { drop[which] = true; ++n_extra; }
+	  const double merged = r0[i] + r0[i+1];
+	  if ( merged < opt.rr_lwr || merged > opt.rr_upr ) continue;
+	  const double m = local_median( r0 , i , 2 );
+	  if ( m <= 0 || std::min( r0[i] , r0[i+1] ) >= opt.rel_lwr * m
+	       || std::max( r0[i] , r0[i+1] ) >= 0.9 * m ) continue;
+	  const double ratio = merged / m;
+	  if ( ratio < std::max( 0.7 , opt.rel_lwr ) || ratio > 1.3
+	       || ( opt.rel_upr > 0 && ratio > opt.rel_upr ) ) continue;
+	  candidates.emplace_back( std::fabs( ratio - 1 ) , i + 1 );
+	}
+
+      // Prefer the closest fit and reserve both original intervals in each merge.
+      std::sort( candidates.begin() , candidates.end() );
+      std::vector<bool> drop( rs.size() , false );
+      for ( const auto & candidate : candidates )
+	{
+	  const int k = candidate.second;
+	  if ( drop[k-1] || drop[k+1] ) continue;
+	  drop[k] = true;
+	  ++n_extra;
 	}
       if ( n_extra )
 	{
@@ -168,7 +170,7 @@ hr_track_t::hr_track_t( const std::vector<uint64_t> & R_t ,
     {
       valid[i] = in_range[i];
       if ( ! valid[i] || ! use_rel ) continue;
-      const double m = local_median( rr , i );
+      const double m = local_median( rr , i , 1 );
       if ( m <= 0 ) continue;
       const double ratio = rr[i] / m;
       if ( ( opt.rel_lwr > 0 && ratio < opt.rel_lwr ) || ( opt.rel_upr > 0 && ratio > opt.rel_upr ) )

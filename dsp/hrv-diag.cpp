@@ -21,7 +21,6 @@
 
 #include "dsp/hrv-diag.h"
 #include "dsp/ecgsuppression.h"
-#include "dsp/fir.h"
 #include "edf/edf.h"
 #include "annot/annot.h"
 #include "helper/logger.h"
@@ -39,11 +38,11 @@ hrv_diag_opt_t::hrv_diag_opt_t()
   nbr = 5;
   long_r = 1.75;
   short_r = 0.55;
-  extra_s_lwr = 0.7; extra_s_upr = 1.3;
+  split_s_lwr = 0.7; split_s_upr = 1.3;
   ect_short = 0.85; ect_pre = 0.70; ect_comp = 1.10; ect_back = 0.15;
   ect_s_lwr = 1.8;  ect_s_upr = 2.25;
-  t_max_dt = 0.45;
-  t_slope = 0.5;
+  early_max_dt = 0.45;
+  low_slope = 0.5;
   slope_win = 0.05;
   sb_slope = 0.4;
   sb_edge = 0.25;
@@ -61,13 +60,13 @@ double median_of( std::vector<double> v )
   return 0.5 * ( hi + *std::max_element( v.begin() , v.begin() + h ) );
 }
 
-// median of x[k] over k in [i-n, i+n], k != i, where use[k]; -1 if fewer than 3
-double local_median( const std::vector<double> & x , const std::vector<bool> & use , int i , int n )
+// Median of usable neighbours outside the beat, interval or pair being tested.
+double local_median( const std::vector<double> & x , const std::vector<bool> & use , int i , int n , int count = 1 )
 {
   std::vector<double> nb;
-  const int lo = std::max( 0 , i - n ) , hi = std::min( (int)x.size() - 1 , i + n );
+  const int lo = std::max( 0 , i - n ) , hi = std::min( (int)x.size() - 1 , i + count - 1 + n );
   for ( int k = lo ; k <= hi ; k++ )
-    if ( k != i && use[k] ) nb.push_back( x[k] );
+    if ( ( k < i || k >= i + count ) && use[k] ) nb.push_back( x[k] );
   return nb.size() < 3 ? -1 : median_of( nb );
 }
 
@@ -91,29 +90,20 @@ double max_slope( const std::vector<double> & y , int a , int b , int sr , int *
 
 hrv_diag_t::hrv_diag_t( edf_t & edf ,
 			const std::string & ch ,
-			const std::vector<double> & ecg ,
+			const std::vector<double> & bpf ,
 			const std::vector<uint64_t> & tp ,
 			int sr ,
 			const rpeaks_t & pk ,
-			const rpeak_opt_t & ropt ,
 			const hrv_diag_opt_t & o )
   : opt( o )
 {
 
-  const char * classes[] = { "RANGE" , "EXTRA" , "TWAVE" , "ECTOPIC" , "MISSED" , "LONG" , "SHORT" };
+  const char * classes[] = { "RANGE" , "SPLIT_RR" , "EARLY_LOW_SLOPE" , "ECTOPIC" , "MISSED" , "LONG" , "SHORT" };
   for ( const char * c : classes ) counts[ c ] = 0;
 
   const int nb = pk.R_t.size();
   if ( nb < 10 ) return;
   const int nrr = nb - 1;
-
-  //
-  // same band-pass as mpeakdetect2(), for slopes
-  //
-
-  std::vector<double> ripple( 1 , ropt.ripple ) , tw( 1 , ropt.tw );
-  const std::vector<double> bpf = dsptools::apply_fir( ecg , sr , fir_t::BAND_PASS , 1 ,
-						       ripple , tw , ropt.flwr , ropt.fupr );
 
   //
   // per-beat QRS slope, and per-beat reference (neighbours' median)
@@ -133,11 +123,13 @@ hrv_diag_t::hrv_diag_t( edf_t & edf ,
   //
 
   std::vector<double> rr( nrr ) , m( nrr );
-  std::vector<bool> in_range( nrr );
+  std::vector<bool> gap( nrr ) , in_range( nrr );
   for ( int i = 0 ; i < nrr ; i++ )
     {
       rr[i] = ( pk.R_t[i+1] - pk.R_t[i] ) * globals::tp_duration;
-      in_range[i] = rr[i] >= opt.rr_lwr && rr[i] <= opt.rr_upr;
+      const double sampled = ( pk.R_i[i+1] - pk.R_i[i] ) / (double)sr;
+      gap[i] = rr[i] > sampled + 0.5 / sr;
+      in_range[i] = ! gap[i] && rr[i] >= opt.rr_lwr && rr[i] <= opt.rr_upr;
     }
   for ( int i = 0 ; i < nrr ; i++ )
     m[i] = local_median( rr , in_range , i , opt.nbr );
@@ -146,10 +138,10 @@ hrv_diag_t::hrv_diag_t( edf_t & edf ,
     return slope_ref[k] > 0 ? slope[k] / slope_ref[k] : -1;
   };
 
-  // T-wave test for beat k (the beat ending interval k-1)
-  auto is_twave = [&]( int k ) -> bool {
+  // An early, shallow deflection can be a T wave, artifact or a real beat.
+  auto early_low_slope = [&]( int k ) -> bool {
     const double sl = slope_ratio( k );
-    return k >= 1 && rr[k-1] <= opt.t_max_dt && sl >= 0 && sl < opt.t_slope;
+    return rr[k-1] <= opt.early_max_dt && sl >= 0 && sl < opt.low_slope;
   };
 
   //
@@ -160,7 +152,7 @@ hrv_diag_t::hrv_diag_t( edf_t & edf ,
 
   for ( int i = 0 ; i < nrr ; i++ )
     {
-      if ( used[i] ) continue;
+      if ( used[i] || gap[i] ) continue;
 
       const uint64_t t0 = pk.R_t[i] , t1 = pk.R_t[i+1];
 
@@ -181,19 +173,25 @@ hrv_diag_t::hrv_diag_t( edf_t & edf ,
 	  const double s = r + r2;
 	  const uint64_t t2 = pk.R_t[i+2];
 
-	  if ( s >= opt.extra_s_lwr && s <= opt.extra_s_upr )
+	  const double pair_ref = local_median( rr , in_range , i , opt.nbr , 2 );
+	  if ( pair_ref > 0 && std::min( rr[i] , rr[i+1] ) < opt.short_r * pair_ref
+	       && std::max( rr[i] , rr[i+1] ) < 0.9 * pair_ref )
 	    {
-	      used[i] = used[i+1] = true;
-	      const std::string cls = is_twave( i + 1 ) ? "TWAVE" : "EXTRA";
-	      annotate( edf , ch , cls , t0 , t2 ,
-			{ { "r" , r } , { "s" , s } , { "sl" , slope_ratio( i + 1 ) } , { "dt" , rr[i] } } );
-	      continue;
+	      const double split_ratio = ( rr[i] + rr[i+1] ) / pair_ref;
+	      if ( split_ratio >= opt.split_s_lwr && split_ratio <= opt.split_s_upr )
+		{
+		  used[i] = used[i+1] = true;
+		  const std::string cls = early_low_slope( i + 1 ) ? "EARLY_LOW_SLOPE" : "SPLIT_RR";
+		  annotate( edf , ch , cls , t0 , t2 ,
+			    { { "r" , rr[i] / pair_ref } , { "s" , split_ratio } , { "sl" , slope_ratio( i + 1 ) } , { "dt" , rr[i] } } );
+		  continue;
+		}
 	    }
 
 	  if ( i >= 1 && in_range[i-1] && r < opt.ect_short && s >= opt.ect_s_lwr && s <= opt.ect_s_upr )
 	    {
 	      const double pre = rr[i] / rr[i-1] , comp = rr[i+1] / rr[i-1];
-	      const bool back = i + 2 >= nrr || std::fabs( rr[i+2] / rr[i-1] - 1 ) < opt.ect_back;
+	      const bool back = i + 2 >= nrr || ( ! gap[i+2] && std::fabs( rr[i+2] / rr[i-1] - 1 ) < opt.ect_back );
 	      if ( pre < opt.ect_pre && comp > opt.ect_comp && back )
 		{
 		  used[i] = used[i+1] = true;
@@ -226,12 +224,12 @@ hrv_diag_t::hrv_diag_t( edf_t & edf ,
 	  continue;
 	}
 
-      // short interval: a T wave on its own, or unexplained
-      if ( r < opt.short_r || is_twave( i + 1 ) )
+      // Short interval or early, shallow deflection without a matching pair.
+      const bool shallow = early_low_slope( i + 1 );
+      if ( r < opt.short_r || shallow )
 	{
 	  used[i] = true;
-	  const bool tw = is_twave( i + 1 );
-	  annotate( edf , ch , tw ? "TWAVE" : "SHORT" , t0 , t1 ,
+	  annotate( edf , ch , shallow ? "EARLY_LOW_SLOPE" : "SHORT" , t0 , t1 ,
 		    { { "r" , r } , { "sl" , slope_ratio( i + 1 ) } , { "dt" , rr[i] } } );
 	  continue;
 	}

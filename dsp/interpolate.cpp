@@ -271,9 +271,12 @@ void dsptools::chep_based_interpolation( edf_t & edf , param_t & param )
 
           // update_records() clips to the current EDF limits. Re-encode the
           // entire channel if needed so existing samples keep their scale.
-          double pmin = std::min( edf.header.physical_min[slot] , samples.minCoeff() );
-          double pmax = std::max( edf.header.physical_max[slot] , samples.maxCoeff() );
-          if ( pmin < edf.header.physical_min[slot] || pmax > edf.header.physical_max[slot] )
+          // nb. EDF headers can have physical min > max
+          const double lwr = std::min( edf.header.physical_min[slot] , edf.header.physical_max[slot] );
+          const double upr = std::max( edf.header.physical_min[slot] , edf.header.physical_max[slot] );
+          double pmin = std::min( lwr , samples.minCoeff() );
+          double pmax = std::max( upr , samples.maxCoeff() );
+          if ( pmin < lwr || pmax > upr )
             {
               const interval_t trace = edf.timeline.wholetrace( true );
               const std::vector<double> values = edf.fixedrate_signal( trace.start , trace.stop ,

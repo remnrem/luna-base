@@ -34,6 +34,7 @@
 #include "dsp/ecg-sqi.h"
 #include <memory>
 #include <climits>
+#include <utility>
 #include "fftw/fftwrap.h"
 
 #include "eval.h"
@@ -630,7 +631,9 @@ void dsptools::ecgsuppression( edf_t & edf , param_t & param )
 rpeaks_t dsptools::mpeakdetect2( const std::vector<double> * d ,
 				 const std::vector<uint64_t> * tp ,
 				 int Fs ,
-				 const rpeak_opt_t & opt )
+				 const rpeak_opt_t & opt ,
+				 std::vector<double> * qrs_amplitudes ,
+				 std::vector<double> * filtered_trace )
 {
   
   const int n = d->size();
@@ -646,7 +649,8 @@ rpeaks_t dsptools::mpeakdetect2( const std::vector<double> * d ,
   std::vector<double> bpf = dsptools::apply_fir( *d , Fs , fir_t::BAND_PASS ,
 						 1, // Kaiser window
 						 ripple , tw , // ripple, TW
-						 opt.flwr , opt.fupr ) ;  // f1, f2
+						 opt.flwr , opt.fupr , // f1, f2
+						 0 , fir_t::HAMMING , true ) ; // use FFT
   
   // t0    t1     t2     ...
   // X0    X1     X2     ...
@@ -821,6 +825,16 @@ rpeaks_t dsptools::mpeakdetect2( const std::vector<double> * d ,
   peaks.p_order_inverted = order_inv;
   peaks.polarity_conf = polarity_conf;
   peaks.inverted = choose_inverted;
+
+  // SQI uses the detector band-pass magnitude at the final retained peaks.
+  if ( qrs_amplitudes != NULL )
+    {
+      qrs_amplitudes->resize( peaks.R_i.size() );
+      for ( size_t i = 0 ; i < peaks.R_i.size() ; ++i )
+	(*qrs_amplitudes)[i] = std::fabs( bpf[ peaks.R_i[i] ] );
+    }
+
+  if ( filtered_trace != NULL ) *filtered_trace = std::move( bpf );
 
   if ( ! opt.force_polarity && npks && polarity_conf < 0.25 )
     logger << "  warning: ECG polarity ambiguous (P_INV=" << p_inverted
@@ -1301,8 +1315,7 @@ void dsptools::hrv( edf_t & edf , param_t & param )
   // processed, so the HRV analyses above and below are unaffected.
   //
 
-  // development only (dsp/hrv-diag): annotate probable R-peak errors for
-  // visual review; changes no HRV output. Remove before release.
+  // Development diagnostics: annotate RR and waveform patterns for visual review.
   const bool emit_diag = param.has( "emit-diag" );
   hrv_diag_opt_t dopt;
   if ( emit_diag )
@@ -1314,35 +1327,65 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 
   // ECG signal-quality index (dsp/ecg-sqi.h): whole-trace and per-epoch summaries
   const bool best_lead = param.has( "best-lead" ) ? ( param.empty( "best-lead" ) || param.yesno( "best-lead" ) ) : false;
-  const bool sqi_annot = param.has( "sqi-annot" );
+  // (sqi-annot-dx is a synonym for sqi-annot)
+  const bool sqi_annot = param.has( "sqi-annot" )
+    || ( param.has( "sqi-annot-dx" ) && ( param.empty( "sqi-annot-dx" ) || param.yesno( "sqi-annot-dx" ) ) );
   const bool do_sqi = best_lead || sqi_annot || ( param.has( "sqi" ) ? ( param.empty( "sqi" ) || param.yesno( "sqi" ) ) : false );
-  const std::string sqi_label = sqi_annot && ! param.empty( "sqi-annot" ) ? param.value( "sqi-annot" ) : "ECG_BAD";
+  // annotation names are <prefix>BAD, <prefix>BAD_NOISE, <prefix>IRREG, etc; sqi-annot=ECG_BAD
+  // (the older form, giving the full name) is the same as sqi-annot=ECG_
+  std::string sqi_prefix = param.has( "sqi-annot" ) && ! param.empty( "sqi-annot" ) ? param.value( "sqi-annot" ) : "ECG_";
+  if ( sqi_prefix.size() >= 3 && sqi_prefix.compare( sqi_prefix.size() - 3 , 3 , "BAD" ) == 0 )
+    sqi_prefix.erase( sqi_prefix.size() - 3 );
+  const std::string sqi_label = sqi_prefix + "BAD";
   ecg_sqi_opt_t qopt;
   if ( param.has( "sqi-snr" ) ) qopt.snr_min = param.requires_dbl( "sqi-snr" );
+  if ( param.has( "sqi-shape" ) ) qopt.shape_min = param.requires_dbl( "sqi-shape" );
   qopt.rr_lwr = opt.rr_lwr;
   qopt.rr_upr = opt.rr_upr;
+  const double sqi_ok = param.has( "sqi-ok" ) ? param.requires_dbl( "sqi-ok" ) : 0.9;
+  if ( ! ( sqi_ok > 0 && sqi_ok <= 1 ) ) Helper::halt( "sqi-ok must be greater than 0 and no more than 1" );
   annot_t * sqi_bad_annot = sqi_annot ? edf.annotations->add( sqi_label ) : NULL;
 
-  auto write_sqi = []( const ecg_sqi_sum_t & q ) {
+  // one class per reason that RR time is not clean
+  std::vector<std::pair<ecg_sqi_status_t,annot_t*> > sqi_dx_annots;
+  annot_t * sqi_not_ecg_annot = sqi_annot ? edf.annotations->add( sqi_label + "_NOT_ECG" ) : NULL;
+  if ( sqi_annot )
+    {
+      sqi_dx_annots.push_back( std::make_pair( SQI_IS_FLAT , edf.annotations->add( sqi_label + "_FLAT" ) ) );
+      sqi_dx_annots.push_back( std::make_pair( SQI_IS_CLIP , edf.annotations->add( sqi_label + "_CLIP" ) ) );
+      sqi_dx_annots.push_back( std::make_pair( SQI_IS_NOISE , edf.annotations->add( sqi_label + "_NOISE" ) ) );
+      sqi_dx_annots.push_back( std::make_pair( SQI_IS_RR , edf.annotations->add( sqi_prefix + "IRREG" ) ) );
+    }
+
+  auto write_sqi = [&]( const ecg_sqi_sum_t & q , bool not_ecg ) {
     writer.value( "SQI_DUR" , q.dur );
     writer.value( "SQI_NB" , q.nbeats );
     if ( q.snr >= 0 )
       {
 	writer.value( "SQI_SNR" , q.snr );
 	writer.value( "SQI_SNR10" , q.snr10 );
-	writer.value( "SQI_NOISY" , q.noisy );
       }
     if ( q.wander >= 0 ) writer.value( "SQI_WANDER" , q.wander );
-    writer.value( "SQI_CLIP" , q.clip );
-    writer.value( "SQI_CLEAN" , q.clean );
+    // SQI_CLEAN + SQI_BAD + SQI_IRREG + SQI_OTHER = 1; if not an ECG, all is bad
+    writer.value( "SQI_CLEAN" , not_ecg ? 0 : q.clean );
+    writer.value( "SQI_BAD" , not_ecg ? 1 : q.bad() );
+    writer.value( "SQI_IRREG" , not_ecg ? 0 : q.lost[ SQI_IS_RR ] );
+    writer.value( "SQI_OTHER" , not_ecg ? 0 : q.lost[ SQI_IS_OTHER ] );
+    if ( q.shape > -1 ) writer.value( "SQI_SHAPE" , q.shape );
+    writer.value( "SQI_DX" , q.dx( sqi_ok , not_ecg ) );
+    writer.value( "SQI_BAD_FLAT" , q.lost[ SQI_IS_FLAT ] );
+    writer.value( "SQI_BAD_CLIP" , q.lost[ SQI_IS_CLIP ] );
+    writer.value( "SQI_BAD_NOISE" , q.lost[ SQI_IS_NOISE ] );
   };
 
   auto make_sqi = [&]( int slot , const std::vector<double> & ecg , const std::vector<uint64_t> & tp ,
-		       int sr , const rpeaks_t & pk ) {
+		       int sr , const rpeaks_t & pk , const std::vector<double> & qrs_amplitudes ,
+		       const std::vector<double> & filtered ) {
     const double pmin = edf.header.physical_min[ slot ] , pmax = edf.header.physical_max[ slot ];
     const double drange = edf.header.digital_max[ slot ] - edf.header.digital_min[ slot ];
     const double unit = drange > 0 ? ( pmax - pmin ) / drange : 0;
-    return std::unique_ptr<ecg_sqi_t>( new ecg_sqi_t( ecg , tp , sr , pk , ropt , pmin , pmax , unit , qopt ) );
+    return std::unique_ptr<ecg_sqi_t>( new ecg_sqi_t( ecg , tp , sr , pk , qrs_amplitudes , pmin , pmax , unit , qopt ,
+						       ecg_sqi_t::beat_shapes( filtered , pk , sr , qopt ) ) );
   };
 
   const bool add_track = param.has( "add" );
@@ -1484,20 +1527,38 @@ void dsptools::hrv( edf_t & edf , param_t & param )
   //
 
   int chosen = -1;
-  std::vector<rpeaks_t> pre_peaks;
+  rpeaks_t chosen_peaks{};
+  std::vector<double> qrs_amplitudes;
+  std::vector<double> chosen_filtered;
+  std::unique_ptr<slice_t> chosen_slice;
+  std::unique_ptr<ecg_sqi_t> chosen_sqi;
+  ecg_sqi_sum_t chosen_summary;
   if ( best_lead && ns > 1 )
     {
-      pre_peaks.resize( ns );
       double best = -1;
       std::vector<double> lead_clean( ns );
+      std::vector<double> lead_amplitudes;
       for (int s=0; s<ns; s++)
 	{
-	  slice_t sl( edf , signals(s) , edf.timeline.wholetrace() );
+	  auto sl = std::make_unique<slice_t>( edf , signals(s) , edf.timeline.wholetrace() );
 	  const int sr = edf.header.sampling_freq( signals(s) );
-	  pre_peaks[s] = mpeakdetect2( sl.pdata() , sl.ptimepoints() , sr , ropt );
-	  const ecg_sqi_sum_t q = make_sqi( signals(s) , *sl.pdata() , *sl.ptimepoints() , sr , pre_peaks[s] )->summarize( 0 , UINT64_MAX );
-	  lead_clean[s] = q.clean;
-	  if ( q.clean > best ) { best = q.clean; chosen = s; }
+	  std::vector<double> filtered;
+	  rpeaks_t peaks = mpeakdetect2( sl->pdata() , sl->ptimepoints() , sr , ropt , &lead_amplitudes ,
+					 &filtered );
+	  auto sqi = make_sqi( signals(s) , *sl->pdata() , *sl->ptimepoints() , sr , peaks , lead_amplitudes , filtered );
+	  const ecg_sqi_sum_t q = sqi->summarize( 0 , UINT64_MAX );
+	  lead_clean[s] = sqi->not_ecg( q ) ? 0 : q.clean;
+	  if ( lead_clean[s] > best )
+	    {
+	      best = lead_clean[s];
+	      chosen = s;
+	      chosen_peaks = std::move( peaks );
+	      chosen_filtered = std::move( filtered );
+	      // SQI keeps a reference to its slice's timepoints.
+	      chosen_sqi = std::move( sqi );
+	      chosen_slice = std::move( sl );
+	      chosen_summary = q;
+	    }
 	}
       logger << "  best-lead: " << signals.label( chosen ) << " (clean RR time:";
       for (int s=0; s<ns; s++)
@@ -1527,28 +1588,73 @@ void dsptools::hrv( edf_t & edf , param_t & param )
       // Detect R-peaks once over the full retained trace for this channel.
       // Re-running the detector independently in each epoch creates boundary
       // artifacts because the filter/threshold state resets on every window.
-      const interval_t whole_interval = edf.timeline.wholetrace();
-      slice_t whole_slice( edf , signals(s) , whole_interval );
-      const std::vector<double> * whole_ecg = whole_slice.pdata();
-      const std::vector<uint64_t> * whole_tp = whole_slice.ptimepoints();
-      rpeaks_t whole_peaks = chosen >= 0 ? pre_peaks[s] : mpeakdetect2( whole_ecg , whole_tp , sr , ropt );
+      auto whole_slice = chosen >= 0 ? std::move( chosen_slice )
+	: std::make_unique<slice_t>( edf , signals(s) , edf.timeline.wholetrace() );
+      const std::vector<double> * whole_ecg = whole_slice->pdata();
+      const std::vector<uint64_t> * whole_tp = whole_slice->ptimepoints();
+      std::vector<double> filtered = std::move( chosen_filtered );
+      const rpeaks_t whole_peaks = chosen >= 0 ? std::move( chosen_peaks )
+	: mpeakdetect2( whole_ecg , whole_tp , sr , ropt , do_sqi ? &qrs_amplitudes : NULL ,
+			emit_diag || do_sqi ? &filtered : NULL );
 
       std::unique_ptr<ecg_sqi_t> sqi;
+      ecg_sqi_sum_t whole_sqi;
+      bool not_ecg = false;
+      int sqi_bad_n = 0;
+      double sqi_bad_sec = 0 , sqi_bad_pct = 0;
       if ( do_sqi )
 	{
-	  sqi = make_sqi( signals(s) , *whole_ecg , *whole_tp , sr , whole_peaks );
-	  const ecg_sqi_sum_t q = sqi->summarize( 0 , UINT64_MAX );
+	  if ( chosen >= 0 )
+	    {
+	      sqi = std::move( chosen_sqi );
+	      whole_sqi = chosen_summary;
+	    }
+	  else
+	    {
+	      sqi = make_sqi( signals(s) , *whole_ecg , *whole_tp , sr , whole_peaks , qrs_amplitudes , filtered );
+	      whole_sqi = sqi->summarize( 0 , UINT64_MAX );
+	    }
+	  const ecg_sqi_sum_t & q = whole_sqi;
+	  not_ecg = sqi->not_ecg( q );
 	  logger << "  ECG quality (" << signals.label(s) << "): median SNR "
 		 << ( q.snr >= 0 ? Helper::dbl2str( q.snr , 1 ) : std::string( "NA (sample rate too low)" ) )
-		 << ", noisy beats " << ( q.noisy >= 0 ? Helper::dbl2str( 100 * q.noisy , 1 ) + "%" : std::string( "NA" ) )
-		 << ", clipped " << Helper::dbl2str( 100 * q.clip , 2 ) << "%"
-		 << ", clean RR time " << Helper::dbl2str( 100 * q.clean , 1 ) << "%\n";
+		 << "; time clean " << Helper::dbl2str( not_ecg ? 0 : q.clean , 3 )
+		 << ", bad " << Helper::dbl2str( not_ecg ? 1 : q.bad() , 3 )
+		 << " (noise " << Helper::dbl2str( q.lost[ SQI_IS_NOISE ] , 3 )
+		 << ", clip " << Helper::dbl2str( q.lost[ SQI_IS_CLIP ] , 3 )
+		 << ", flat " << Helper::dbl2str( q.lost[ SQI_IS_FLAT ] , 3 )
+		 << "), irregular " << Helper::dbl2str( not_ecg ? 0 : q.lost[ SQI_IS_RR ] , 3 )
+		 << ", SQI_DX " << q.dx( sqi_ok , not_ecg ) << "\n";
+	  if ( not_ecg )
+	    logger << "  warning: " << signals.label(s) << " may not be an ECG: detected beats lack a consistent shape (SQI_SHAPE="
+		   << Helper::dbl2str( q.shape , 2 ) << ")\n";
 	  if ( sqi_bad_annot != NULL )
 	    {
-	      const std::vector<interval_t> bad = sqi->bad();
-	      double sec = 0;
-	      for (const auto & b : bad) { sqi_bad_annot->add( "." , b , signals.label(s) ); sec += b.duration_sec(); }
-	      logger << "   " << bad.size() << " " << sqi_label << " intervals (" << Helper::dbl2str( sec , 1 ) << " s)\n";
+	      // if not an ECG, then all of the channel is bad
+	      const std::vector<interval_t> bad = not_ecg ? sqi->segments() : sqi->bad();
+	      sqi_bad_n = bad.size();
+	      for ( const auto & b : bad )
+		{
+		  sqi_bad_annot->add( "." , b , signals.label(s) );
+		  sqi_bad_sec += b.duration_sec();
+		}
+	      sqi_bad_pct = q.dur > 0 ? 100.0 * sqi_bad_sec / q.dur : 0.0;
+	      logger << "   " << sqi_bad_n << " " << sqi_label << " intervals ("
+		     << Helper::dbl2str( sqi_bad_sec , 1 ) << " s, "
+		     << Helper::dbl2str( sqi_bad_pct , 2 ) << "% of retained time)\n";
+
+	      // reasons that time is not clean, incl. irregular RR (not part of the above)
+	      for ( const auto & a : sqi_dx_annots )
+		{
+		  if ( not_ecg && a.first == SQI_IS_RR ) continue;
+		  const std::vector<interval_t> v = sqi->intervals( a.first );
+		  for ( const auto & b : v ) a.second->add( "." , b , signals.label(s) );
+		  if ( ! v.empty() )
+		    logger << "   " << v.size() << " " << a.second->name << " intervals ("
+			   << Helper::dbl2str( 100 * q.lost[ a.first ] , 2 ) << "% of retained time)\n";
+		}
+	      if ( not_ecg )
+		for ( const auto & b : bad ) sqi_not_ecg_annot->add( "." , b , signals.label(s) );
 	    }
 	}
 
@@ -1559,7 +1665,7 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 	}
 
       if ( emit_diag )
-	hrv_diag_t( edf , signals.label(s) , *whole_ecg , *whole_tp , sr , whole_peaks , ropt , dopt ).report();
+	hrv_diag_t( edf , signals.label(s) , filtered , *whole_tp , sr , whole_peaks , dopt ).report();
 
       //
       // Add annotations?
@@ -1664,14 +1770,12 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 		    rr.res.write( opt );
 		}
 	      if ( sqi && epoch_output )
-		write_sqi( sqi->summarize( interval.start , interval.stop ) );
+		write_sqi( sqi->summarize( interval.start , interval.stop ) , not_ecg );
 	    }
 	  else
 	    {
 	      // write whole-trace results
 	      rr.res.write( opt );
-	      if ( sqi )
-		write_sqi( sqi->summarize( 0 , UINT64_MAX ) );
 	    }
 	  
 	  
@@ -1701,11 +1805,16 @@ void dsptools::hrv( edf_t & edf , param_t & param )
 	      hrv_res_t means = hrv_res_t::summarize( results );
 	      means.write( opt );
 	    }
-	  // SQI: over all retained data (not a mean of epochs)
-	  if ( sqi )
-	    write_sqi( sqi->summarize( 0 , UINT64_MAX ) );
 	}
 
+      // Keep whole-trace SQI and annotation totals with the channel summary.
+      if ( sqi )
+	write_sqi( whole_sqi , not_ecg );
+      if ( sqi_bad_annot != NULL )
+	{
+	  writer.value( "SQI_BAD_N" , sqi_bad_n );
+	  writer.value( "SQI_BAD_SEC" , sqi_bad_sec );
+	}
 
       //
       // Second round : annotation-stratified analyses
@@ -2159,6 +2268,10 @@ hrv_res_t hrv_res_t::summarize( const std::vector<hrv_res_t> & x )
 {
   const int n = x.size();
   hrv_res_t res;
+  if ( n == 0 ) return res;
+
+  // Each epoch uses the polarity selected once for the whole channel.
+  res.INV = x.front().INV;
 
   // total NP across epochs (used as weight denominator)
   double total_np = 0;
@@ -2170,13 +2283,12 @@ hrv_res_t hrv_res_t::summarize( const std::vector<hrv_res_t> & x )
       res.NP     += x[i].NP;
       res.NP_TOT += x[i].NP_TOT;
 
-      // all other metrics: weighted by each epoch's NP
+      // Numeric metrics are weighted by each epoch's NP.
       const double w = total_np > 0 ? x[i].NP / total_np : 1.0 / (double)n;
       res.IMPUTED      += w * x[i].IMPUTED;
       res.P_INV        += w * x[i].P_INV;
       res.ORDER_INV    += w * x[i].ORDER_INV;
       res.POLARITY_CONF += w * x[i].POLARITY_CONF;
-      res.INV          += w * x[i].INV;
       res.RR           += w * x[i].RR;
       res.HR           += w * x[i].HR;
       res.SDNN         += w * x[i].SDNN;

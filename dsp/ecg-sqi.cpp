@@ -24,6 +24,7 @@
 #include "dsp/ecgsuppression.h"
 #include "dsp/fir.h"
 #include "defs/defs.h"
+#include "helper/helper.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,43 +56,77 @@ ecg_sqi_t::ecg_sqi_t( const std::vector<double> & x ,
 		      const std::vector<uint64_t> & tp_ ,
 		      int sr_ ,
 		      const rpeaks_t & pk ,
-		      const rpeak_opt_t & ropt ,
+		      const std::vector<double> & qrs_amplitudes ,
 		      double pmin , double pmax , double unit ,
-		      const ecg_sqi_opt_t & o )
-  : has_snr( false ) , opt( o ) , sr( sr_ ) , tp( tp_ )
+		      const ecg_sqi_opt_t & o ,
+		      const std::vector<double> & beat_shape )
+  : has_snr( false ) , shape( beat_shape ) , opt( o ) , sr( sr_ ) , tp( tp_ )
 {
   n = x.size();
   const int nb = pk.R_t.size();
+  if ( qrs_amplitudes.size() != pk.R_t.size() )
+    Helper::halt( "ECG SQI requires one filtered amplitude per R-peak" );
+  if ( ! shape.empty() && shape.size() != pk.R_t.size() )
+    Helper::halt( "ECG SQI requires one shape value per R-peak" );
   rt = pk.R_t;
   ri.resize( nb );
   for ( int k = 0 ; k < nb ; k++ ) ri[k] = (int)pk.R_i[k];
 
+  // EDF headers can have physical min > max (i.e. inverted polarity)
+  if ( pmin > pmax ) std::swap( pmin , pmax );
+
   //
-  // clipping: runs at a rail (header range, or observed extremes)
+  // Flatlines can occur at any amplitude. Clipping requires a rail.
   //
 
   clipped.assign( n , 0 );
+  flat.assign( n , 0 );
   if ( n > 0 )
     {
       const double tol = 0.5 * std::fabs( unit ) + 1e-12;
+      const int flat_min_run = std::max( 2 , sr ); // one second of samples
+      for ( int i = 0 ; i < n ; )
+	{
+	  double lo = x[i] , hi = x[i];
+	  int j = i + 1;
+	  for ( ; j < n ; ++j )
+	    {
+	      if ( ! ( x[j] >= hi - tol && x[j] <= lo + tol ) || gap_between( j - 1 , j ) ) break;
+	      lo = std::min( lo , x[j] );
+	      hi = std::max( hi , x[j] );
+	    }
+	  if ( j - i >= flat_min_run )
+	    std::fill( flat.begin() + i , flat.begin() + j , 1 );
+	  i = j;
+	}
+
       const double omin = *std::min_element( x.begin() , x.end() );
       const double omax = *std::max_element( x.begin() , x.end() );
+      const bool distinct_extremes = omax - omin > 2 * tol;
       auto at_rail = [&]( double v ) {
-	return v >= pmax - tol || v <= pmin + tol || v >= omax - tol || v <= omin + tol ; };
+	return v >= pmax - tol || v <= pmin + tol
+	  || ( distinct_extremes && ( v >= omax - tol || v <= omin + tol ) ); };
+      const double hi_rail = distinct_extremes ? std::min( pmax , omax ) : pmax;
       const int min_run = std::max( 3 , (int)std::lround( 0.02 * sr ) );
       int i = 0;
       while ( i < n )
 	{
 	  if ( ! at_rail( x[i] ) ) { ++i; continue; }
 	  // a run at the same rail
-	  const bool hi = x[i] >= std::min( pmax , omax ) - tol;
+	  const bool hi = x[i] >= hi_rail - tol;
 	  int j = i;
-	  while ( j < n && at_rail( x[j] ) && ( ( x[j] >= std::min( pmax , omax ) - tol ) == hi ) ) ++j;
+	  while ( j < n && at_rail( x[j] ) && ( ( x[j] >= hi_rail - tol ) == hi ) ) ++j;
 	  if ( j - i >= min_run )
 	    for ( int k = i ; k < j ; k++ ) clipped[k] = 1;
 	  i = j;
 	}
     }
+
+  // status of samples outside any RR interval; see below for the others
+  status.assign( n , SQI_IS_OTHER );
+  for ( int i = 0 ; i < n ; i++ )
+    if ( flat[i] ) status[i] = SQI_IS_FLAT;
+    else if ( clipped[i] ) status[i] = SQI_IS_CLIP;
 
   snr.assign( nb , -1 );
   wander.assign( nb , -1 );
@@ -104,13 +139,8 @@ ecg_sqi_t::ecg_sqi_t( const std::vector<double> & x ,
   if ( nb < 3 ) return;
 
   //
-  // QRS size: |detector band-pass| at each R, median over +/- ref_win s
+  // QRS size: median detector amplitude over +/- ref_win s
   //
-
-  std::vector<double> rip( 1 , ropt.ripple ) , tw( 1 , ropt.tw );
-  const std::vector<double> bpf = dsptools::apply_fir( x , sr , fir_t::BAND_PASS , 1 , rip , tw , ropt.flwr , ropt.fupr );
-  std::vector<double> ramp( nb );
-  for ( int k = 0 ; k < nb ; k++ ) ramp[k] = std::fabs( bpf[ ri[k] ] );
 
   const uint64_t refw = (uint64_t)( opt.ref_win * globals::tp_1sec );
   std::vector<double> qsize( nb );
@@ -120,7 +150,7 @@ ecg_sqi_t::ecg_sqi_t( const std::vector<double> & x ,
       {
 	while ( rt[lo] + refw < rt[k] ) ++lo;
 	while ( hi + 1 < nb && rt[hi+1] <= rt[k] + refw ) ++hi;
-	qsize[k] = quantile( std::vector<double>( ramp.begin() + lo , ramp.begin() + hi + 1 ) , 0.5 );
+	qsize[k] = quantile( std::vector<double>( qrs_amplitudes.begin() + lo , qrs_amplitudes.begin() + hi + 1 ) , 0.5 );
       }
   }
 
@@ -156,7 +186,8 @@ ecg_sqi_t::ecg_sqi_t( const std::vector<double> & x ,
   if ( has_snr )
     {
       std::vector<double> rip2( 1 , 0.01 ) , tw2( 1 , 5 );
-      const std::vector<double> nz = dsptools::apply_fir( x , sr , fir_t::BAND_PASS , 1 , rip2 , tw2 , opt.noise_lwr , opt.noise_upr );
+      const std::vector<double> nz = dsptools::apply_fir( x , sr , fir_t::BAND_PASS , 1 , rip2 , tw2 , opt.noise_lwr , opt.noise_upr ,
+							 0 , fir_t::HAMMING , true ); // use FFT
       std::vector<char> qrs( n , 0 );
       const int qh = (int)std::lround( opt.qrs_half * sr );
       for ( int k = 0 ; k < nb ; k++ )
@@ -183,22 +214,40 @@ ecg_sqi_t::ecg_sqi_t( const std::vector<double> & x ,
   // clean RR intervals
   //
 
-  std::vector<int> cc( n + 1 , 0 );
-  for ( int i = 0 ; i < n ; i++ ) cc[i+1] = cc[i] + clipped[i];
+  std::vector<int> cflat( n + 1 , 0 ) , cclip( n + 1 , 0 );
+  for ( int i = 0 ; i < n ; i++ )
+    {
+      cflat[i+1] = cflat[i] + ( flat[i] != 0 );
+      cclip[i+1] = cclip[i] + ( clipped[i] != 0 );
+    }
+
+  // ratio of each RR to the local median; -1 if too few neighbours
+  auto rel_rr = [&]( int k , int nrr ) {
+    std::vector<double> nbr;
+    for ( int j = std::max( 0 , k - opt.rel_n ) ; j <= std::min( nrr - 1 , k + opt.rel_n ) ; j++ )
+      if ( j != k && rr[j] >= opt.rr_lwr && rr[j] <= opt.rr_upr ) nbr.push_back( rr[j] );
+    return nbr.size() < 3 ? -1.0 : rr[k] / quantile( nbr , 0.5 );
+  };
+
   const int nrr = nb - 1;
+  std::vector<double> rel( nrr );
+  for ( int k = 0 ; k < nrr ; k++ ) rel[k] = rel_rr( k , nrr );
+  auto is_early = [&]( int k ) { return k >= 0 && k < nrr && rel[k] >= 0 && rel[k] < opt.rel_lwr; };
+  auto rr_is_regular = [&]( int k ) {
+    if ( rr[k] < opt.rr_lwr || rr[k] > opt.rr_upr ) return false;
+    const double upr = is_early( k - 1 ) || is_early( k + 1 ) ? opt.rel_upr_early : opt.rel_upr;
+    return rel[k] >= opt.rel_lwr && rel[k] <= upr;
+  };
   for ( int k = 0 ; k < nrr ; k++ )
     {
-      if ( noisy[k] || noisy[k+1] ) continue;
-      if ( rr[k] < opt.rr_lwr || rr[k] > opt.rr_upr ) continue;
-      if ( cc[ ri[k+1] + 1 ] - cc[ ri[k] ] > 0 ) continue;
-      if ( gap_between( ri[k] , ri[k+1] ) ) continue;
-      std::vector<double> nbr;
-      for ( int j = std::max( 0 , k - opt.rel_n ) ; j <= std::min( nrr - 1 , k + opt.rel_n ) ; j++ )
-	if ( j != k && rr[j] >= opt.rr_lwr && rr[j] <= opt.rr_upr ) nbr.push_back( rr[j] );
-      if ( nbr.size() < 3 ) continue;
-      const double m = quantile( nbr , 0.5 );
-      const double r = rr[k] / m;
-      clean[k] = r >= opt.rel_lwr && r <= opt.rel_upr;
+      ecg_sqi_status_t st = SQI_IS_CLEAN;
+      if ( cflat[ ri[k+1] + 1 ] > cflat[ ri[k] ] ) st = SQI_IS_FLAT;
+      else if ( cclip[ ri[k+1] + 1 ] > cclip[ ri[k] ] ) st = SQI_IS_CLIP;
+      else if ( noisy[k] || noisy[k+1] ) st = SQI_IS_NOISE;
+      else if ( gap_between( ri[k] , ri[k+1] ) ) st = SQI_IS_OTHER;
+      else if ( ! rr_is_regular( k ) ) st = SQI_IS_RR;
+      clean[k] = st == SQI_IS_CLEAN;
+      std::fill( status.begin() + ri[k] , status.begin() + ri[k+1] , st );
     }
 }
 
@@ -210,22 +259,31 @@ ecg_sqi_sum_t ecg_sqi_t::summarize( uint64_t a , uint64_t b ) const
   const int i1 = std::lower_bound( tp.begin() , tp.end() , b ) - tp.begin();
   if ( i1 <= i0 ) return s;
   s.dur = ( i1 - i0 ) / (double)sr;
-  int nc = 0;
-  for ( int i = i0 ; i < i1 ; i++ ) nc += clipped[i];
+  int nc = 0 , nf = 0;
+  int ns_status[ SQI_N_STATUS ] = { 0 };
+  for ( int i = i0 ; i < i1 ; i++ )
+    {
+      nc += clipped[i];
+      nf += flat[i];
+      ++ns_status[ (int)status[i] ];
+    }
+  for ( int j = 1 ; j < SQI_N_STATUS ; j++ ) s.lost[j] = ns_status[j] / (double)( i1 - i0 );
   s.clip = nc / (double)( i1 - i0 );
+  s.flat = nf / (double)( i1 - i0 );
 
   const int k0 = std::lower_bound( rt.begin() , rt.end() , a ) - rt.begin();
   const int k1 = std::lower_bound( rt.begin() , rt.end() , b ) - rt.begin();
   s.nbeats = k1 - k0;
   if ( s.nbeats == 0 ) return s;
 
-  std::vector<double> sv , wv;
+  std::vector<double> sv , wv , hv;
   int nn = 0 , ns = 0;
   double tclean = 0;
   for ( int k = k0 ; k < k1 ; k++ )
     {
       if ( snr[k] >= 0 ) { sv.push_back( snr[k] ); ++ns; if ( noisy[k] ) ++nn; }
       if ( wander[k] >= 0 ) wv.push_back( wander[k] );
+      if ( ! shape.empty() && shape[k] != -1 ) hv.push_back( shape[k] );
       if ( k < (int)clean.size() && clean[k] ) tclean += rr[k];
     }
   if ( has_snr && ns > 0 )
@@ -235,41 +293,108 @@ ecg_sqi_sum_t ecg_sqi_t::summarize( uint64_t a , uint64_t b ) const
       s.noisy = nn / (double)ns;
     }
   if ( ! wv.empty() ) s.wander = quantile( wv , 0.5 );
+  if ( ! hv.empty() ) s.shape = quantile( hv , 0.5 );
   s.clean = std::min( 1.0 , tclean / s.dur );
   return s;
 }
 
 
-std::vector<interval_t> ecg_sqi_t::bad() const
+std::vector<double> ecg_sqi_t::beat_shapes( const std::vector<double> & x , const rpeaks_t & pk ,
+					    int sr , const ecg_sqi_opt_t & opt )
 {
-  // mark bad samples, then convert runs to time intervals (split at gaps)
-  std::vector<char> b( clipped );
-  const int pad = (int)( opt.clip_pad * sr );
-  for ( int i = 0 ; i < n ; i++ )
-    if ( clipped[i] && ( i == 0 || ! clipped[i-1] ) )
-      for ( int j = std::max( 0 , i - pad ) ; j < i ; j++ ) b[j] = 1;
-  for ( int i = n - 1 ; i >= 0 ; i-- )
-    if ( clipped[i] && ( i == n - 1 || ! clipped[i+1] ) )
-      for ( int j = i + 1 ; j <= std::min( n - 1 , i + pad ) ; j++ ) b[j] = 1;
+  const int nb = pk.R_i.size();
+  const int hw = std::max( 1 , (int)( opt.shape_win * sr ) );
+  const int nw = 2 * hw + 1;
+  const int m = opt.shape_n;
+  std::vector<double> shape( nb , -1 );
 
-  const int nb = ri.size();
-  const int nw = (int)( opt.noise_win * sr );
+  // ring of the last m+1 beats, each centred and scaled to unit norm
+  std::vector<std::vector<float> > z( m + 1 , std::vector<float>( nw ) );
+  std::vector<char> valid( m + 1 , 0 );
+  std::vector<std::vector<double> > r( nb );
   for ( int k = 0 ; k < nb ; k++ )
     {
-      if ( ! noisy[k] ) continue;
-      const int a = k > 0 ? std::max( ri[k] - nw , ( ri[k-1] + ri[k] ) / 2 ) : std::max( 0 , ri[k] - nw );
-      const int e = k + 1 < nb ? std::min( ri[k] + nw , ( ri[k] + ri[k+1] ) / 2 ) : std::min( n - 1 , ri[k] + nw );
-      for ( int j = a ; j <= e ; j++ ) b[j] = 1;
+      std::vector<float> & zk = z[ k % ( m + 1 ) ];
+      const long p = (long)pk.R_i[k];
+      bool ok = p - hw >= 0 && p + hw < (long)x.size();
+      if ( ok )
+	{
+	  double mean = 0 , ss = 0;
+	  for ( int i = 0 ; i < nw ; i++ ) mean += x[ p - hw + i ];
+	  mean /= nw;
+	  for ( int i = 0 ; i < nw ; i++ ) { const double d = x[ p - hw + i ] - mean; ss += d * d; }
+	  ok = ss > 0;
+	  if ( ok )
+	    {
+	      const double f = 1.0 / std::sqrt( ss );
+	      for ( int i = 0 ; i < nw ; i++ ) zk[i] = ( x[ p - hw + i ] - mean ) * f;
+	    }
+	}
+      valid[ k % ( m + 1 ) ] = ok;
+      if ( ! ok ) continue;
+      for ( int j = std::max( 0 , k - m ) ; j < k ; j++ )
+	{
+	  if ( ! valid[ j % ( m + 1 ) ] ) continue;
+	  const std::vector<float> & zj = z[ j % ( m + 1 ) ];
+	  float c = 0;
+	  for ( int i = 0 ; i < nw ; i++ ) c += zk[i] * zj[i];
+	  r[k].push_back( c );
+	  r[j].push_back( c );
+	}
+      // beat k - m has now been compared with all its neighbours
+      if ( k >= m && r[k-m].size() >= 4 )
+	{
+	  shape[k-m] = quantile( r[k-m] , 0.75 );
+	  std::vector<double>().swap( r[k-m] );
+	}
     }
+  for ( int k = 0 ; k < nb ; k++ )
+    if ( r[k].size() >= 4 ) shape[k] = quantile( r[k] , 0.75 );
+  return shape;
+}
 
+
+std::string ecg_sqi_sum_t::dx( double th , bool not_ecg ) const
+{
+  static const char * labels[] = { "OK" , "FLAT" , "CLIP" , "NOISE" , "IRREG" , "OTHER" };
+  double tot = 0;
+  int mx = 1;
+  for ( int j = 1 ; j < SQI_N_STATUS ; j++ )
+    {
+      tot += lost[j];
+      if ( lost[j] > lost[mx] ) mx = j;
+    }
+  const bool ok = 1 - tot >= th;
+  if ( not_ecg && ( ok || ( mx != SQI_IS_FLAT && mx != SQI_IS_CLIP ) ) ) return "NOT_ECG";
+  return labels[ ok ? 0 : mx ];
+}
+
+
+std::vector<interval_t> ecg_sqi_t::intervals( ecg_sqi_status_t st ) const
+{
+  return runs( status , st );
+}
+
+
+std::vector<interval_t> ecg_sqi_t::bad() const
+{
+  std::vector<char> b( n );
+  for ( int i = 0 ; i < n ; i++ )
+    b[i] = status[i] == SQI_IS_FLAT || status[i] == SQI_IS_CLIP || status[i] == SQI_IS_NOISE;
+  return runs( b , 1 );
+}
+
+
+std::vector<interval_t> ecg_sqi_t::runs( const std::vector<char> & b , char v ) const
+{
   std::vector<interval_t> out;
   const uint64_t one = globals::tp_1sec / sr;
   int i = 0;
   while ( i < n )
     {
-      if ( ! b[i] ) { ++i; continue; }
+      if ( b[i] != v ) { ++i; continue; }
       int j = i;
-      while ( j + 1 < n && b[j+1] && ! gap_between( j , j + 1 ) ) ++j;
+      while ( j + 1 < n && b[j+1] == v && ! gap_between( j , j + 1 ) ) ++j;
       out.push_back( interval_t( tp[i] , tp[j] + one ) );
       i = j + 1;
     }

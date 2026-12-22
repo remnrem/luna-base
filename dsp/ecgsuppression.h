@@ -64,7 +64,7 @@ struct hrv_opt_t;
 struct hrv_res_t {
 
   hrv_res_t()
-    : IMPUTED(0.0), P_INV(0.0), ORDER_INV(0.0), POLARITY_CONF(0.0), INV(0.0), NP(0.0), NP_TOT(0.0),
+    : IMPUTED(0.0), P_INV(0.0), ORDER_INV(0.0), POLARITY_CONF(0.0), INV(false), NP(0.0), NP_TOT(0.0),
       RR(0.0), HR(0.0),
       SDNN(0.0), SDNN_R(0.0), RMSSD(0.0), RMSSD_R(0.0), pNN50(0.0),
       LF(0.0), LF_N(0.0), LF_PK(0.0), HF(0.0), HF_N(0.0), HF_PK(0.0),
@@ -75,7 +75,7 @@ struct hrv_res_t {
   double P_INV;   // fraction of beats supporting inversion
   double ORDER_INV; // fraction of beats where the negative deflection precedes the positive
   double POLARITY_CONF; // confidence in inversion call
-  double INV;     // is it inverted? Y/N
+  bool INV;       // polarity selected by the whole-channel detector
   double NP;      // # of RR intervals
   double NP_TOT;  // keep as total number of peaks (i.e. sum over epochs) 
   double RR;      // mean RR interval (msec)
@@ -209,7 +209,9 @@ namespace dsptools
   rpeaks_t mpeakdetect2( const std::vector<double> * ecg , 
 			 const std::vector<uint64_t> * tp , 
 			 int Fs ,
-			 const rpeak_opt_t & opt );
+			 const rpeak_opt_t & opt ,
+			 std::vector<double> * qrs_amplitudes = NULL ,
+			 std::vector<double> * filtered_trace = NULL );
   
 		  
 }

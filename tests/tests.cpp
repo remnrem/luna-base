@@ -41,6 +41,9 @@
 #include "dsp/psi.h"
 #include "fftw/cohfft.h"
 #include "dsp/gc.h"
+#include "dsp/ecg-sqi.h"
+#include "dsp/ecgsuppression.h"
+#include "dsp/hr-track.h"
 #include "dsp/fir.h"
 #include "dsp/ssa.h"
 #include "stats/dpp-spec.h"
@@ -834,6 +837,246 @@ static void test_signal( lunapi_t * eng,
                same, "spectra and BIC agree, no reduced-model diagnostics", V);
       }
   } catch(std::exception & e) { record(R,"signal/gp-spectral-var2",false,e.what(),V); }
+
+  try {
+    const track_grid_t grid{0, globals::tp_1sec / 4, 4, 128};
+    hr_track_opt_t opt{};
+    opt.fs_fine = 16;
+    opt.ripple = 0.01;
+    opt.rr_lwr = 0.3;
+    opt.rr_upr = 2;
+    opt.rel_lwr = 0.55;
+    opt.rel_upr = 1.75;
+    opt.rel_n = 5;
+    opt.max_gap = 5;
+    opt.guard = 2;
+    opt.cov_win = 10;
+    opt.min_cov = 0.5;
+    opt.interp = INTERP_SPLINE;
+
+    auto track_from_rr = [&]( const std::vector<double> & middle ) {
+      std::vector<uint64_t> peaks;
+      double t = 1;
+      for ( ; t <= 12 ; ++t ) peaks.push_back( std::llround( t * globals::tp_1sec ) );
+      t = 12;
+      for ( const double rr : middle )
+        {
+          t += rr;
+          peaks.push_back( std::llround( t * globals::tp_1sec ) );
+        }
+      for ( t += 1 ; t < 31.5 ; ++t ) peaks.push_back( std::llround( t * globals::tp_1sec ) );
+      return hr_track_t( peaks , grid , opt );
+    };
+
+    const hr_track_t steady = track_from_rr( {1, 1} );
+    const hr_track_t extra = track_from_rr( {0.47, 0.53, 1} );
+    record(R, "signal/hr-track-single-extra-beat",
+           extra.n_extra == 1 && extra.n_rr_rel == 0 && extra.hr == steady.hr && extra.cov == steady.cov,
+           "one split beat yields the steady 60 bpm track and coverage", V);
+
+    const hr_track_t competing = track_from_rr( {0.35, 0.50, 0.49} );
+    record(R, "signal/hr-track-overlapping-pairs",
+           competing.n_extra == 1 && competing.n_rr_rel == 1,
+           "one merge per RR interval, preferring the pair closest to one local RR", V);
+
+    const hr_track_t two_extra = track_from_rr( {0.45, 0.55, 0.45, 0.55} );
+    record(R, "signal/hr-track-consecutive-splits",
+           two_extra.n_extra == 2 && two_extra.n_rr_rel == 0 && two_extra.hr == steady.hr,
+           "two adjacent split intervals can share a retained peak", V);
+
+    const hr_track_t premature = track_from_rr( {0.45, 1.10} );
+    record(R, "signal/hr-track-premature-beat",
+           premature.n_extra == 0 && premature.n_rr_rel == 1,
+           "a short interval next to a full RR is bridged without merging peaks", V);
+
+    const hr_track_t faster = track_from_rr( {0.64, 0.64} );
+    record(R, "signal/hr-track-faster-beats",
+           faster.n_extra == 0 && faster.n_rr_rel == 0,
+           "brief acceleration remains in the track", V);
+
+    opt.rel_lwr = opt.rel_upr = 0;
+    const hr_track_t uncleaned = track_from_rr( {0.47, 0.53, 1} );
+    record(R, "signal/hr-track-disable-rr-ratio",
+           uncleaned.n_extra == 0 && uncleaned.n_rr_rel == 0,
+           "add-rel=0,0 disables relative rejection and merging", V);
+  } catch ( const std::exception & e ) { record(R,"signal/hr-track",false,e.what(),V); }
+
+  try {
+    const int sr = 128;
+    const uint64_t sec = globals::tp_1sec;
+    std::vector<uint64_t> tp( 8 * sr );
+    std::vector<double> samples( tp.size() );
+    for ( int i = 0 ; i < (int)tp.size() ; ++i )
+      {
+        tp[i] = i * sec / sr;
+        samples[i] = ( i % 31 - 15 ) * 0.01;
+      }
+    std::fill( samples.begin() + 2 * sr , samples.begin() + 7 * sr / 2 , 0.02 );
+    rpeaks_t peaks{};
+    for ( int i = 1 ; i < 8 ; ++i )
+      {
+        peaks.R_i.push_back( i * sr );
+        peaks.R_t.push_back( i * sec );
+      }
+    ecg_sqi_opt_t opt;
+    opt.snr_min = 0;
+    const std::vector<double> amplitudes( peaks.R_t.size() , 0.1 );
+    const ecg_sqi_t sqi( samples , tp , sr , peaks , amplitudes , -2 , 2 , 0.001 , opt );
+    const ecg_sqi_sum_t summary = sqi.summarize( 0 , 8 * sec );
+    const auto bad = sqi.bad();
+    record(R, "signal/ecg-sqi-flatline",
+           summary.flat == 1.5 / 8 && summary.clip == 0
+           && sqi.summarize( 3 * sec , 4 * sec ).flat == 0.5
+           && bad.size() == 1 && bad[0].start == 1 * sec && bad[0].stop == 4 * sec
+           && std::fabs( bad[0].duration_sec() / 8 - summary.bad() ) < 1e-9
+           && ! sqi.clean[1] && ! sqi.clean[2] && sqi.clean[3],
+           "an interior flat stretch is annotated and reduces clean RR coverage", V);
+
+    record(R, "signal/ecg-sqi-dx-flat",
+           summary.dx( 0.9 ) == "FLAT" && summary.lost[ SQI_IS_FLAT ] == 3.0 / 8
+           && std::fabs( summary.clean + summary.lost[ SQI_IS_FLAT ] + summary.lost[ SQI_IS_CLIP ] + summary.lost[ SQI_IS_NOISE ]
+                         + summary.lost[ SQI_IS_RR ] + summary.lost[ SQI_IS_OTHER ] - 1 ) < 1e-9,
+           "clean and lost time sum to one, and flat signal is the main reason", V);
+
+    // clean signal, with alternating short and long RR intervals
+    std::vector<uint64_t> bi_tp( 40 * sr );
+    std::vector<double> bi_samples( bi_tp.size() );
+    for ( int i = 0 ; i < (int)bi_tp.size() ; ++i )
+      {
+        bi_tp[i] = i * sec / sr;
+        bi_samples[i] = ( i % 31 - 15 ) * 0.01;
+      }
+    rpeaks_t bi_peaks{};
+    for ( int i = 0 , k = 0 ; i < (int)bi_tp.size() ; i += k++ % 2 ? 3 * sr / 2 : sr / 2 )
+      {
+        bi_peaks.R_i.push_back( i );
+        bi_peaks.R_t.push_back( bi_tp[i] );
+      }
+    const ecg_sqi_t bigeminy( bi_samples , bi_tp , sr , bi_peaks ,
+                             std::vector<double>( bi_peaks.R_t.size() , 0.1 ) , -2 , 2 , 0.001 , opt );
+    const auto bi_summary = bigeminy.summarize( 0 , 40 * sec );
+    double rr_sec = 0;
+    for ( const auto & i : bigeminy.intervals( SQI_IS_RR ) ) rr_sec += i.duration_sec();
+    record(R, "signal/ecg-sqi-dx-irregular-rr",
+           bi_summary.dx( 0.9 ) == "IRREG" && bigeminy.bad().empty()
+           && std::fabs( rr_sec / 40 - bi_summary.lost[ SQI_IS_RR ] ) < 1e-6,
+           "an irregular rhythm in a good signal is not reported as bad signal", V);
+
+    // gradual changes in rate are regular; an early beat plus pause, or a missed beat, are not
+    auto irreg = [&]( const std::vector<double> & rrs ) {
+      rpeaks_t p{};
+      double t = 0.5;
+      p.R_i.push_back( std::lround( t * sr ) );
+      for ( double r : rrs ) { t += r; p.R_i.push_back( std::lround( t * sr ) ); }
+      for ( auto i : p.R_i ) p.R_t.push_back( bi_tp[i] );
+      const ecg_sqi_t q( bi_samples , bi_tp , sr , p , std::vector<double>( p.R_t.size() , 0.1 ) , -2 , 2 , 0.001 , opt );
+      return (int)std::count( q.clean.begin() , q.clean.end() , false );
+    };
+    std::vector<double> sinus( 40 , 0.7 ) , early( 40 , 0.7 ) , missed( 40 , 0.7 );
+    for ( int i = 4 ; i < 40 ; i += 8 ) { sinus[i-1] = 0.85; sinus[i] = 1.0; sinus[i+1] = 0.85; }
+    early[20] = 0.45; early[21] = 0.98;
+    missed[20] = 1.4;
+    record(R, "signal/ecg-sqi-sinus-arrhythmia",
+           irreg( sinus ) == 0 && irreg( early ) == 2 && irreg( missed ) == 1,
+           "gradual rate changes are clean; early beats, their pauses, and missed beats are not", V);
+
+    // two alternating beat shapes versus no consistent shape
+    std::vector<double> two( bi_tp.size() , 0 ) , none( bi_tp.size() , 0 );
+    unsigned int seed = 1;
+    for ( double & v : none ) { seed = seed * 1103515245u + 12345u; v = ( ( seed >> 16 ) & 0x7fff ) / 32768.0 - 0.5; }
+    for ( int k = 0 ; k < (int)bi_peaks.R_i.size() ; ++k )
+      for ( int i = -sr/5 ; i <= sr/5 ; ++i )
+        {
+          const long p = (long)bi_peaks.R_i[k] + i;
+          const double t = i / (double)sr;
+          if ( p >= 0 && p < (long)two.size() )
+            two[p] = k % 2 ? std::exp( -0.5 * std::pow( t / 0.01 , 2 ) ) : -std::sin( 2 * M_PI * 4 * t );
+        }
+    const std::vector<double> bi_amp( bi_peaks.R_t.size() , 0.1 );
+    const ecg_sqi_t is_ecg( bi_samples , bi_tp , sr , bi_peaks , bi_amp , -2 , 2 , 0.001 , opt ,
+                           ecg_sqi_t::beat_shapes( two , bi_peaks , sr , opt ) );
+    const ecg_sqi_t isnt_ecg( bi_samples , bi_tp , sr , bi_peaks , bi_amp , -2 , 2 , 0.001 , opt ,
+                             ecg_sqi_t::beat_shapes( none , bi_peaks , sr , opt ) );
+    const auto is_sum = is_ecg.summarize( 0 , 40 * sec ) , isnt_sum = isnt_ecg.summarize( 0 , 40 * sec );
+    record(R, "signal/ecg-sqi-not-ecg",
+           ! is_ecg.not_ecg( is_sum ) && is_sum.shape > 0.95 && is_sum.dx( 0.9 , false ) == "IRREG"
+           && isnt_ecg.not_ecg( isnt_sum ) && isnt_sum.dx( 0.9 , true ) == "NOT_ECG",
+           "two alternating beat types are an ECG; beats without a common shape are not", V);
+
+    const rpeaks_t no_peaks{};
+    const std::vector<double> disconnected( tp.size() , 0.25 );
+    const ecg_sqi_t flat_only( disconnected , tp , sr , no_peaks , {} , -2 , 2 , 0.001 , opt );
+    const auto flat_summary = flat_only.summarize( 0 , 8 * sec );
+    record(R, "signal/ecg-sqi-flat-without-beats",
+           flat_summary.flat == 1 && flat_summary.clip == 0 && flat_only.bad().size() == 1,
+           "flatline detection works independently of beat detection", V);
+
+    const ecg_sqi_t at_rail( std::vector<double>( tp.size() , -2 ) , tp , sr ,
+                            no_peaks , {} , -2 , 2 , 0.001 , opt );
+    const auto rail_summary = at_rail.summarize( 0 , 8 * sec );
+    record(R, "signal/ecg-sqi-flat-at-rail",
+           rail_summary.flat == 1 && rail_summary.clip == 1 && at_rail.bad().size() == 1,
+           "a flatline at a hardware limit also counts as clipped", V);
+
+    const ecg_sqi_t reversed( samples , tp , sr , peaks , amplitudes , 2 , -2 , -0.001 , opt );
+    const auto reversed_summary = reversed.summarize( 0 , 8 * sec );
+    const ecg_sqi_t reversed_rail( std::vector<double>( tp.size() , -2 ) , tp , sr ,
+                                  no_peaks , {} , 2 , -2 , -0.001 , opt );
+    record(R, "signal/ecg-sqi-reversed-physical-limits",
+           reversed_summary.clip == summary.clip && reversed_summary.clip < 1
+           && reversed_summary.clean == summary.clean
+           && reversed_rail.summarize( 0 , 8 * sec ).clip == 1,
+           "EDF physical min > max gives the same clipping as ordered limits", V);
+
+    std::vector<uint64_t> gapped_tp( tp.begin() , tp.begin() + 3 * sr / 2 );
+    for ( int i = 3 * sr / 4 ; i < (int)gapped_tp.size() ; ++i ) gapped_tp[i] += sec;
+    const ecg_sqi_t gapped( std::vector<double>( gapped_tp.size() , 0.25 ) , gapped_tp , sr ,
+                           no_peaks , {} , -2 , 2 , 0.001 , opt );
+    record(R, "signal/ecg-sqi-flat-across-gap",
+           gapped.summarize( 0 , 3 * sec ).flat == 0 && gapped.bad().empty(),
+           "separate short plateaus do not form a flatline across a recording gap", V);
+  } catch ( const std::exception & e ) { record(R,"signal/ecg-sqi",false,e.what(),V); }
+
+  try {
+    const int sr = 128;
+    std::vector<double> ecg( 36 * sr );
+    std::vector<uint64_t> tp( ecg.size() );
+    for ( int i = 0 ; i < (int)ecg.size() ; ++i )
+      {
+        const double t = ( i % sr ) / (double)sr - 0.5;
+        ecg[i] = -std::exp( -0.5 * std::pow( t / 0.013 , 2 ) )
+          + 0.35 * std::exp( -0.5 * std::pow( ( t - 0.027 ) / 0.015 , 2 ) );
+        tp[i] = i * globals::tp_1sec / sr;
+      }
+    rpeak_opt_t opt;
+    opt.force_polarity = opt.force_inverted = true;
+    opt.tw = 4;
+    opt.fupr = 21;
+    opt.twave_slope = 0.5;
+    std::vector<double> amplitudes;
+    const auto peaks = dsptools::mpeakdetect2( &ecg , &tp , sr , opt , &amplitudes );
+    const auto filtered = dsptools::apply_fir( ecg , sr , fir_t::BAND_PASS , 1 ,
+                                               { opt.ripple } , { opt.tw } , opt.flwr , opt.fupr ,
+                                               0 , fir_t::HAMMING , true );
+    bool match = peaks.R_i.size() >= 30 && peaks.R_i.size() == amplitudes.size();
+    for ( size_t i = 0 ; match && i < amplitudes.size() ; ++i )
+      match = amplitudes[i] == std::fabs( filtered[peaks.R_i[i]] );
+    record(R, "signal/ecg-sqi-detector-amplitudes", match,
+           "retained peak amplitudes match a separate pass with the same detector filter", V);
+  } catch ( const std::exception & e ) { record(R,"signal/ecg-sqi-detector-amplitudes",false,e.what(),V); }
+
+  std::vector<hrv_res_t> hrv_epochs( 10 );
+  for ( auto & epoch : hrv_epochs )
+    {
+      epoch.NP = 40;
+      epoch.INV = true;
+    }
+  const auto inverted_summary = hrv_res_t::summarize( hrv_epochs );
+  for ( auto & epoch : hrv_epochs ) epoch.INV = false;
+  const auto upright_summary = hrv_res_t::summarize( hrv_epochs );
+  record(R, "signal/hrv-epoch-polarity",
+         inverted_summary.INV == 1 && upright_summary.INV == 0,
+         "epoch summaries retain the exact whole-channel polarity flag", V);
 }
 
 // ============================================================

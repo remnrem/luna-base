@@ -9136,14 +9136,7 @@ void cmddefs_t::init()
             "LF/HF spectral metrics. It can also emit R-peak and RR annotations, "
             "stratify by annotation class or instance, and tune the underlying "
             "R-peak detector and Welch spectrum settings.\n\n"
-            "With add, HRV also adds a continuous heart-rate channel (default 4 Hz): "
-            "sample j sits at recording start + j*add-inc, the same placement as PSD "
-            "add band tracks with that EPOCH inc. It is 60/RR, averaged over short "
-            "bins and low-passed (zero-phase), by default at half the median heart "
-            "rate, which keeps respiratory sinus arrhythmia. "
-            "Extra detections are merged away, implausible RR intervals are "
-            "bridged, and long gaps or low-coverage samples are annotated (HR_BAD) "
-            "for later masking. The HRV metrics themselves are unchanged." );
+            "With add, HRV emits a continuous heart-rate channel at 4 Hz by default." );
   add_param( "HRV" , "sig" , "ECG" , "ECG channel or channels to analyze" );
   add_param( "HRV" , "epoch" , "" , "Emit epoch-level HRV output when epochs are defined" );
   add_param( "HRV" , "annot" , "REM" , "Also summarize HRV within these annotation classes" );
@@ -9157,6 +9150,7 @@ void cmddefs_t::init()
   add_param( "HRV" , "add-annot-rr" , "RRint" , "Add generic RR-interval annotations" );
   add_param( "HRV" , "add-annot-ch" , "Rpk" , "Add channel-specific R-peak annotations" );
   add_param( "HRV" , "add-annot-rr-ch" , "RRint" , "Add channel-specific RR-interval annotations" );
+  add_param( "HRV" , "emit-diag" , "DX_" , "Development diagnostics for visual review. Adds RR and waveform annotations such as DX_SPLIT_RR and DX_EARLY_LOW_SLOPE. An optional value sets the class prefix." );
   add_param( "HRV" , "rp-lag" , "0.2" , "R-peak detector lag window in seconds" );
   add_param( "HRV" , "rp-infl" , "0.01" , "R-peak detector influence parameter" );
   add_param( "HRV" , "rp-th" , "3.5" , "Primary threshold for R-peak detection" );
@@ -9173,11 +9167,13 @@ void cmddefs_t::init()
   add_param( "HRV" , "rp-twave-rr" , "0.6" , "With rp-twave: the peak must follow the previous beat by at most this x the local median RR" );
   add_param( "HRV" , "rp-narrow" , "0.01" , "Drop narrow spikes: a peak splitting one local RR whose half-amplitude width is below this (s) and below half its neighbours' (off by default)" );
   add_param( "HRV" , "sqi" , "" , "ECG signal-quality index: SQI_* per channel (whole trace) and per epoch (with epoch); works on masked data" );
-  add_param( "HRV" , "sqi-snr" , "5" , "SQI: beats with SNR below this are counted noisy" );
-  add_param( "HRV" , "sqi-annot" , "ECG_BAD" , "SQI: annotate noisy and clipped stretches (implies sqi)" );
+  add_param( "HRV" , "sqi-snr" , "10" , "SQI: beats with SNR below this are counted noisy" );
+  add_param( "HRV" , "sqi-annot" , "ECG_" , "SQI: add QC annotations (implies sqi), with this prefix (default ECG_): ECG_BAD (any bad signal), and why: ECG_BAD_NOISE, ECG_BAD_CLIP, ECG_BAD_FLAT and ECG_BAD_NOT_ECG (whole channel); also ECG_IRREG (adequate signal but irregular RR: rhythm or misdetected beats)" );
+  add_param( "HRV" , "sqi-shape" , "0.7" , "SQI: SQI_DX is NOT_ECG if the channel's SQI_SHAPE is below this" );
+  add_param( "HRV" , "sqi-ok" , "0.9" , "SQI: SQI_DX is OK if at least this proportion of time is clean" );
   add_param( "HRV" , "best-lead" , "" , "With several ECG channels, analyse only the one with the most clean RR time (SQI_CLEAN); implies sqi" );
-  add_param( "HRV" , "add" , "h_" , "Add a heart-rate track <prefix><sig>_HR on the PSD add grid (needs a continuous EDF; record duration a multiple of add-inc)" );
-  add_param( "HRV" , "add-inc" , "0.25" , "HR track: sample step (s); default 0.25 (4 Hz). Use the EPOCH inc of PSD add (e.g. 1) to share its grid" );
+  add_param( "HRV" , "add" , "h_" , "Add a continuous heart-rate channel <prefix><sig>_HR (requires a continuous EDF with record duration divisible by add-inc)" );
+  add_param( "HRV" , "add-inc" , "0.25" , "HR track sample interval in seconds. Default 0.25 s (4 Hz)." );
   add_param( "HRV" , "add-lp" , "0.5" , "HR track: low-pass cutoff (Hz, -6 dB); default half the median heart rate, capped at the track's Nyquist" );
   add_param( "HRV" , "add-tw" , "0.25" , "HR track: low-pass transition width (Hz), with add-lp; default add-lp / 2" );
   add_param( "HRV" , "add-interp" , "spline" , "HR track: spline (cubic through 60/RR at interval midpoints; default) or step (60/RR held over each interval)" );
@@ -9216,10 +9212,18 @@ void cmddefs_t::init()
   add_var( "HRV" , "CH" , "SQI_NB" , "SQI: number of detected beats [sqi]" , VT_INTEGER );
   add_var( "HRV" , "CH" , "SQI_SNR" , "SQI: median beat SNR (QRS size / 25-45 Hz noise between beats) [sqi]" , VT_REAL );
   add_var( "HRV" , "CH" , "SQI_SNR10" , "SQI: 10th percentile of beat SNR [sqi]" , VT_REAL );
-  add_var( "HRV" , "CH" , "SQI_NOISY" , "SQI: proportion of beats with SNR below sqi-snr [sqi]" , VT_REAL );
   add_var( "HRV" , "CH" , "SQI_WANDER" , "SQI: median baseline wander relative to QRS size [sqi]" , VT_REAL );
-  add_var( "HRV" , "CH" , "SQI_CLIP" , "SQI: proportion of samples clipped at a rail [sqi]" , VT_REAL );
   add_var( "HRV" , "CH" , "SQI_CLEAN" , "SQI: proportion of time in clean RR intervals [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_SHAPE" , "SQI: median similarity of each beat's shape to its neighbours (correlation; near 1 for an ECG) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_DX" , "SQI: OK, or main reason time is not clean: FLAT, CLIP, NOISE, IRREG (adequate signal but irregular RR: rhythm or misdetected beats), OTHER, or NOT_ECG (channel's beats lack a consistent shape) [sqi]" , VT_TEXT );
+  add_var( "HRV" , "CH" , "SQI_BAD" , "SQI: proportion of time with bad signal (noisy, clipped or flat; 1 if SQI_DX is NOT_ECG); SQI_CLEAN + SQI_BAD + SQI_IRREG + SQI_OTHER = 1 [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_BAD_FLAT" , "SQI: proportion of time with bad signal due to flat signal [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_BAD_CLIP" , "SQI: proportion of time with bad signal due to clipping [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_BAD_NOISE" , "SQI: proportion of time with bad signal due to noisy beats [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_IRREG" , "SQI: proportion of time with adequate signal but irregular RR intervals [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_OTHER" , "SQI: remaining proportion of time (no beats, or a discontinuity) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH" , "SQI_BAD_N" , "SQI: number of bad intervals annotated for this channel [sqi-annot]" , VT_INTEGER );
+  add_var( "HRV" , "CH" , "SQI_BAD_SEC" , "SQI: total duration (s) of annotated bad intervals [sqi-annot]" , VT_REAL );
   add_var( "HRV" , "CH" , "SQI_LEAD_CLEAN" , "SQI_CLEAN of each lead considered [best-lead]" , VT_REAL );
   add_var( "HRV" , "CH" , "SQI_LEAD_SEL" , "1 for the lead selected [best-lead]" , VT_BOOLEAN );
 
@@ -9248,10 +9252,16 @@ void cmddefs_t::init()
   add_var( "HRV" , "CH,E" , "SQI_NB" , "SQI: number of detected beats [sqi]" , VT_INTEGER );
   add_var( "HRV" , "CH,E" , "SQI_SNR" , "SQI: median beat SNR (QRS size / 25-45 Hz noise between beats) [sqi]" , VT_REAL );
   add_var( "HRV" , "CH,E" , "SQI_SNR10" , "SQI: 10th percentile of beat SNR [sqi]" , VT_REAL );
-  add_var( "HRV" , "CH,E" , "SQI_NOISY" , "SQI: proportion of beats with SNR below sqi-snr [sqi]" , VT_REAL );
   add_var( "HRV" , "CH,E" , "SQI_WANDER" , "SQI: median baseline wander relative to QRS size [sqi]" , VT_REAL );
-  add_var( "HRV" , "CH,E" , "SQI_CLIP" , "SQI: proportion of samples clipped at a rail [sqi]" , VT_REAL );
   add_var( "HRV" , "CH,E" , "SQI_CLEAN" , "SQI: proportion of time in clean RR intervals [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_SHAPE" , "SQI: median similarity of each beat's shape to its neighbours (correlation; near 1 for an ECG) [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_DX" , "SQI: OK, or main reason time is not clean: FLAT, CLIP, NOISE, IRREG (adequate signal but irregular RR: rhythm or misdetected beats), OTHER, or NOT_ECG (channel's beats lack a consistent shape) [sqi]" , VT_TEXT );
+  add_var( "HRV" , "CH,E" , "SQI_BAD" , "SQI: proportion of time with bad signal (noisy, clipped or flat; 1 if SQI_DX is NOT_ECG); SQI_CLEAN + SQI_BAD + SQI_IRREG + SQI_OTHER = 1 [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_BAD_FLAT" , "SQI: proportion of time with bad signal due to flat signal [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_BAD_CLIP" , "SQI: proportion of time with bad signal due to clipping [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_BAD_NOISE" , "SQI: proportion of time with bad signal due to noisy beats [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_IRREG" , "SQI: proportion of time with adequate signal but irregular RR intervals [sqi]" , VT_REAL );
+  add_var( "HRV" , "CH,E" , "SQI_OTHER" , "SQI: remaining proportion of time (no beats, or a discontinuity) [sqi]" , VT_REAL );
 
   add_table( "HRV" , "CH,ANNOT" , "Annotation-stratified HRV metrics [annot]" );
   add_var( "HRV" , "CH,ANNOT" , "NP" , "Number of retained R-peaks" , VT_INTEGER );

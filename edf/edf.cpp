@@ -5335,6 +5335,9 @@ void edf_t::update_records( int a , int b , int s , const std::vector<double> * 
   
   double bv = header.bitvalue[s];
   double os = header.offset[s];
+
+  // EDF headers can have physical min > max: order for clamping only (BV/OS keep the encoding)
+  if ( pmin > pmax ) std::swap( pmin , pmax );
   
   if ( dense_samples )
     {
@@ -6171,6 +6174,10 @@ void edf_t::minmax( signal_list_t & signals , const double * ppmin , const doubl
   if ( ns == 0 ) return;
   
   const bool clip = ppmin != NULL || ppmax != NULL ; 
+
+  // EDF headers can have physical min > max (i.e. inverted polarity)
+  auto phys_lwr = [&]( int slot ) { return std::min( header.physical_min[ slot ] , header.physical_max[ slot ] ); };
+  auto phys_upr = [&]( int slot ) { return std::max( header.physical_min[ slot ] , header.physical_max[ slot ] ); };
   
   // *either*
   //   set PMIN/PMAX to be equal across all channels in signals (set to equal the first) 
@@ -6193,16 +6200,16 @@ void edf_t::minmax( signal_list_t & signals , const double * ppmin , const doubl
 	  
 	  if ( ! any_set )
 	    {
-	      pmin = header.physical_min[ signals(s) ] ;
-	      pmax = header.physical_max[ signals(s) ] ;	  
+	      pmin = phys_lwr( signals(s) );
+	      pmax = phys_upr( signals(s) );
 	      dmin = header.digital_min[ signals(s) ] ;
 	      dmax = header.digital_max[ signals(s) ] ;
 	      any_set = true;
 	    }
 	  else
 	    {
-	      if ( header.physical_min[ signals(s) ] < pmin ) pmin = header.physical_min[ signals(s) ];
-	      if ( header.physical_max[ signals(s) ] > pmax ) pmax = header.physical_max[ signals(s) ];
+	      pmin = std::min( pmin , phys_lwr( signals(s) ) );
+	      pmax = std::max( pmax , phys_upr( signals(s) ) );
 	      if ( header.digital_min[ signals(s) ] < dmin ) dmin = header.digital_min[ signals(s) ];
 	      if ( header.digital_max[ signals(s) ] > dmax ) dmax = header.digital_max[ signals(s) ];
 	    }
@@ -6248,23 +6255,18 @@ void edf_t::minmax( signal_list_t & signals , const double * ppmin , const doubl
 	  // clip, or as is
 	  // if 'force ==T ', then only reduce range (i.e. to clip, never expand)
 	  
-	  const double pmin_value = ppmin != NULL ? 
-	    ( force ? *ppmin 
-	      : ( *ppmin > header.physical_min[ signals(s) ] ? *ppmin : header.physical_min[ signals(s) ] ) ) 
-	    : header.physical_min[ signals(s) ] ; 
+	  const double lwr = phys_lwr( signals(s) );
+	  const double upr = phys_upr( signals(s) );
 
-	  const double pmax_value = ppmax != NULL ?
-	    ( force ? *ppmax
-	      : ( *ppmax < header.physical_max[ signals(s) ] ? *ppmax : header.physical_max[ signals(s) ] ) )
-	    : header.physical_max[ signals(s) ] ;
+	  // either of ppmin and ppmax can be NULL (i.e. leave that limit as is)
+	  const double pmin_value = ppmin != NULL ? ( force ? *ppmin : std::max( *ppmin , lwr ) ) : lwr ;
+	  const double pmax_value = ppmax != NULL ? ( force ? *ppmax : std::min( *ppmax , upr ) ) : upr ;
 	 
 	  // check we need to do any update - otherwise skip 
 	  // i.e. MINMAX min=-2000 max=2000  
 	  //   but if pmin/pmax is -100/+100 then nothing to do...
 
-	  if ( force  
-	       || *ppmin > header.physical_min[ signals(s) ] 
-	       || *ppmax < header.physical_max[ signals(s) ] )
+	  if ( force || pmin_value > lwr || pmax_value < upr )
 	    {
 	      
 	      logger << "  updating " << signals.label(s) << " to physical min / max = " << pmin_value << " / " << pmax_value << "\n";

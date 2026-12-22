@@ -24,20 +24,17 @@
 
 // Development-only diagnostics for the HRV R-peak path (HRV emit-diag).
 //
-// Reads the beats the default detector produced and annotates places where it
-// has probably gone wrong, for visual review. It changes nothing: neither the
-// peaks nor any HRV output. Classes (annotation <prefix><CLASS>, channel = ECG):
+// Annotates RR and waveform patterns for visual review using the detected beats.
+// Intervals crossing gaps in retained samples are skipped.
+// Classes (annotation <prefix><CLASS>, channel = ECG):
 //
-//   RANGE    RR outside HRV's lwr/upr: HRV imputes it (gap, noise, etc)
-//   EXTRA    two in-range intervals that sum to ~one local RR: middle beat spurious
-//   TWAVE    an EXTRA (or short-interval) beat soon after a beat, with a QRS
-//            slope well below its neighbours': most likely a T wave
-//   ECTOPIC  premature beat + pause summing to ~two RRs, rhythm then resumes:
-//            a real beat, but not sinus. RR-only, so a candidate: with large
-//            abrupt sinus arrhythmia (children) review the waveform
-//   MISSED   long interval (~2x local RR) with a QRS-like deflection inside it
-//   LONG     long interval without one: real pause, or a beat lost in noise
-//   SHORT    short interval not explained by the above
+//   RANGE            RR outside HRV's lwr/upr
+//   SPLIT_RR         two short intervals that together span about one local RR
+//   EARLY_LOW_SLOPE  early detection with a shallow band-passed deflection
+//   ECTOPIC          premature beat and pause summing to about two local RRs
+//   MISSED           long RR with a QRS-like deflection inside it
+//   LONG             long RR without a QRS-like deflection
+//   SHORT            short RR
 //
 // Each annotation carries meta: r (RR / local median), and where relevant
 // s (sum of the pair / local median), sl (slope / neighbours' slope), dt (s).
@@ -63,7 +60,7 @@ struct hrv_diag_opt_t
   double long_r;         // RR / local median above this: MISSED or LONG
   double short_r;        // RR / local median below this: SHORT (if unexplained)
 
-  double extra_s_lwr, extra_s_upr;      // pair sum / median for EXTRA
+  double split_s_lwr, split_s_upr;      // pair sum / median for SPLIT_RR
   // ECTOPIC (short-long pair around beat i+1), relative to the interval before
   // it, as breathing-related swings can be large and abrupt (children):
   double ect_short;                     // r (vs local median) below
@@ -72,8 +69,8 @@ struct hrv_diag_opt_t
   double ect_back;                      // |rr[i+2] / rr[i-1] - 1| below (rhythm resumes)
   double ect_s_lwr, ect_s_upr;          // pair sum / local median within
 
-  double t_max_dt;       // TWAVE: at most this long (s) after the previous beat
-  double t_slope;        // ... and slope below this fraction of neighbours'
+  double early_max_dt;   // EARLY_LOW_SLOPE: at most this long (s) after the previous beat
+  double low_slope;      // ... and slope below this fraction of neighbours'
   double slope_win;      // half-window (s) around a beat for its max slope
 
   double sb_slope;       // MISSED: a deflection inside the interval with slope
@@ -83,14 +80,13 @@ struct hrv_diag_opt_t
 
 struct hrv_diag_t
 {
-  // ecg/tp: the slice the detector ran on (pk.R_i index into it)
+  // bpf/tp: the detector's filtered signal and corresponding timepoints
   hrv_diag_t( edf_t & edf ,
 	      const std::string & ch ,
-	      const std::vector<double> & ecg ,
+	      const std::vector<double> & bpf ,
 	      const std::vector<uint64_t> & tp ,
 	      int sr ,
 	      const rpeaks_t & pk ,
-	      const rpeak_opt_t & ropt ,
 	      const hrv_diag_opt_t & opt );
 
   std::map<std::string,int> counts;   // per class
