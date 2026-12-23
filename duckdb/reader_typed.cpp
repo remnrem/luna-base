@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -202,6 +203,24 @@ std::string sql_literal(const cell_t &c)
   }
 }
 
+// 'Dec 23 2026 05:38:33' (__DATE__ __TIME__) or '2026-12-23 05:38:33' as
+// '23-Dec-2026 05:38:33', the style of Luna's release date and log; other text
+// is returned unchanged.
+std::string display_date(const std::string &s)
+{
+  static const std::string months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  int y = 0, m = 0, d = 0;
+  char mon[4] = "", time[9] = "";
+  if (std::sscanf(s.c_str(), "%4d-%2d-%2d %8s", &y, &m, &d, time) != 4) {
+    if (std::sscanf(s.c_str(), "%3s %2d %4d %8s", mon, &d, &y, time) != 4) return s;
+    const auto at = months.find(mon);
+    if (at == std::string::npos || at % 3) return s;
+    m = int(at / 3) + 1;
+  }
+  if (m < 1 || m > 12) return s;
+  return (d < 10 ? "0" : "") + std::to_string(d) + "-" + months.substr(3 * (m - 1), 3) + "-" + std::to_string(y) + " " + time;
+}
+
 std::string id_list(const std::vector<int64_t> &ids)
 {
   std::string r;
@@ -346,6 +365,25 @@ public:
   ~typed_source() override { db.close(); }
 
   const char *format() const override { return "DuckDB"; }
+
+  std::vector<std::string> provenance() override
+  {
+    std::vector<std::string> lines;
+    for (const auto &b : load_builds(db)) {
+      lines.push_back((lines.empty() ? "created by luna " : "appended by luna ") + b.luna_version
+                      + (b.release_date.empty() ? "" : " (" + b.release_date + ")"));
+      auto add = [&](const std::string &x, const std::string &sep, const std::string &y) {
+        if (!x.empty() || !y.empty()) lines.push_back("  " + x + (x.empty() || y.empty() ? "" : sep) + y);
+      };
+      add(b.git_commit.empty() ? "" : "commit " + b.git_commit, ", ",
+          b.build_date.empty() ? "" : "built " + display_date(b.build_date));
+      // stored in luna_builds, but not shown for now
+      // add(b.platform, "; ", b.libraries);
+      // not indented: about the run, not the build
+      if (!b.added.empty()) lines.push_back("run " + display_date(b.added));
+    }
+    return lines;
+  }
 
   void load(writer_t &w) override
   {

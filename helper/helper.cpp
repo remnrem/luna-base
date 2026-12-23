@@ -35,6 +35,7 @@
 #include <iostream>
 #include <iomanip>
 #include <fstream>
+#include <filesystem>
 #include <streambuf>
 
 #ifndef WINDOWS
@@ -277,6 +278,44 @@ std::string Helper::expand( const std::string & f )
 //   std::cout << "r [" << r << "]\n";
 //   return r;
 // #endif
+}
+
+
+bool Helper::set_project_path( const std::string & sample_list )
+{
+  const bool has_path = globals::param.has( "path" );
+
+  if ( has_path && globals::local_path )
+    Helper::halt( "cannot specify both path and loc-path=T" );
+
+  if ( has_path )
+    globals::project_path = Helper::expand( globals::param.value( "path" ) );
+  else if ( globals::local_path )
+    {
+      globals::project_path = std::filesystem::u8path( Helper::expand( sample_list ) ).parent_path().u8string();
+      if ( globals::project_path == "" ) globals::project_path = "."; // list is in the current folder
+    }
+  else
+    return false;
+
+  if ( ! Helper::fileExists( globals::project_path ) )
+    Helper::halt( "could not find project path , " + globals::project_path );
+
+  const char last = globals::project_path.back();
+  if ( last != globals::folder_delimiter && last != '/' )
+    globals::project_path += globals::folder_delimiter;
+
+  return true;
+}
+
+std::string Helper::add_project_path( const std::string & f )
+{
+  if ( f == "" || f == "." || f[0] == '~' || f[0] == globals::folder_delimiter ) return f;
+#ifdef WINDOWS
+  // also C:\\folder, C:/folder and /folder
+  if ( f[0] == '/' || ( f.size() > 1 && f[1] == ':' ) ) return f;
+#endif
+  return globals::project_path + f;
 }
 
 

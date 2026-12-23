@@ -1103,6 +1103,7 @@ void pre_summary()
   std::cerr << writer.num_individuals() << " individual(s), ";
   std::cerr << writer.num_variables() << " variable(s), ";
   std::cerr << count_values() << " values\n";
+  for ( const auto & line : source->provenance() ) std::cerr << "  " << line << "\n";
   std::cerr << "--------------------------------------------------------------------------------\n";
 
   //

@@ -108,7 +108,7 @@ void Helper::validate_slist( param_t & param )
   // set up 
   //
   
-  const bool has_project_path = globals::param.has( "path" );
+  const bool has_project_path = Helper::set_project_path( slist );
   
   int goodn = 0 , badn = 0;
 
@@ -176,10 +176,7 @@ void Helper::validate_slist( param_t & param )
       if ( has_project_path )
 	{
 	  for (int t=1;t<tok.size();t++)
-	    {
-	      if ( tok[t] != "." && tok[t][0] != globals::folder_delimiter )
-		tok[t] = globals::project_path + tok[t];
-	    }
+	    tok[t] = Helper::add_project_path( tok[t] );
 	}
 
       //
@@ -319,11 +316,8 @@ void Helper::validate_slist( param_t & param )
 
       for (int i=0;i<globals::annot_files.size();i++)
 	{
-	  // if absolute path given, add in as in  /home/joe/etc
-	  if ( globals::annot_files[i][0] == globals::folder_delimiter ) 
-	    tok.push_back( globals::annot_files[i] );
-	  else  // project path may be "" if not set; but if set, will end in /
-	    tok.push_back( globals::project_path + globals::annot_files[i] );
+	  // absolute paths are kept as is; project path may be "" if not set
+	  tok.push_back( Helper::add_project_path( globals::annot_files[i] ) );
 	}
 
      

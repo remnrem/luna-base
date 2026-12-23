@@ -127,6 +127,7 @@ bool globals::set_0dur_as_ellipsis;
 
 char globals::folder_delimiter;
 std::string globals::project_path;
+bool globals::local_path = false;
 char globals::file_list_delimiter;
 
 bool globals::order_signal_list_alphabetically;
@@ -560,6 +561,7 @@ void globals::init_defs()
   //
 
   project_path = "";
+  local_path = false;
 
 #ifdef WINDOWS
   folder_delimiter = '\\';

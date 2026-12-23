@@ -71,6 +71,25 @@ schema_kind inspect_schema(connection &db);
 
 void create_catalog(connection &db, const std::string &luna_version, const std::string &created);
 
+// A Luna build that has written to the database. Fields may be empty.
+struct build_def {
+  std::string luna_version;
+  std::string release_date;
+  std::string build_date;
+  std::string git_commit;             // '-dirty.<hash>' appended for modified sources
+  std::string platform;
+  std::string libraries;
+  std::string added;                  // when this build first wrote to the file
+};
+
+// Adds a build unless it is already listed, creating luna_builds in files that
+// predate it (keeping the version that luna_schema gives for the original).
+void record_build(connection &db, const build_def &build);
+
+// Builds in the order added. Files without luna_builds give the version and
+// creation time from luna_schema, or nothing if those are missing too.
+std::vector<build_def> load_builds(connection &db);
+
 // Loads table and column definitions and verifies them against the physical
 // tables; also returns the highest identifiers in use.
 catalog_t load_catalog(connection &db);

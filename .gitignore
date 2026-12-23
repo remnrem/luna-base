@@ -25,6 +25,7 @@
 /libluna.so
 /tests/native-result-io-test
 lgbm/.link-mode-*
+defs/.build-commit-*
 online/.lsl-mode-*
 __pycache__/
 

@@ -6719,6 +6719,13 @@ void cmd_t::parse_special( const std::string & tok0 , const std::string & tok1 ,
       return;
     }
 
+  // project path is the folder containing the sample list
+  if ( Helper::iequals( tok0 , "loc-path" ) )
+    {
+      globals::local_path = Helper::yesno( tok1 );
+      return;
+    }
+
 
 
   // prepend/append for text-table output files
@@ -7168,6 +7175,7 @@ void cmd_t::register_specials()
   specials.insert( "drop-annots-past-end" ) ;
   specials.insert( "annot-time-wrap" ) ;
   specials.insert( "path" ) ;
+  specials.insert( "loc-path" ) ;
   specials.insert( "start-file" );
   specials.insert( "detect-times" );
   specials.insert( "tt-prepend" );

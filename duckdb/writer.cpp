@@ -636,15 +636,24 @@ public:
     if (kind == schema_kind::unknown) fail("not a Luna results database");
     if (kind == schema_kind::typed && !append_mode) fail("database already exists (internal error: expected a new file)");
 
-    for (const char *n : {"luna_schema", "luna_individuals", "luna_executions", "luna_tables", "luna_columns"})
+    for (const char *n : {"luna_schema", "luna_builds", "luna_individuals", "luna_executions", "luna_tables", "luna_columns"})
       used_table_names.insert(n);
 
-    if (kind == schema_kind::empty) {
-      sql("BEGIN TRANSACTION");
-      try { create_catalog(con, trim(globals::version), now_stamp()); } catch (const std::exception &e) { fail(e.what()); }
-      sql("COMMIT");
-    } else
-      load_existing();
+    build_def build;
+    build.luna_version = trim(globals::version);
+    build.release_date = trim(globals::date);
+    build.build_date = globals::build_date();
+    build.git_commit = globals::git_commit();
+    build.platform = globals::build_platform();
+    build.libraries = std::string("DuckDB ") + duckdb_library_version() + ", " + globals::build_libraries();
+    build.added = now_stamp();
+    if (kind == schema_kind::typed) load_existing();
+    sql("BEGIN TRANSACTION");
+    try {
+      if (kind == schema_kind::empty) create_catalog(con, build.luna_version, build.added);
+      record_build(con, build);
+    } catch (const std::exception &e) { fail(e.what()); }
+    sql("COMMIT");
 
     try {
       ins_individual.prepare(con, "INSERT INTO luna_individuals VALUES (?, ?, ?, ?)");

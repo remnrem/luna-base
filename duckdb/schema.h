@@ -27,6 +27,8 @@
 // Layout (schema version 1)
 //
 //   luna_schema(key, value)                       format, version, luna_version, created
+//   luna_builds(ordinal, added, luna_version, release_date, build_date, git_commit, platform, libraries)
+//                                                 Luna builds that wrote the file; absent in older files
 //   luna_individuals(indiv_ref, indiv_id, source_file, added)
 //   luna_executions(exec_ref, indiv_ref, command, cmd_number, parameters, executed)
 //   luna_factors(ordinal, name, type)              declaration order; command factors as _CMD

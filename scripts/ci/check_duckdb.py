@@ -67,6 +67,9 @@ def check(binary_dir, home=None, static_lightgbm=False, linux_baseline=False):
         if re.search(r"(?:lib)?duckdb[^\s/]*\.(?:dylib|dll|so)", deps, re.IGNORECASE):
             raise RuntimeError(f"{binary} depends on a DuckDB shared library: {deps}")
     subprocess.run([sys.executable, "duckdb/test_parity.py"], env=env, check=True)
+    # The global options in 'luna -h options' match those Luna handles.
+    subprocess.run([sys.executable, "tests/check_options.py", "--luna",
+                    str(binary_dir / ("luna" + suffix))], env=env, check=True)
     # Release builds leave LSF off (LSF=0); confirm it stays hidden.
     subprocess.run([sys.executable, "tests/lsf_roundtrip.py", "--disabled", "--luna",
                     str(binary_dir / ("luna" + suffix))], env=env, check=True)

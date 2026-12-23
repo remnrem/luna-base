@@ -39,9 +39,11 @@ LGBM_LINK ?= shared
 # Distribution-only Linux mode; glibc remains dynamic.
 PORTABLE_LINUX ?= 0
 
-# LightGBM has no public version query. Source trees provide VERSION.txt;
-# packaged installs can supply LGBM_VERSION explicitly for `luna -v`.
-LGBM_VERSION ?= $(if $(wildcard $(LGBM_PATH)/VERSION.txt),$(strip $(shell cat "$(LGBM_PATH)/VERSION.txt")))
+# LightGBM has no public version query. Source trees provide VERSION.txt, and
+# Homebrew has it in the path the headers link to (Cellar/lightgbm/<version>);
+# other installs can supply LGBM_VERSION explicitly for `luna -v`.
+LGBM_CELLAR = $(realpath $(LGBM_PATH)/include/LightGBM)
+LGBM_VERSION ?= $(if $(wildcard $(LGBM_PATH)/VERSION.txt),$(strip $(shell cat "$(LGBM_PATH)/VERSION.txt")),$(if $(findstring /Cellar/lightgbm/,$(LGBM_CELLAR)),$(notdir $(patsubst %/include/LightGBM,%,$(LGBM_CELLAR)))))
 
 # ONNX Runtime is opt-in.  ORT_PATH should contain lib/ and include/,
 # matching the staged layout produced by the ONNX Runtime build script.

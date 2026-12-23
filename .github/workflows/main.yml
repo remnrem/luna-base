@@ -28,6 +28,8 @@ env:
   PYTHONUTF8: '1'
   LIGHTGBM_REF: v4.6.0
   ORT_REF: v1.29.0
+  # Recorded in the binaries by the Makefile
+  LUNA_GIT_COMMIT: ${{ github.sha }}
   NATIVE_DEPS_MODE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.native_deps_mode || 'luna' }}
 
 jobs:
@@ -365,7 +367,7 @@ jobs:
             --env HOME=/tmp/luna-build-home --env CCACHE_DISABLE=1 \
             --env LIGHTGBM_REF --env NATIVE_DEPS_MODE \
             --env PYTHONIOENCODING --env PYTHONUTF8 \
-            --env LINUX_BUILD_IMAGE --env LUNA_PACKAGE_VERSION \
+            --env LINUX_BUILD_IMAGE --env LUNA_PACKAGE_VERSION --env LUNA_GIT_COMMIT \
             "$LINUX_BUILD_IMAGE" bash scripts/ci/build_linux_portable.sh
       - uses: actions/upload-artifact@v7
         with:

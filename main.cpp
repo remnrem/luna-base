@@ -114,6 +114,7 @@ namespace {
 
 std::string lc( const std::string & s );
 bool contains_ci( const std::string & s , const std::string & q );
+void show_options();
 int gcd_int( int a , int b );
 int parse_ascii_fs_arg( const std::string & raw );
 
@@ -297,10 +298,28 @@ bool row_in_range(int row)
     || (row >= globals::sample_list_min && row <= globals::sample_list_max);
 }
 
+std::set<std::string> matched_ids;   // requested IDs (id= etc) seen in the sample list
+
 bool row_id_selected(const std::string &id)
 {
+  if (globals::sample_list_ids.count(id)) matched_ids.insert(id);
   return (globals::sample_list_ids.empty() || globals::sample_list_ids.count(id))
     && !globals::sample_list_ids_skips.count(id);
+}
+
+// An option given without its value (e.g. loc-path, not loc-path=T) is taken as
+// an ID to select. If nothing in the list has that ID, point this out.
+void check_unmatched_ids()
+{
+  for (const auto &id : globals::sample_list_ids) {
+    if (matched_ids.count(id)) continue;
+    std::string option = id;
+    for (char &c : option) c = char(std::tolower((unsigned char)c));
+    const auto type = globals::optdefs().get_type(option);
+    if (type == OPT_UNDEFINED_T && !cmd_t::is_special(option)) continue;
+    logger << "  *** no match for ID '" << id << "': did you mean "
+           << option << (type == OPT_BOOL_T ? "=T" : "=<value>") << " ?\n";
+  }
 }
 
 bool row_id_included(const std::string &id)
@@ -391,6 +410,7 @@ std::vector<int> selected_sample_rows()
     }
     rows.push_back(row);
   }
+  if (!luna_cli::interrupted()) check_unmatched_ids();
   return rows;
 }
 
@@ -724,8 +744,22 @@ int main(int argc , char ** argv ) try
 			<< "\n";
 	    }
 
+	  std::string opts;
+	  for ( const auto & group : globals::optdefs().get_domains() )
+	    for ( const auto & opt : globals::optdefs().get_opts( group ) )
+	      if ( contains_ci( opt , q ) || contains_ci( globals::optdefs().get_desc( opt ) , q ) )
+		opts += globals::optdefs().help( opt );
+
+	  if ( opts != "" )
+	    {
+	      any = true;
+	      std::cout << "Matching global options\n"
+			<< "-----------------------\n"
+			<< opts << "\n";
+	    }
+
 	  if ( ! any )
-	    std::cout << "No matching domains or commands\n\n";
+	    std::cout << "No matching domains, commands or options\n\n";
 	}
       else if ( strcmp( argv[1] , "-hv" ) == 0 )
 	{
@@ -733,6 +767,13 @@ int main(int argc , char ** argv ) try
 	    Helper::halt( "expecting a domain after -hv" );
 
 	  std::string p = argv[2];
+
+	  if ( p == "options" )
+	    {
+	      show_options();
+	      std::exit(0);
+	    }
+
 	  if ( ! globals::cmddefs().is_domain( p ) )
 	    Helper::halt( "option [" + p + "] not recognized as a domain" );
 
@@ -755,6 +796,8 @@ int main(int argc , char ** argv ) try
 		    << "---------------\n";
 	  
 	  std::cout << globals::cmddefs().help_domains()
+		    << "\n"
+		    << "options    Global options (special variables), e.g. sig, path, workers\n"
 		    << "\n";
 
 	  std::cout << "For commands within a domain, add the domain label after -h, e.g.\n"
@@ -763,7 +806,11 @@ int main(int argc , char ** argv ) try
 	  std::cout << "For options and output for a given command, add the (upper-case) command after -h, e.g.\n"
 		    << "  luna -h SIGSTATS\n\n";
 
-	  std::cout << "To search help text across domains and commands, use -hs, e.g.\n"
+	  std::cout << "For all global options, or just one, use\n"
+		    << "  luna -h options\n"
+		    << "  luna -h sig\n\n";
+
+	  std::cout << "To search help text across domains, commands and options, use -hs, e.g.\n"
 		    << "  luna -hs annot\n\n";
 
 	  std::cout << "For verbose help for all commands in one domain, use -hv, e.g.\n"
@@ -774,12 +821,18 @@ int main(int argc , char ** argv ) try
 	{
 	  std::string p = argv[2] ;
 
+	  const bool is_option = globals::optdefs().has( p );
+
 	  // 'all'  list all commands for all domains
 	  if ( p == "all" ) 
 	    {
 	      std::cout << globals::cmddefs().help_commands() << "\n";
 
 	    }
+	  // -h options  list all global options, by group
+	  else if ( p == "options" )
+	    show_options();
+
 	  // -h {domain}  list all commands (non-verbose)
 	  else if ( globals::cmddefs().is_domain(p) ) 
 	    {
@@ -790,6 +843,10 @@ int main(int argc , char ** argv ) try
 			<< "\n\n"
 			<< globals::cmddefs().help_commands( p , primary )
 			<< "\n";
+	      // e.g. annot is both a domain and an option
+	      if ( is_option )
+		std::cout << "There is also a global option with this name:\n\n"
+			  << globals::optdefs().help( p ) << "\n";
 	    }
 	  
 	  // -h {cmd}  list all options/tables (verbose)
@@ -798,9 +855,14 @@ int main(int argc , char ** argv ) try
 	      std::cout << globals::cmddefs().help( p , true , true , primary ) << "\n";
 	    }
 	  
+	  // -h {option}  a single global option
+	  else if ( is_option )
+	    std::cout << "\nGlobal option, set as " << p << "=value\n\n"
+		      << globals::optdefs().help( p ) << "\n";
+
 	  // otherwise, complain
 	  else  
-	    std::cout << "option [" << p << "] not recognized as a domain or command\n";
+	    std::cout << "option [" << p << "] not recognized as a domain, command or global option\n";
 	}      
       std::exit(0);
     }
@@ -1088,26 +1150,14 @@ void process_edfs( cmd_t & cmd )
   // Do we have a search path for EDFs and ANNOTs?
   //
 
-  bool has_project_path = globals::param.has( "path" );
+  if ( single_edf && globals::param.has( "path" ) )
+    Helper::halt( "cannot specify project path in single EDF mode" );
+
+  // nb. loc-path=T has no effect for a single EDF
+  const bool has_project_path = ! single_edf && Helper::set_project_path( cmd.data() );
 
   if ( has_project_path )
-    {
-
-      if ( single_edf ) Helper::halt( "cannot specify project path in single EDF mode" );
-      
-      globals::project_path = globals::param.value( "path" );
-
-      // does this folder exist?
-      if ( ! Helper::fileExists( globals::project_path ) )
-	Helper::halt( "could not find project path , " + globals::project_path );
-      
-      if ( globals::project_path[ globals::project_path.size() - 1 ] != globals::folder_delimiter )
-	globals::project_path = globals::project_path + globals::folder_delimiter ; 
-      
-      logger << "path    : " << globals::project_path << "\n";
-                 
-    }
-  
+    logger << "path    : " << globals::project_path << "\n";
 
   //
   // Report on any slices
@@ -1125,8 +1175,19 @@ void process_edfs( cmd_t & cmd )
 		   << " ( n = " << globals::sample_list_max - globals::sample_list_min + 1 << " )\n";
 	}
       else if ( globals::sample_list_ids.size() )
-	logger << "rows(s) : #'s from id arg ( n = "
-	       << globals::sample_list_ids.size() << " )\n";
+	{
+	  // list the IDs (the first few, if many), e.g. to make it clear if
+	  // an option missing its =value was taken as an ID
+	  const size_t n = globals::sample_list_ids.size() , max_shown = 5;
+	  logger << "row(s)  : with ID" << ( n == 1 ? " " : "s " );
+	  size_t shown = 0;
+	  for ( const auto & id : globals::sample_list_ids )
+	    {
+	      if ( shown == max_shown ) { logger << ", ..."; break; }
+	      logger << ( shown++ ? ", " : "" ) << "'" << id << "'";
+	    }
+	  logger << " ( n = " << n << " )\n";
+	}
       else	
 	logger << "row(s)  : all\n";
     }
@@ -1206,10 +1267,7 @@ void process_edfs( cmd_t & cmd )
 	  if ( has_project_path )
 	    {
 	      for (int t=1;t<tok.size();t++)
-		{
-		  if ( tok[t] != "." && tok[t][0] != globals::folder_delimiter )
-		    tok[t] = globals::project_path + tok[t];
-		}
+		tok[t] = Helper::add_project_path( tok[t] );
 	    }
 	  
 	  // extract main items (ID, signal EDF)
@@ -1322,11 +1380,8 @@ void process_edfs( cmd_t & cmd )
 
       for (int i=0;i<globals::annot_files.size();i++)
 	{
-	  // if absolute path given, add in as in  /home/joe/etc
-	  if ( globals::annot_files[i][0] == globals::folder_delimiter ) 
-	    tok.push_back( globals::annot_files[i] );
-	  else  // project path may be "" if not set; but if set, will end in /
-	    tok.push_back( globals::project_path + globals::annot_files[i] );
+	  // absolute paths are kept as is; project path may be "" if not set
+	  tok.push_back( Helper::add_project_path( globals::annot_files[i] ) );
 	}
       
       //
@@ -1865,6 +1920,10 @@ void process_edfs( cmd_t & cmd )
 	 << "...processed " << actual << " EDFs, done."
 	 << "\n";
 
+  // a worker sees only part of the list: checked by the parent process instead
+  if ( ! single_edf && ! worker_slice.last && ! luna_cli::interrupted() )
+    check_unmatched_ids();
+
 }
 
 
@@ -1937,7 +1996,10 @@ std::string luna_base_version()
 {
   std::stringstream ss;
   ss << "luna-base version " << globals::version << " (release date " << globals::date << ")\n";
-  ss << "luna-base build date/time " << __DATE__ << " " << __TIME__ << "\n";
+  ss << "luna-base build date/time " << globals::build_date() << "\n";
+  if ( ! globals::git_commit().empty() )
+    ss << "luna-base git commit " << globals::git_commit() << "\n";
+  ss << "luna-base platform " << globals::build_platform() << "\n";
   return ss.str();
 }
 
@@ -3280,6 +3342,17 @@ std::string lc( const std::string & s )
 bool contains_ci( const std::string & s , const std::string & q )
 {
   return lc( s ).find( lc( q ) ) != std::string::npos;
+}
+
+void show_options()
+{
+  const std::string title = "options : Global options (special variables)";
+  std::cout << "\n" << title << "\n" << std::string( title.size() , '-' ) << "\n\n"
+	    << "Set as option=value on the command line (before -s) or in an @parameter-file.\n"
+	    << "A value is always needed, e.g. loc-path=T : a word by itself is taken as an ID.\n"
+	    << "For true/false options, use T, Y or 1 versus F, N or 0 (or true/false, yes/no; any case).\n"
+	    << "Lists are comma-delimited.\n\n"
+	    << globals::optdefs().help();
 }
 
 int gcd_int( int a , int b )

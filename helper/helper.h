@@ -201,6 +201,13 @@ namespace Helper
   
   bool fileExists(const std::string &);
   std::string expand( const std::string & f );
+
+  // set globals::project_path from path=X, or loc-path=T (folder of the sample list);
+  // returns false if neither was given
+  bool set_project_path( const std::string & sample_list );
+  // prepend the project path, unless f is absolute, starts ~ or is '.' (missing)
+  std::string add_project_path( const std::string & f );
+
   bool deleteFile( const std::string & );
   
   std::vector<std::string> file2strvector( const std::string & filename );

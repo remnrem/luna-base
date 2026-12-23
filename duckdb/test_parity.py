@@ -183,6 +183,21 @@ def test(tmp):
     duck = Duck(tmp / "out.duckdb")
     schema = {r["key"]: r["value"] for r in duck.rows("SELECT * FROM luna_schema", tmp)}
     assert schema["format"] == "luna-typed-results" and schema["version"] == "1", schema
+    # the Luna build is recorded, and shown by destrat (not for SQLite)
+    [build] = duck.rows("SELECT * FROM luna_builds", tmp)
+    assert build["luna_version"] == schema["luna_version"] and build["added"], build
+    version = run(tmp, "luna", "--version")
+    assert build["build_date"] in (version.stdout + version.stderr).decode(), build
+    if os.environ.get("LUNA_GIT_COMMIT"):   # set by CI
+        assert build["git_commit"] == os.environ["LUNA_GIT_COMMIT"][:10], build
+    assert build["platform"] and build["libraries"].startswith("DuckDB v"), build
+    shown = run(tmp, "destrat", "out.duckdb").stderr.decode()
+    assert all(str(build[k]) in shown for k in ("luna_version", "release_date")), shown
+    month, day, year, clock = build["build_date"].split()
+    assert f"built {int(day):02d}-{month}-{year} {clock}" in shown, shown
+    assert not build["git_commit"] or build["git_commit"] in shown, shown
+    assert "created by luna" not in run(tmp, "destrat", "out.db").stderr.decode()
+
     described = duck.rows("SELECT t.sql_name AS t, c.sql_name AS c, c.sql_type AS ty FROM luna_columns c "
                           "JOIN luna_tables t USING (table_ref) ORDER BY t.sql_name, c.ordinal", tmp)
     physical = duck.rows("SELECT table_name AS t, column_name AS c, data_type AS ty FROM duckdb_columns() "

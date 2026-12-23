@@ -137,6 +137,23 @@ endif
 
 all: $(TARGETS)
 
+# Holds the build date/time and git commit: recompile whenever anything else in
+# Luna, or the commit, changes. Without git the commit is left out; CI sets
+# LUNA_GIT_COMMIT itself.
+ifeq ($(strip $(LUNA_GIT_COMMIT)),)
+BUILD_COMMIT := $(strip $(shell sh scripts/git-commit.sh $(SRCS) $(CSRCS)))
+else
+BUILD_COMMIT := $(strip $(shell echo $(LUNA_GIT_COMMIT) | cut -c1-10))
+endif
+BUILD_COMMIT_STAMP = defs/.build-commit-$(or $(BUILD_COMMIT),none)
+$(BUILD_COMMIT_STAMP):
+	$(RM) defs/.build-commit-*
+	touch $@
+defs/build.o: main.cpp cli_workers.cpp $(BUILD_COMMIT_STAMP) $(filter-out defs/build.o,$(OBJS))
+ifneq ($(BUILD_COMMIT),)
+defs/build.o: override CPPFLAGS += -DLUNA_GIT_COMMIT='"$(BUILD_COMMIT)"'
+endif
+
 # Rebuild entry points when the DuckDB feature, SDK or link mode changes.
 DUCK_CONFIG_KEY := $(shell printf '%s\n' '$(DUCKDB)|$(LSF)|$(DUCKDB_LINK)|$(DUCKDB_PATH)|$(DUCK_DEFINES)|$(if $(strip $(DUCK_SDK_FOUND)),sdk,nosdk)' | cksum | cut -d ' ' -f 1)
 DUCK_MODE_STAMP = duckdb/.build-mode-$(DUCK_CONFIG_KEY)
@@ -293,7 +310,7 @@ clean:
 	-$(RM) $(TARGETS) destrat2 regional tocol dmerge simassoc \
 		libluna.dylib libluna.so libluna.a luna-static main.o main.d cli_workers.o cli_workers.d tests/native-result-io-test tests/native-result-io-test.d \
 		fftw/.backend-* $(OBJS) $(DEPS) $(addsuffix ~,$(SRCS) $(CSRCS))
-	-$(RM) utils/*.o utils/*.d utils/*~ duckdb/*.o duckdb/*.d duckdb/.build-mode-* lgbm/.link-mode-* destrat-duckdb destrat-sqlite
+	-$(RM) utils/*.o utils/*.d utils/*~ duckdb/*.o duckdb/*.d duckdb/.build-mode-* defs/.build-commit-* lgbm/.link-mode-* destrat-duckdb destrat-sqlite
 
 
 ##############################################################################

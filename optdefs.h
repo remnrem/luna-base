@@ -65,19 +65,23 @@ class optdefs_t
 
   bool has( const std::string & opt ) const
   {
-    return odesc.find( opt ) == odesc.end(); 
+    return odesc.find( opt ) != odesc.end();
   }
   
   opt_type_t get_type( const std::string & d ) const;
   
   std::string get_desc( const std::string & d ) const;
 
-  std::vector<std::string> get_domains( const std::string & ) const
+  std::vector<std::string> get_domains() const
   {
     return domains;
   }
 
   std::vector<std::string> get_opts( const std::string & ) const; 
+
+  // formatted help: one option, or all of them by group
+  std::string help( const std::string & opt ) const;
+  std::string help() const;
 
   static std::string type( opt_type_t t )
   {
@@ -85,6 +89,7 @@ class optdefs_t
     else if ( t == OPT_BOOL_T ) return "true/false";
     else if ( t == OPT_INT_T ) return "integer";
     else if ( t == OPT_NUM_T ) return "numeric";
+    else if ( t == OPT_NUM_INTERVAL_T ) return "lwr,upr";
     else if ( t == OPT_STR_T ) return "text";
     else if ( t == OPT_FILE_T ) return "file";
     else if ( t == OPT_PATH_T ) return "path";
@@ -103,6 +108,8 @@ private:
   std::vector<std::string> domains;
 
   std::map<std::string,std::vector<std::string> > domain2opt;
+
+  std::map<std::string,std::string> labels; // group titles
   
   std::map<std::string,std::string> odesc;
 

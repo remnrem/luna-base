@@ -498,10 +498,7 @@ int lunapi_t::read_sample_list( const std::string & file )
   const std::string filename = Helper::expand( file );
   if  ( ! Helper::fileExists( filename ) ) Helper::halt( "could not open sample list " + filename );
 
-  const bool has_project_path = globals::param.has( "path" );
-  
-  if ( has_project_path ) 
-    globals::project_path = globals::param.value( "path" ) ;
+  const bool has_project_path = Helper::set_project_path( filename );
   
   std::ifstream IN1 = LunaIO::open_ifstream( filename , std::ios::in );
   while ( ! IN1.eof() )
@@ -520,8 +517,7 @@ int lunapi_t::read_sample_list( const std::string & file )
       if ( has_project_path )
 	{
 	  // EDF
-	  if ( tok[1] != "." && tok[1][0] != globals::folder_delimiter )
-	    tok[1] = globals::project_path + tok[1];	  
+	  tok[1] = Helper::add_project_path( tok[1] );
 	}
 
       // annotations
@@ -533,8 +529,7 @@ int lunapi_t::read_sample_list( const std::string & file )
 	  for (int a=0;a<toka.size();a++)
 	    {
 	      if ( has_project_path )
-		if ( toka[a] != "." && toka[a][0] != globals::folder_delimiter )
-		  toka[a] = globals::project_path + toka[a];	      
+		toka[a] = Helper::add_project_path( toka[a] );
 	      aset.insert( toka[a] );
 	    }
 	} 

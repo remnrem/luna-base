@@ -266,11 +266,20 @@ The catalog makes the file self-describing:
 | table | contents |
 |---|---|
 | `luna_schema` | format `luna-typed-results`, version, Luna version, creation time |
+| `luna_builds` | each Luna build that wrote the file: version, git commit, release and build dates, platform, library versions, first use |
 | `luna_individuals` | `indiv_ref`, ID, source file; repeated IDs on append get new refs |
 | `luna_executions` | `exec_ref`, individual, command, number, parameters, time |
 | `luna_factors` | factor names in declaration order, with types |
 | `luna_tables` | SQL name, command, factor set, cmddefs table identity |
 | `luna_columns` | each column's SQL name, logical name, role and type |
+
+`destrat out.db` lists the builds in its header. `luna_builds` is absent from
+older files: `destrat` then shows only the version and creation time from
+`luna_schema`, and the table is added when the file is next appended to.
+
+The commit is that of the source tree Luna was compiled from. A suffix such as
+`-dirty.8f3a1c2b` means the sources had uncommitted changes (the suffix is their
+hash). It is left out if Luna was compiled without git.
 
 There are no uniqueness constraints or indexes. A cell written twice for the
 same row keeps the last value. New cmddefs variables are added to existing

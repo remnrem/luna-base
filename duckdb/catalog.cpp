@@ -78,6 +78,24 @@ schema_kind inspect_schema(connection &db)
   return schema_kind::unknown;
 }
 
+// Text columns of luna_builds. Those missing from a file read as empty, and are
+// added when it is next written to.
+static const std::pair<const char *, std::string build_def::*> build_columns[] = {
+  {"luna_version", &build_def::luna_version},
+  {"release_date", &build_def::release_date},
+  {"build_date", &build_def::build_date},
+  {"git_commit", &build_def::git_commit},
+  {"platform", &build_def::platform},
+  {"libraries", &build_def::libraries},
+};
+
+static void create_builds(connection &db)
+{
+  db.exec("CREATE TABLE IF NOT EXISTS luna_builds(ordinal INTEGER NOT NULL, added TIMESTAMP)");
+  for (const auto &c : build_columns)
+    db.exec(std::string("ALTER TABLE luna_builds ADD COLUMN IF NOT EXISTS ") + c.first + " VARCHAR");
+}
+
 void create_catalog(connection &db, const std::string &luna_version, const std::string &created)
 {
   db.exec(
@@ -90,9 +108,65 @@ void create_catalog(connection &db, const std::string &luna_version, const std::
     " factors VARCHAR NOT NULL, core_factors VARCHAR NOT NULL, description VARCHAR);"
     "CREATE TABLE luna_columns(table_ref INTEGER NOT NULL, ordinal INTEGER NOT NULL, sql_name VARCHAR NOT NULL,"
     " name VARCHAR NOT NULL, role VARCHAR NOT NULL, type VARCHAR NOT NULL, sql_type VARCHAR NOT NULL, description VARCHAR);");
+  create_builds(db);
   db.exec("INSERT INTO luna_schema VALUES ('format', " + quote_literal(schema_format) + "), ('version', '"
           + std::to_string(schema_version) + "'), ('luna_version', " + quote_literal(luna_version) + "), ('created', "
           + quote_literal(created) + ")");
+}
+
+std::vector<build_def> load_builds(connection &db)
+{
+  std::vector<build_def> builds;
+  if (main_tables(db).count("luna_builds")) {
+    std::set<std::string> present;
+    {
+      cursor c(db, "SELECT column_name FROM duckdb_columns() WHERE schema_name = 'main' AND table_name = 'luna_builds'");
+      while (c.next()) present.insert(c.text(0));
+    }
+    std::string q = "SELECT added";
+    for (const auto &c : build_columns) q += std::string(", ") + (present.count(c.first) ? "" : "NULL AS ") + c.first;
+    cursor c(db, q + " FROM luna_builds ORDER BY ordinal");
+    while (c.next()) {
+      build_def b;
+      b.added = c.text(0);
+      int i = 0;
+      for (const auto &col : build_columns) b.*col.second = c.text(++i);
+      builds.push_back(b);
+    }
+    return builds;
+  }
+  build_def b;
+  cursor c(db, "SELECT key, value FROM luna_schema");
+  while (c.next()) {
+    if (c.text(0) == "luna_version") b.luna_version = c.text(1);
+    else if (c.text(0) == "created") b.added = c.text(1);
+  }
+  if (!b.luna_version.empty()) builds.push_back(b);
+  return builds;
+}
+
+void record_build(connection &db, const build_def &build)
+{
+  auto builds = load_builds(db);
+  const size_t stored = main_tables(db).count("luna_builds") ? builds.size() : 0;
+  create_builds(db);
+  bool listed = false;
+  for (const auto &b : builds) {
+    bool same = true;
+    for (const auto &c : build_columns) same = same && b.*c.second == build.*c.second;
+    listed = listed || same;
+  }
+  if (!listed) builds.push_back(build);
+  auto value = [](const std::string &s) { return s.empty() ? std::string("NULL") : quote_literal(s); };
+  for (size_t i = stored; i < builds.size(); ++i) {
+    std::string names = "ordinal, added";
+    std::string values = std::to_string(i + 1) + ", TRY_CAST(" + value(builds[i].added) + " AS TIMESTAMP)";
+    for (const auto &c : build_columns) {
+      names += std::string(", ") + c.first;
+      values += ", " + value(builds[i].*c.second);
+    }
+    db.exec("INSERT INTO luna_builds(" + names + ") VALUES (" + values + ")");
+  }
 }
 
 catalog_t load_catalog(connection &db)

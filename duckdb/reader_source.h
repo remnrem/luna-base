@@ -90,6 +90,9 @@ public:
   virtual ~source_t() = default;
   virtual const char *format() const = 0;
 
+  // Lines describing the Luna builds that wrote the file; empty if not recorded.
+  virtual std::vector<std::string> provenance() { return {}; }
+
   // Fill writer.{individuals,commands,factors,levels,strata,variables} and
   // their name maps. Individuals are unique by name.
   virtual void load(writer_t &w) = 0;

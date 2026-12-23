@@ -183,6 +183,11 @@ struct globals
 {
   
   static std::string version;
+  // this build (defs/build.cpp)
+  static std::string build_date();       // compile date/time
+  static std::string git_commit();       // with '-dirty.<hash>' if modified; empty if unknown
+  static std::string build_platform();   // e.g. macOS arm64
+  static std::string build_libraries();  // versions of numerical libraries
   static int major_version_number;
   static int minor_version_number;
   static int patch_version_number;
@@ -220,6 +225,7 @@ struct globals
   static int time_format_dp; 
 
   static std::string project_path; 
+  static bool local_path; // loc-path=T : project path is the folder of the sample list
 
   static bool autofix_edf;
 
