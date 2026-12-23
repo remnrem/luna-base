@@ -1152,6 +1152,42 @@ static void test_epoch( lunapi_t * eng,
     std::ostringstream m; m << "NE1=" << ne1 << " NE2=" << ne2;
     record(R,"epoch/dump-stable", approx_equal(ne1,ne2,0.5), m.str(), V);
   } catch(std::exception & e) { record(R,"epoch/dump-stable",false,e.what(),V); }
+
+  for ( const auto & scenario : { std::string("recorded-anchor"), std::string("gap-then-anchor"),
+                                  std::string("gap-only"), std::string("next-record-start") } )
+    {
+      const std::string test = "epoch/align-" + scenario;
+      try {
+        auto p = eng->inst( "T_align_" + scenario );
+        p->empty_edf( "T_align", 70, 10, "01.01.85", "22.00.00" );
+        p->insert_signal( "EEG", std::vector<double>( 700, 0 ), 1 );
+        p->eval( "EPOCH len=10 & MASK mask-epoch=31-40 & RE & EPOCH len=30" );
+
+        const bool has_anchor = scenario != "gap-only";
+        const double anchor = scenario == "next-record-start" ? 400 : 407;
+        std::vector<std::tuple<double,double>> stages;
+        if ( scenario != "recorded-anchor" )
+          stages.emplace_back( 300, 390 ); // Candidate starts at 300s, 330s and 360s are in the gap.
+        if ( has_anchor )
+          stages.emplace_back( anchor, anchor + 30 );
+        p->insert_annotation( "N2", stages );
+
+        p->eval( "ALIGN-SCAN annots=N2 annot=F" );
+        const auto scan_table = Helper::sanitize( "ALIGN-SCAN" );
+        const double predicted_start = get_val( p, scan_table, "ALIGN_OFFSET" );
+        const double predicted_aligned = get_val( p, scan_table, "ALIGN_WOULD_FIX_N" );
+        p->eval( "EPOCH len=30 align=N2 verbose" );
+        const double first = get_val( p, "EPOCH", "START" );
+        const double count = get_val( p, "EPOCH", "NE" );
+        const double expected_count = ! has_anchor ? 20 : anchor == 400 ? 10 : 9;
+        const bool pass = first == ( has_anchor ? anchor : 0 ) && count == expected_count
+          && predicted_start == first && predicted_aligned == ( has_anchor ? 1 : 0 );
+        std::ostringstream msg;
+        msg << "first=" << first << " count=" << count
+            << " scan start=" << predicted_start << " scan aligned=" << predicted_aligned;
+        record( R, test, pass, msg.str(), V );
+      } catch ( const std::exception & e ) { record( R, test, false, e.what(), V ); }
+    }
 }
 
 // ============================================================

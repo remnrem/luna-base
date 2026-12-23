@@ -418,7 +418,7 @@ int timeline_t::calc_epochs( bool log_alignment )
       // rec2tp[r] is also an absolute EDF time for the first retained record.
       //
       // When annot_alignment is true, align_epochs() is responsible for advancing
-      // estart from rec2tp[r] to the first valid annotation start within this segment.
+      // estart from rec2tp[r] to the next valid annotation start in retained data.
       // Adding epoch_offset_tp here would double-apply the offset (rec2tp[r] + offset
       // pushes estart past all retained records after RE), so we must NOT add it.
       //
@@ -459,7 +459,7 @@ int timeline_t::calc_epochs( bool log_alignment )
 	  
 	  // next align_epochs() will advance the estart (tp) and spanning record (r) as needed
 	  
-	  // if we don't find any instances of an alignment annot in this segment
+	  // if we don't find a usable alignment anchor in the remaining records
 	  // then fall back on the default (i.e. segment start);  as the f()
 	  // modifies estart, we should save here, and check retcode below
 
@@ -470,8 +470,7 @@ int timeline_t::calc_epochs( bool log_alignment )
 	  // std::cout << " DONE align_epochs() :::  retcode = " << retcode << "\t";
 	  // std::cout << " estart = " << estart << "\n";
 	  
-	  // could not find any of the specified annotations to start alignment
-	  // within the first segment; fall back to start of segment
+	  // If no usable anchor remains, fall back to the start of this segment.
 
 	  if ( ! retcode )
 	    {
@@ -700,7 +699,7 @@ int timeline_t::calc_epochs( bool log_alignment )
 		  // Mirror the initial-segment logic above: only add epoch_offset_tp when
 		  // there is no annotation alignment.  With annotation alignment, rec2_start
 		  // is already an absolute EDF time and align_epochs() will advance estart to
-		  // the first annotation within this segment; adding epoch_offset_tp again
+		  // the next valid annotation in retained data; adding epoch_offset_tp again
 		  // would push estart far beyond the retained timeline.
 		  // See caveat above (non-alignment path) re: offset >= record_duration_tp.
 		  estart = rec2_start + ( annot_alignment ? 0LLU : epoch_offset_tp );

@@ -421,47 +421,25 @@ int timeline_t::whole_recording_epoch_dur() {
 
 bool timeline_t::align_epochs( uint64_t * tp , int * rec , const std::set<uint64_t> & annots )
 {
-
-  // std::cout << " tp = " << *tp << "\t"
-  // 	    << " rec = " << *rec << "\t"
-  // 	    << " annots.s() = " << annots.size() << "\n";
-  
-  std::set<uint64_t>::const_iterator ii = annots.begin();
-  while ( ii != annots.end() )
+  // Keep both searches moving forward. The record map contains only retained
+  // records, including after RE, so any starts before the next record are in a gap.
+  auto candidate = annots.lower_bound( *tp );
+  for ( auto record = rec2tp.find( *rec );
+        record != rec2tp.end() && candidate != annots.end() ; ++record )
     {
-      //      std::cout << "considering annot = " << *ii << "\n";
+      if ( *candidate < record->second )
+        candidate = annots.lower_bound( record->second );
 
-      // if this annot starts before the record
-      if ( *ii < *tp ) { ++ii; continue; }
-      //std::cout << " setting tp = " << *tp << "\n";
-      *tp = *ii;
-      break;
+      // rec2tp_end stores the last timepoint of the record, inclusive.
+      if ( candidate != annots.end() && *candidate <= rec2tp_end.at( record->first ) )
+        {
+          *tp = *candidate;
+          *rec = record->first;
+          return true;
+        }
     }
 
-  // is this tp in the same record?
-  // if not, we also need to advance rec
-  //
-  // Use next_record() rather than (*rec)++ so that we walk only retained records.
-  // After RE, rec2tp contains sparse record IDs; (*rec)++ would visit non-retained
-  // records whose record2interval() returns (0,0), causing a spurious early return false.
-
-  while ( 1 )
-    {
-      interval_t reci = record2interval( *rec );
-      // unable to find this record (end of retained records)
-      if ( reci.start == 0 && reci.stop == 0 )  return false;
-      if ( *tp >= reci.start && *tp <= reci.stop ) return true;
-      // advance to the next retained record and check
-      //std::cout << " advancing rec = " << *rec << "\n";
-      *rec = next_record( *rec );
-      if ( *rec == -1 ) return false;
-    }
-
-  //  std::cout << " DONE\n";
-  
-  // all done
-  return true;
-  
+  return false;
 }
 
 

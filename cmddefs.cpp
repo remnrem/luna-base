@@ -1801,7 +1801,7 @@ void cmddefs_t::init()
   add_param( "EPOCH" , "inc" , "30" , "Epoch increment (seconds), defaults to len (i.e. no overlap)" );
   add_param( "EPOCH" , "epoch" , "30,15" , "Same as len=30 inc=15" );
   add_param( "EPOCH" , "offset" , "22:00:00" , "Epoch start offset in seconds or clock time" );
-  add_param( "EPOCH" , "align" , "N1,N2,N3,R,W,?,L,U,M" , "Align epochs to the first matching annotation" );
+  add_param( "EPOCH" , "align" , "N1,N2,N3,R,W,?,L,U,M" , "Align epochs to the next eligible annotation. In EDF+D, skip starts in gaps and use the default grid when no usable anchor remains ahead." );
   add_param( "EPOCH" , "splice" , "" , "Define standard epochs while splicing out EDF+D gaps" );
   add_param( "EPOCH" , "splice-gaps" , "" , "Same as splice" );
   add_param( "EPOCH" , "require" , "10" , "Stop processing that EDF if there are not at least N epochs" );
