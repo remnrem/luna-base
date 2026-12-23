@@ -258,6 +258,9 @@ struct timeline_t
   // initial setting: standard epochs
   int calc_epochs(); 
 
+  // Preview EPOCH align using the current standard epoch length and increment.
+  std::vector<interval_t> preview_aligned_epochs( const std::vector<std::string> & labels ) const;
+
   // initial setting: generic (annot/cache-based epochs)
   int calc_epochs_generic_from_annots( param_t & param ); 
   
@@ -589,6 +592,8 @@ struct timeline_t
   bool epochs_span_gaps() const { return gap_spanning_epochs; } 
   
  private:
+
+  int calc_epochs( bool log_alignment );
 
   
   //

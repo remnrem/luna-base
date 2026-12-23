@@ -751,13 +751,13 @@ desat_matlab_t::desat_matlab_t( edf_t & edf , param_t & param )
   // -----------------------------------------------------------------------
   //
 
-  std::unique_ptr<iir_t> lp_filt;
-  if ( lp_cutoff > 0.0 )
-    {
-      lp_filt.reset( new iir_t );
-      lp_filt->init( BUTTERWORTH_LOWPASS , lp_order ,
-                     (double)fs , lp_cutoff , 0.0 );
-    }
+  const bool do_lowpass = lp_cutoff > 0 && lp_cutoff < fs / 2.0;
+  iir_t lowpass;
+  if ( do_lowpass )
+    lowpass.init( BUTTERWORTH_LOWPASS , lp_order , fs , lp_cutoff );
+  else if ( lp_cutoff > 0 )
+    logger << "  ** DESAT (matlab): LP cutoff " << lp_cutoff
+           << " Hz >= Nyquist (" << fs / 2.0 << " Hz) for this signal, skipping filter\n";
 
   //
   // -----------------------------------------------------------------------
@@ -862,18 +862,10 @@ desat_matlab_t::desat_matlab_t( edf_t & edf , param_t & param )
       // already at ~1 Hz and the default 1 Hz cutoff would be invalid.
       //
 
-      if ( lp_filt && lp_cutoff < (double)fs / 2.0 )
+      if ( do_lowpass )
         {
-          // re-init filter state for each segment to avoid inter-segment leakage
-          lp_filt->init( BUTTERWORTH_LOWPASS , lp_order ,
-                         (double)fs , lp_cutoff , 0.0 );
-          x = lp_filt->apply( x );
-        }
-      else if ( lp_filt )
-        {
-          logger << "  ** DESAT (matlab): LP cutoff " << lp_cutoff
-                 << " Hz >= Nyquist (" << (double)fs/2.0
-                 << " Hz) for this signal, skipping filter\n";
+          iir_t segment_filter = lowpass;
+          x = segment_filter.apply( x );
         }
 
       //

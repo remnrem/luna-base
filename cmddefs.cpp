@@ -3125,7 +3125,7 @@ void cmddefs_t::init()
   add_var( "ALIGN-SCAN" , "" , "ANN_OFF_EPOCH"         , "Annotation starts falling between epoch starts" , VT_INTEGER );
   add_var( "ALIGN-SCAN" , "" , "ANN_OFF_EPOCH_EDF_TAIL", "Subset of ANN_OFF_EPOCH that start on the next theoretical epoch boundary after the last full epoch and extend beyond the EDF end" , VT_INTEGER );
   add_var( "ALIGN-SCAN" , "" , "ANN_AT_EPOCH_PCT"      , "Percentage of annotation starts on an epoch boundary" , VT_REAL );
-  add_var( "ALIGN-SCAN" , "" , "ALIGN_OFFSET"          , "Offset EPOCH align would use (seconds from EDF start)" , VT_REAL );
+  add_var( "ALIGN-SCAN" , "" , "ALIGN_OFFSET"          , "First epoch start with EPOCH align, in seconds from EDF start (0 if no epoch)" , VT_REAL );
   add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_DRIFT" , "1 = running EPOCH align would resolve all annotation drift" , VT_BOOLEAN );
   add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_N"     , "Annotation starts that would fall on an epoch boundary after EPOCH align" , VT_INTEGER );
   add_var( "ALIGN-SCAN" , "" , "ALIGN_WOULD_FIX_PCT"   , "Percentage of annotation starts that would fall on an epoch boundary after EPOCH align" , VT_REAL );
@@ -3283,8 +3283,8 @@ void cmddefs_t::init()
   add_param( "FILTER" , "fft-block" , "60000" , "Override the automatic FIR FFT block size with this many output samples per block. The automatic size targets a 65,536-point FFT and grows for longer kernels. Set 0 for the whole-recording FFT." );
   add_param( "FILTER" , "fix-nyquist" , "0.5" , "Clamp upper transition frequencies below Nyquist by this amount (Hz)" );
   add_param( "FILTER" , "ngaus" , "13,2" , "Use a narrow-band Gaussian filter centered at freq with this FWHM" );
-  add_param( "FILTER" , "butterworth" , "4" , "Use an IIR Butterworth filter of this order" );
-  add_param( "FILTER" , "chebyshev" , "4,0.5" , "Use an IIR Chebyshev filter with order and epsilon" );
+  add_param( "FILTER" , "butterworth" , "4" , "Butterworth IIR digital order (positive integer, even for band-pass and band-stop)" );
+  add_param( "FILTER" , "chebyshev" , "4,0.5" , "Chebyshev type I IIR digital order and positive ripple factor epsilon (passband ripple in dB is 10 log10(1 + epsilon^2); even order for band-pass and band-stop)" );
   add_param( "FILTER" , "timing" , "" , "Log per-channel extraction, filtering, and signal update times in seconds, and the FIR FFT and block lengths" );
   add_param( "FILTER" , "silent" , "" , "Suppress filtering progress messages" );
 
@@ -3604,7 +3604,7 @@ void cmddefs_t::init()
   add_param( "QC" , "eeg-kurt-th"        , "5"    , "Spectral kurtosis (KURT): epoch flagged if excess kurtosis of detrended log-PSD residuals exceeds threshold" );
   add_param( "QC" , "eeg-hjorth-lo"      , "0.5"  , "Hjorth pre-filter: IIR Butterworth bandpass lower cutoff (Hz)" );
   add_param( "QC" , "eeg-hjorth-hi"      , "40"   , "Hjorth pre-filter: IIR Butterworth bandpass upper cutoff (Hz)" );
-  add_param( "QC" , "eeg-hjorth-ord"     , "2"    , "Hjorth pre-filter: Butterworth filter order" );
+  add_param( "QC" , "eeg-hjorth-ord"     , "2"    , "Hjorth pre-filter: positive even Butterworth digital order" );
   add_param( "QC" , "eeg-hjorth-z"       , "10"   , "Hjorth outlier: epoch flagged if |robust z-score| of activity or complexity exceeds threshold" );
   add_param( "QC" , "eeg-flag-prop"       , "0.5"  , "Channel flagged if this fraction of epochs are flagged" );
   add_param( "QC" , "eeg-flag-run"        , "3600"  , "Channel flagged if contiguous flagged-epoch run >= this many seconds" );
@@ -3670,7 +3670,7 @@ void cmddefs_t::init()
   add_param( "QC" , "eog-ln-th"          , "0.3"  , "Line noise: epoch flagged if max(P50,P60) / P[broadband] > threshold (tracked separately; does not affect FLAGGED)" );
   add_param( "QC" , "eog-hjorth-lo"      , "0.5"  , "Hjorth pre-filter: IIR Butterworth bandpass lower cutoff (Hz)" );
   add_param( "QC" , "eog-hjorth-hi"      , "20"   , "Hjorth pre-filter: IIR Butterworth bandpass upper cutoff (Hz)" );
-  add_param( "QC" , "eog-hjorth-ord"     , "2"    , "Hjorth pre-filter: Butterworth filter order" );
+  add_param( "QC" , "eog-hjorth-ord"     , "2"    , "Hjorth pre-filter: positive even Butterworth digital order" );
   add_param( "QC" , "eog-hjorth-z"       , "10"   , "Hjorth outlier: epoch flagged if |robust z-score| of activity or complexity exceeds threshold" );
   add_param( "QC" , "eog-flag-prop"       , "0.5"  , "Channel flagged if this fraction of epochs are flagged" );
   add_param( "QC" , "eog-flag-run"        , "3600"  , "Channel flagged if contiguous flagged-epoch run >= this many seconds" );

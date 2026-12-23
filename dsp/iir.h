@@ -23,12 +23,7 @@
 #define __LUNA_DSP_IIR_H__
 
 #include <vector>
-#include <cstdio>
-#include <cmath>
-#include <cstdlib>
-#include <complex>
 
-#include "dsp/filter.h"
 #include "fftw/transform.h"
 #include "stats/Eigen/Dense"
 
@@ -57,34 +52,26 @@ enum iir_type_t {
 
 struct iir_t {
 
-  iir_t();
-  
-  void init( iir_type_t , int order , double p1, double p2 , double p3 = 0 , double p4 = 0 );
-  
-  ~iir_t();
-  
+  // Order is the digital order. Band-pass and band-stop require an even order.
+  // After order: fs, f1[, f2] for Butterworth;
+  // epsilon, fs, f1[, f2] for Chebyshev type I.
+  void init( iir_type_t type, int order, double p1, double p2, double p3 = 0, double p4 = 0 );
+
+  // Successive calls continue filtering from the current state.
   std::vector<double> apply( const std::vector<double> & x );
   std::vector<double> apply( luna_fft::buffer<const double> x );
-  
-  // special internal case; quick BP-filter for ALIGN-EPOCHS
   Eigen::VectorXd apply( const Eigen::VectorXd & x );
-
-  // special internal case; quick BP-filter for sigserv_t
   Eigen::VectorXf apply_bwlp_f( const Eigen::VectorXf & x );
-    
+
 private:
+  struct section_t {
+    double b0, b1, b2, a1, a2;
+    double state1 = 0, state2 = 0;
+  };
+  std::vector<section_t> sections;
 
-  BWLowPass  * bwlp;
-  BWHighPass * bwhp;
-  BWBandPass * bwbp;
-  BWBandStop * bwbs;
-
-  CHELowPass  * chelp;
-  CHEHighPass * chehp;
-  CHEBandPass * chebp;
-  CHEBandStop * chebs;
-
-  
+  void require_filter() const;
+  double apply_sample( double x );
 };
 
 

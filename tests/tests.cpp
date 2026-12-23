@@ -45,6 +45,7 @@
 #include "dsp/ecgsuppression.h"
 #include "dsp/hr-track.h"
 #include "dsp/fir.h"
+#include "dsp/iir.h"
 #include "dsp/ssa.h"
 #include "stats/dpp-spec.h"
 #include "stats/dpp-filter.h"
@@ -1483,6 +1484,71 @@ static void test_filter( lunapi_t * eng,
     record(R, "filter/blocked-fft-samples", matches && defaults == blocked,
            "Default matches explicit blocking. Includes impulses at joins and recording ends", V);
   } catch (std::exception & e) { record(R, "filter/blocked-fft-samples", false, e.what(), V); }
+
+  try {
+    const double fs = 256, lo = 16, hi = 64, epsilon = 0.5;
+    const double pi = std::acos(-1.0);
+    const double notch = fs / pi * std::atan(std::sqrt(std::tan(pi * lo / fs) * std::tan(pi * hi / fs)));
+    const double butterworth_edge = 1 / std::sqrt(2.0);
+    const double chebyshev_edge = 1 / std::hypot(1.0, epsilon);
+    std::vector<double> impulse(4096, 0);
+    impulse[0] = 1;
+    auto gain = [fs, pi](const std::vector<double> & response, double hz) {
+      const auto step = std::polar(1.0, -2 * pi * hz / fs);
+      std::complex<double> phase = 1, result = 0;
+      for (const double sample : response)
+        {
+          result += phase * sample;
+          phase *= step;
+        }
+      return std::abs(result);
+    };
+    bool matches = true;
+    for (int family : { BUTTERWORTH_LOWPASS, CHEBYSHEV_LOWPASS })
+      for (int band = 0; band < 4; ++band)
+        {
+          const bool two_edges = band >= 2;
+          const auto type = static_cast<iir_type_t>(family + band);
+          for (const int order : { two_edges ? 2 : 1, two_edges ? 6 : 3, 8 })
+            {
+              iir_t filter;
+              if (family == BUTTERWORTH_LOWPASS) filter.init(type, order, fs, lo, hi);
+              else filter.init(type, order, epsilon, fs, lo, hi);
+              const auto response = filter.apply(impulse);
+              const double edge = family == BUTTERWORTH_LOWPASS ? butterworth_edge : chebyshev_edge;
+              matches &= std::abs(gain(response, lo) - edge) < 1e-9;
+              if (two_edges) matches &= std::abs(gain(response, hi) - edge) < 1e-9;
+              const double stop = band == 0 ? fs / 2 : band == 3 ? notch : 0;
+              matches &= gain(response, stop) < 1e-9;
+            }
+        }
+    record(R, "filter/iir-response", matches, "Edge gains and stopband zeros for both designs at multiple orders", V);
+  } catch (const std::exception & e) { record(R, "filter/iir-response", false, e.what(), V); }
+
+  try {
+    iir_t filter;
+    filter.init(BUTTERWORTH_BANDPASS, 2, 100, 2, 8);
+    iir_t split = filter;
+    const auto first = split.apply(std::vector<double>{1, 0, 0});
+    const auto second = split.apply(std::vector<double>{0, 1});
+    const auto full = filter.apply(std::vector<double>{1, 0, 0, 0, 1});
+    bool matches = std::equal(first.begin(), first.end(), full.begin())
+      && std::equal(second.begin(), second.end(), full.begin() + first.size());
+    split.init(BUTTERWORTH_BANDPASS, 2, 100, 2, 8);
+    matches &= split.apply(std::vector<double>{1, 0, 0}) == first;
+    auto invalid = [&](iir_type_t type, int order, double p1, double p2, double p3) {
+      try { split.init(type, order, p1, p2, p3); }
+      catch (const std::invalid_argument &) { return true; }
+      return false;
+    };
+    matches &= invalid(BUTTERWORTH_BANDPASS, 3, 100, 2, 8)
+      && invalid(BUTTERWORTH_BANDPASS, 4, 100, 8, 2)
+      && invalid(BUTTERWORTH_LOWPASS, 2, 100, 50, 0)
+      && invalid(CHEBYSHEV_LOWPASS, 2, 0, 100, 8);
+    const auto gap = split.apply(std::vector<double>{std::nan(""), 1, 0, 0});
+    matches &= std::isnan(gap[0]) && std::equal(first.begin(), first.end(), gap.begin() + 1);
+    record(R, "filter/iir-state", matches, "Chunked filtering, reinitialization, invalid designs and missing samples", V);
+  } catch (const std::exception & e) { record(R, "filter/iir-state", false, e.what(), V); }
 }
 
 // ============================================================

@@ -397,14 +397,15 @@ static ch_seg_result_t process_channel_segment(
   std::vector<double> filt;
   try {
     iir_t iir;
-    iir.init( BUTTERWORTH_BANDPASS , 2 , (double)fs , hp_hz , lp_hz );
+    const int bandpass_order = 4;
+    iir.init( BUTTERWORTH_BANDPASS , bandpass_order , (double)fs , hp_hz , lp_hz );
     filt = iir.apply( raw );
     if ( add_tracks )
       {
         // Remove the causal filter delay for inter-signal timing analyses.
         std::reverse(filt.begin(),filt.end());
         iir_t backward;
-        backward.init(BUTTERWORTH_BANDPASS,2,(double)fs,hp_hz,lp_hz);
+        backward.init(BUTTERWORTH_BANDPASS,bandpass_order,(double)fs,hp_hz,lp_hz);
         filt = backward.apply(filt);
         std::reverse(filt.begin(),filt.end());
       }

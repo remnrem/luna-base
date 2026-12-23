@@ -120,6 +120,30 @@ bool timeline_t::check( const std::string & cmd ) const
 
 int timeline_t::calc_epochs()
 {
+  return calc_epochs( true );
+}
+
+std::vector<interval_t> timeline_t::preview_aligned_epochs( const std::vector<std::string> & labels ) const
+{
+  // Use the retained records and current epoch settings without changing the live timeline.
+  timeline_t preview( edf );
+  preview.total_duration_tp = total_duration_tp;
+  if ( ! edf->header.continuous )
+    {
+      preview.rec2tp = rec2tp;
+      preview.rec2tp_end = rec2tp_end;
+    }
+  preview.epoch_length_tp = epoch_length_tp;
+  preview.epoch_inc_tp = epoch_inc_tp;
+  preview.gap_spanning_epochs = gap_spanning_epochs;
+  preview.epoch_offset_tp = annotations->first( labels );
+  preview.epoch_align_annots = labels;
+  preview.calc_epochs( false );
+  return std::move( preview.epochs );
+}
+
+int timeline_t::calc_epochs( bool log_alignment )
+{
 
   // wipe any generic epoch params
   standard_epochs = true;
@@ -428,8 +452,9 @@ int timeline_t::calc_epochs()
 	  
 	  // if epoch size = 30, implies possible starts of: 0 , 60 , 90 , 120 and 150 
 
-  	  logger << "  within each segment, aligning epochs to " << astarts.size()
-		 << " possible starting points from (" << epoch_align_str << ")\n";
+	  if ( log_alignment )
+	    logger << "  within each segment, aligning epochs to " << astarts.size()
+		   << " possible starting points from (" << epoch_align_str << ")\n";
 
 	  
 	  // next align_epochs() will advance the estart (tp) and spanning record (r) as needed

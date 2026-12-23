@@ -354,12 +354,15 @@ static std::vector<double> filtered_signal( edf_t & edf ,
   std::vector<double> x = *pdata;
   if ( x.empty() ) return x;
 
-  if ( lp_cutoff > 0 )
+  if ( lp_cutoff > 0 && lp_cutoff < fs / 2.0 )
     {
       iir_t filt;
       filt.init( BUTTERWORTH_LOWPASS , lp_order , (double)fs , lp_cutoff , 0.0 );
       x = filt.apply( x );
     }
+  else if ( lp_cutoff > 0 )
+    logger << "  ** RESP-LINK: LP cutoff " << lp_cutoff
+           << " Hz >= Nyquist (" << fs / 2.0 << " Hz) for this signal, skipping filter\n";
 
   if ( do_round )
     for ( int i = 0 ; i < x.size() ; ++i )
